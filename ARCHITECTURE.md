@@ -54,7 +54,9 @@ memory safety of safe code.
 | `src/sampler.rs` | `wgpu-core/src/device/resource.rs` (`create_sampler_inner`), `wgpu-types/src/texture.rs` | sampler descriptor validation, filter/anisotropy/LOD rules, effective anisotropy clamp |
 | `src/view.rs` | `wgpu-core/src/resource.rs` (`create_view_inner`), `wgpu-types/src/texture.rs` | texture view descriptor defaults, aspect/format/layer/mip/renderability validation |
 | `src/vertex.rs` | `naga-types/src/lib.rs` (`VertexFormat`), `wgpu-types/src/vertex.rs`, `wgpu-core/src/device/resource.rs` | 46 vertex formats, vertex attributes/buffer layouts, layout validation |
-| `src/bind_group.rs` | `wgpu-core/src/device/resource.rs` (`create_bind_group_layout_impl`), `binding_model.rs` (`validate_dynamic_bindings`), `wgpu-types/src/binding.rs` | bind-group layout entry validation, duplicate/ascending-order handling, dynamic-offset validation |
+| `src/bind_group.rs` | `wgpu-core/src/device/resource.rs` (`create_bind_group_layout_impl`), `binding_model.rs` (`validate_dynamic_bindings`, `BindingTypeMaxCountValidator`), `wgpu-types/src/binding.rs` | full bind-group layout entry validation incl. counts/arrays/acceleration/external, ascending order, dynamic offsets |
+| `src/copy_command.rs` | `wgpu-core/src/command/transfer.rs` | buffer↔buffer, buffer↔texture, texture↔texture copy-command validation, usage/alignment/depth-stencil/overlap |
+| `src/pipeline.rs` | `wgpu-core/src/device/resource.rs` (`create_render_pipeline_or_error_inner`), `validation.rs` (`check_color_attachment_compatibility`) | primitive, multisample, color attachment and depth-stencil state validation |
 | `src/tests.rs` | — | oracle-free tests compiled by both Cargo and Rattle |
 
 `src/lib.rs` is the crate root. There is no dependency on an external crate in
@@ -223,14 +225,25 @@ binding size.
 * **Bind group and dynamic offsets** (`src/bind_group.rs`, batch 2):
   `ShaderStages`, common `BindingType` variants, bind-group layout entry
   validation, duplicate pre-pass plus ascending-binding per-entry order, and
-  `validate_dynamic_bindings` (count/alignment/bounds). The
-  `BindingTypeMaxCountValidator` and acceleration/external bindings remain
-  documented follow-ups.
+  `validate_dynamic_bindings` (count/alignment/bounds).
+* **Bind-group completion** (`src/bind_group.rs`, final batch):
+  acceleration-structure and external-texture binding types, per-entry rules,
+  `BindingTypeMaxCountValidator`, per-stage counters, binding-array
+  constraints and whole-layout count validation.
+* **Copy commands** (`src/copy_command.rs`, final batch): all four
+  buffer/texture copy command validators, usage checks, alignments, buffer
+  bounds, texture-copy compatibility, depth/stencil restrictions and
+  same-texture overlap.
+* **Pipeline state** (`src/pipeline.rs`, final batch): primitive topology/
+  strip/feature gates, multisample count, color attachment count/compatibility/
+  blending/bytes-per-sample, depth-stencil state checks.
+* **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/demo.js`): a
+  16-scenario Rust CLI and an offline browser Validation Lab.
 
-`docs/phase1-review.md` and `docs/phase1-batch2-review.md` record the
-independent audits and remaining scope gaps (`BindingTypeMaxCountValidator`,
-`validate_copy_within_same_texture`, full command orchestration,
-acceleration/external bindings, etc.).
+`docs/phase1-review.md`, `docs/phase1-batch2-review.md`, and
+`docs/phase1-final-review.md` record the independent audits and remaining
+scope gaps (shader modules/interfaces, bind-group resource binding, naga,
+wgpu-core state machines, GPU backends, etc.).
 
 ## Build systems
 

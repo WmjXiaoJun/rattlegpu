@@ -18,6 +18,10 @@ use wgpu_rattle::copy::{
     validate_linear_texture_data, validate_texture_copy_range, CopySide, TexelCopyBufferLayout,
     TexelCopyTextureInfo,
 };
+use wgpu_rattle::copy_command::{
+    validate_buffer_to_buffer, validate_buffer_to_texture, validate_copy_within_same_texture,
+    validate_texture_to_buffer, validate_texture_to_texture, BufferInfo, CopyCommandContext,
+};
 use wgpu_rattle::extent::{Extent3d, TextureDimension};
 use wgpu_rattle::flags::{
     BufferUsages, DownlevelFlags, Features, TextureFormatFeatureFlags, TextureUsages,
@@ -25,6 +29,11 @@ use wgpu_rattle::flags::{
 use wgpu_rattle::format::{TextureAspect, TextureFormat, TextureFormatFeatures};
 use wgpu_rattle::limits::Limits;
 use wgpu_rattle::origin::Origin3d;
+use wgpu_rattle::pipeline::{
+    check_color_attachment_count, validate_multisample_state, validate_render_pipeline_state,
+    ColorTargetState, FormatFeaturesEntry, MultisampleState, PipelineCapabilities,
+    PipelineValidationContext, PrimitiveState, RenderPipelineStateDescriptor,
+};
 use wgpu_rattle::sampler::{
     validate_sampler_descriptor, SamplerDescriptor, SamplerValidationContext,
 };
@@ -293,6 +302,156 @@ fn main() -> u8 {
     }];
     if validate_dynamic_bindings(0, &[0u32], &dynamic_data, &Limits::defaults()).is_err() {
         return 94;
+    }
+
+    // Final batch: copy-command orchestration and render-pipeline state.
+    let copy_ctx = CopyCommandContext::default();
+    let src_buffer = BufferInfo::new(4096, BufferUsages::COPY_SRC);
+    let dst_buffer = BufferInfo::new(4096, BufferUsages::COPY_DST);
+    if validate_buffer_to_buffer(
+        &src_buffer,
+        0,
+        &dst_buffer,
+        0,
+        Some(256),
+        false,
+        &copy_ctx,
+    )
+    .is_err()
+    {
+        return 95;
+    }
+
+    let multisample = MultisampleState::default();
+    if validate_multisample_state(&multisample).is_err() {
+        return 96;
+    }
+    if check_color_attachment_count(2, Limits::defaults().max_color_attachments).is_err() {
+        return 97;
+    }
+
+    // Final batch: exercise every copy command entry point and the full
+    // render-pipeline state orchestrator.
+    let mut copy_src_texture = TextureDescriptor {
+        size: Extent3d {
+            width: 16,
+            height: 16,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 2,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
+    };
+    let copy_dst_texture = TextureDescriptor {
+        size: Extent3d {
+            width: 16,
+            height: 16,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::COPY_DST,
+        texture_binding_view_dimension: None,
+    };
+    let copy_texture_view = TexelCopyTextureInfo {
+        mip_level: 0,
+        origin: Origin3d::ZERO,
+        aspect: TextureAspect::All,
+    };
+    let copy_texture_view_mip1 = TexelCopyTextureInfo {
+        mip_level: 1,
+        origin: Origin3d::ZERO,
+        aspect: TextureAspect::All,
+    };
+    let copy_texture_size = Extent3d {
+        width: 16,
+        height: 16,
+        depth_or_array_layers: 1,
+    };
+    let copy_layout = TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(256),
+        rows_per_image: None,
+    };
+    let copy_src_buffer = BufferInfo::new(4096, BufferUsages::COPY_SRC);
+    let copy_dst_buffer = BufferInfo::new(4096, BufferUsages::COPY_DST);
+    if validate_buffer_to_texture(
+        &copy_src_buffer,
+        &copy_layout,
+        &copy_dst_texture,
+        &copy_texture_view,
+        &copy_texture_size,
+        &copy_ctx,
+    )
+    .is_err()
+    {
+        return 98;
+    }
+    if validate_texture_to_buffer(
+        &copy_src_texture,
+        &copy_texture_view,
+        &copy_layout,
+        &copy_dst_buffer,
+        &copy_texture_size,
+        &copy_ctx,
+    )
+    .is_err()
+    {
+        return 99;
+    }
+    if validate_texture_to_texture(
+        &copy_src_texture,
+        &copy_texture_view,
+        &copy_dst_texture,
+        &copy_texture_view,
+        &copy_texture_size,
+        false,
+    )
+    .is_err()
+    {
+        return 100;
+    }
+    if validate_copy_within_same_texture(
+        &copy_texture_view,
+        &copy_texture_view_mip1,
+        TextureFormat::Rgba8Unorm,
+        1,
+    )
+    .is_err()
+    {
+        return 101;
+    }
+
+    let mut format_features: Vec<FormatFeaturesEntry> = Vec::new();
+    format_features.push(FormatFeaturesEntry {
+        format: TextureFormat::Rgba8Unorm,
+        features: TextureFormatFeatures {
+            allowed_usages: TextureUsages::RENDER_ATTACHMENT,
+            flags: TextureFormatFeatureFlags::empty(),
+        },
+    });
+    let pipeline_ctx = PipelineValidationContext {
+        limits: Limits::defaults(),
+        features: Features::empty(),
+        downlevel: DownlevelFlags::empty(),
+        capabilities: PipelineCapabilities::default(),
+        format_features,
+    };
+    let mut color_targets: Vec<Option<ColorTargetState>> = Vec::new();
+    color_targets.push(Some(ColorTargetState::from(TextureFormat::Rgba8Unorm)));
+    let pipeline_desc = RenderPipelineStateDescriptor {
+        primitive: PrimitiveState::default(),
+        multisample: MultisampleState::default(),
+        color_targets,
+        depth_stencil: None,
+    };
+    if validate_render_pipeline_state(&pipeline_desc, &pipeline_ctx).is_err() {
+        return 102;
     }
 
     0

@@ -302,6 +302,16 @@ impl Features {
     /// entries visible from [`crate::bind_group::ShaderStages::TASK`] or
     /// [`crate::bind_group::ShaderStages::MESH`].
     pub const EXPERIMENTAL_MESH_SHADER: Self = Self(1 << 28);
+    /// External textures (`BindingType::ExternalTexture`). Upstream
+    /// `Features::EXTERNAL_TEXTURE`.
+    pub const EXTERNAL_TEXTURE: Self = Self(1u32 << 29);
+    /// Binding arrays of acceleration structures. Upstream
+    /// `Features::ACCELERATION_STRUCTURE_BINDING_ARRAY`.
+    pub const ACCELERATION_STRUCTURE_BINDING_ARRAY: Self = Self(1u32 << 30);
+    /// Vertex return from acceleration-structure bindings
+    /// (`BindingType::AccelerationStructure { vertex_return: true }`).
+    /// Upstream `Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN`.
+    pub const EXPERIMENTAL_RAY_HIT_VERTEX_RETURN: Self = Self(1u32 << 31);
 
     /// The two features of which upstream's `require_acceleration_structures`
     /// needs at least one (`wgpu-core/src/device/ray_tracing.rs`).

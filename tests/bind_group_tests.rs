@@ -1,5 +1,5 @@
-//! Rule-by-rule, boundary and ordering tests for bind-group layout entry and
-//! dynamic-offset validation.
+//! Rule-by-rule, boundary and ordering tests for bind-group layout entry,
+//! binding-count, binding-array and dynamic-offset validation.
 //!
 //! The expected behaviour mirrors the pinned upstream commit
 //! `cf742e1dc3c66830644fee5e7ce2b97712ecc64a`:
@@ -8,9 +8,12 @@
 //!   `create_bind_group_layout_impl` (the per-entry loop body) and
 //!   `bgl::EntryMap::from_entries` (duplicate binding detection);
 //! * `wgpu-core/src/binding_model.rs`: `BindGroup::validate_dynamic_bindings`
-//!   and `buffer_binding_type_alignment`;
+//!   and `buffer_binding_type_alignment`; `PerStageBindingTypeCounter`,
+//!   `BindingTypeMaxCountValidator` (`add_binding`, `merge`, `validate`,
+//!   `validate_binding_arrays`);
 //! * `wgpu-types/src/binding.rs` and `wgpu-types/src/texture.rs` for the data
-//!   model.
+//!   model (including `AccelerationStructure { vertex_return }` and
+//!   `ExternalTexture`).
 //!
 //! Only public crate APIs are used. The one oracle check at the end compares
 //! the WebGPU `ShaderStages` word against the existing `wgpu-types` 31.0.1
@@ -19,9 +22,12 @@
 //! order (documented in `src/bind_group.rs`).
 
 use wgpu_rattle::bind_group::{
-    validate_bind_group_layout, validate_bind_group_layout_entry, validate_dynamic_bindings,
-    BindError, BindGroupDynamicBindingData, BindGroupLayoutEntry, BindGroupLayoutEntryError,
-    BindGroupLayoutValidationContext, BindingType, CreateBindGroupLayoutError, DynamicOffset,
+    validate_bind_group_layout, validate_bind_group_layout_entry,
+    validate_bind_group_layout_with_options, validate_dynamic_bindings, BindError,
+    BindGroupDynamicBindingData, BindGroupLayoutEntry, BindGroupLayoutEntryError,
+    BindGroupLayoutValidationContext, BindGroupLayoutValidationOptions, BindingType,
+    BindingTypeMaxCountError, BindingTypeMaxCountErrorKind, BindingTypeMaxCountValidator,
+    BindingZone, CreateBindGroupLayoutError, DynamicOffset, PerStageBindingTypeCounter,
     SamplerBindingType, ShaderStages, StorageTextureAccess, TextureSampleType,
 };
 use wgpu_rattle::binding::BufferBindingType;
@@ -43,9 +49,9 @@ fn full_format_features() -> TextureFormatFeatures {
     }
 }
 
-/// Every feature this batch's layout validation can require. The
-/// non-layout-relevant bits (`PARTIALLY_BOUND_BINDING_ARRAY`, the sampler
-/// features, ...) have no effect here.
+/// Every feature layout validation can require. The non-layout-relevant bits
+/// (`PARTIALLY_BOUND_BINDING_ARRAY`, the sampler features, ...) have no
+/// effect here.
 fn all_features() -> Features {
     Features::BUFFER_BINDING_ARRAY
         .union(Features::STORAGE_RESOURCE_BINDING_ARRAY)
@@ -53,6 +59,9 @@ fn all_features() -> Features {
         .union(Features::TEXTURE_ATOMIC)
         .union(Features::VERTEX_WRITABLE_STORAGE)
         .union(Features::EXPERIMENTAL_MESH_SHADER)
+        .union(Features::EXTERNAL_TEXTURE)
+        .union(Features::ACCELERATION_STRUCTURE_BINDING_ARRAY)
+        .union(Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN)
         .union(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES)
 }
 
@@ -61,13 +70,37 @@ fn all_downlevel() -> DownlevelFlags {
     DownlevelFlags::VERTEX_STORAGE.union(DownlevelFlags::FRAGMENT_WRITABLE_STORAGE)
 }
 
+/// Limits in which every binding count check succeeds.
+///
+/// Entry-level tests predate the whole-layout count pass. `make_ctx` raises
+/// all count ceilings (but not `max_bindings_per_bind_group`) so an entry that
+/// is valid per-entry is also valid as a one-entry layout and `check()` can
+/// compare both entry points. Tests that exercise the count limits pass an
+/// explicit `Limits` to `ctx_limits`/`ctx_with_limits` instead.
+fn permissive_count_limits() -> Limits {
+    let mut limits = Limits::defaults();
+    limits.max_dynamic_uniform_buffers_per_pipeline_layout = u32::MAX;
+    limits.max_dynamic_storage_buffers_per_pipeline_layout = u32::MAX;
+    limits.max_sampled_textures_per_shader_stage = u32::MAX;
+    limits.max_samplers_per_shader_stage = u32::MAX;
+    limits.max_storage_buffers_per_shader_stage = u32::MAX;
+    limits.max_storage_textures_per_shader_stage = u32::MAX;
+    limits.max_uniform_buffers_per_shader_stage = u32::MAX;
+    limits.max_binding_array_elements_per_shader_stage = u32::MAX;
+    limits.max_binding_array_acceleration_structure_elements_per_shader_stage = u32::MAX;
+    limits.max_binding_array_sampler_elements_per_shader_stage = u32::MAX;
+    limits.max_acceleration_structures_per_shader_stage = u32::MAX;
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = u32::MAX;
+    limits
+}
+
 fn make_ctx(
     features: Features,
     downlevel: DownlevelFlags,
     format_flags: TextureFormatFeatureFlags,
 ) -> BindGroupLayoutValidationContext {
     BindGroupLayoutValidationContext {
-        limits: Limits::defaults(),
+        limits: permissive_count_limits(),
         features,
         downlevel,
         format_features: TextureFormatFeatures {
@@ -104,6 +137,20 @@ fn ctx_limits(limits: Limits) -> BindGroupLayoutValidationContext {
         limits,
         features: all_features(),
         downlevel: all_downlevel(),
+        format_features: full_format_features(),
+    }
+}
+
+/// Context with explicit features, downlevel flags and limits.
+fn ctx_with_limits(
+    features: Features,
+    downlevel: DownlevelFlags,
+    limits: Limits,
+) -> BindGroupLayoutValidationContext {
+    BindGroupLayoutValidationContext {
+        limits,
+        features,
+        downlevel,
         format_features: full_format_features(),
     }
 }
@@ -188,6 +235,99 @@ fn float_filterable() -> TextureSampleType {
 
 fn float_non_filterable() -> TextureSampleType {
     TextureSampleType::Float { filterable: false }
+}
+
+fn accel_type(vertex_return: bool) -> BindingType {
+    BindingType::AccelerationStructure { vertex_return }
+}
+
+fn external_texture_type() -> BindingType {
+    BindingType::ExternalTexture
+}
+
+/// Every stage bucket upstream's `PerStageBindingTypeCounter` tracks.
+fn all_tracked_stages() -> ShaderStages {
+    ShaderStages::VERTEX
+        .union(ShaderStages::FRAGMENT)
+        .union(ShaderStages::COMPUTE)
+        .union(ShaderStages::RAY_GENERATION)
+        .union(ShaderStages::ANY_HIT)
+        .union(ShaderStages::CLOSEST_HIT)
+        .union(ShaderStages::MISS)
+}
+
+fn max_count_error(
+    kind: BindingTypeMaxCountErrorKind,
+    zone: BindingZone,
+    limit: u32,
+    count: u32,
+) -> BindingTypeMaxCountError {
+    BindingTypeMaxCountError {
+        kind,
+        zone,
+        limit,
+        count,
+    }
+}
+
+fn expect_layout_too_many(
+    result: Result<(), CreateBindGroupLayoutError>,
+    kind: BindingTypeMaxCountErrorKind,
+    zone: BindingZone,
+    limit: u32,
+    count: u32,
+) {
+    assert_eq!(
+        result,
+        Err(CreateBindGroupLayoutError::TooManyBindings(
+            max_count_error(kind, zone, limit, count)
+        ))
+    );
+}
+
+fn strict_options() -> BindGroupLayoutValidationOptions {
+    BindGroupLayoutValidationOptions {
+        strict_webgpu_compliance: true,
+    }
+}
+
+/// A validator holding `count` non-array bindings of the same visibility/type.
+fn validator_with(
+    count: u32,
+    visibility: ShaderStages,
+    ty: BindingType,
+) -> BindingTypeMaxCountValidator {
+    let mut validator = BindingTypeMaxCountValidator::default();
+    let mut i = 0;
+    while i < count {
+        validator.add_binding(&entry(i, visibility, ty));
+        i += 1;
+    }
+    validator
+}
+
+fn validator_with_entries(entries: &[BindGroupLayoutEntry]) -> BindingTypeMaxCountValidator {
+    let mut validator = BindingTypeMaxCountValidator::default();
+    let mut i = 0;
+    while i < entries.len() {
+        validator.add_binding(&entries[i]);
+        i += 1;
+    }
+    validator
+}
+
+fn repeated_entries(
+    count: u32,
+    visibility: ShaderStages,
+    ty: BindingType,
+) -> Vec<BindGroupLayoutEntry> {
+    let mut entries = Vec::new();
+    let mut i = 0;
+    while i < count {
+        entries.push(entry(i, visibility, ty));
+        i += 1;
+    }
+    entries
 }
 
 const ALL_DIMS: [TextureViewDimension; 6] = [
@@ -2241,11 +2381,20 @@ fn layout_with_no_entries_is_valid() {
 #[test]
 fn layout_with_valid_entries_is_valid() {
     let ctx = ctx_full();
+    // Note: a non-array uniform buffer cannot appear alongside the binding
+    // array below; upstream's `validate_binding_arrays` rejects that mix
+    // (`ContainsBothBindingArrayAndUniformBuffer`). The plain uniform buffer
+    // that used to sit at binding 9 is therefore a sampled texture here; the
+    // conflict tests live in the count-validator section at the bottom.
     let entries = [
         entry(5, ShaderStages::FRAGMENT, sampler_type()),
         with_count(entry(0, ShaderStages::COMPUTE, uniform_type()), 4),
         entry(3, ShaderStages::VERTEX, storage_type(false)),
-        entry(9, ShaderStages::RAY_GENERATION, uniform_type()),
+        entry(
+            9,
+            ShaderStages::RAY_GENERATION,
+            texture_type(float_filterable(), TextureViewDimension::D2, false),
+        ),
         entry(
             2,
             ShaderStages::MESH,
@@ -3123,4 +3272,2735 @@ fn webgpu_shader_stage_bits_match_wgpu_types_oracle() {
         assert_eq!(native_ours[i].bits(), 1 << (i + 3));
         i += 1;
     }
+}
+
+// ===========================================================================
+// Acceleration-structure bindings
+// ===========================================================================
+
+#[test]
+fn acceleration_structure_requires_either_ray_feature() {
+    let e = entry(0, ShaderStages::COMPUTE, accel_type(false));
+    let both = Features::EXPERIMENTAL_RAY_QUERY
+        .union(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES);
+
+    // Neither ray feature: the port reports both missing bits (documented
+    // deviation from upstream's last-attempt payload; same as buffer.rs).
+    expect_entry_err(
+        &e,
+        &ctx_empty(),
+        BindGroupLayoutEntryError::MissingFeatures(both),
+    );
+    // Unrelated features, including the vertex-return feature on its own, do
+    // not satisfy the acceleration-structure gate.
+    expect_entry_err(
+        &e,
+        &ctx_with(Features::TEXTURE_BINDING_ARRAY, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(both),
+    );
+    expect_entry_err(
+        &e,
+        &ctx_with(
+            Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN,
+            DownlevelFlags::empty(),
+        ),
+        BindGroupLayoutEntryError::MissingFeatures(both),
+    );
+
+    // Either ray feature alone is enough.
+    expect_ok(
+        &e,
+        &ctx_with(Features::EXPERIMENTAL_RAY_QUERY, DownlevelFlags::empty()),
+    );
+    expect_ok(
+        &e,
+        &ctx_with(
+            Features::EXPERIMENTAL_RAY_TRACING_PIPELINES,
+            DownlevelFlags::empty(),
+        ),
+    );
+    expect_ok(&e, &ctx_with(both, DownlevelFlags::empty()));
+}
+
+#[test]
+fn acceleration_structure_vertex_return_requires_hit_vertex_return() {
+    let plain = entry(0, ShaderStages::COMPUTE, accel_type(false));
+    let vr = entry(0, ShaderStages::COMPUTE, accel_type(true));
+    let rq = Features::EXPERIMENTAL_RAY_QUERY;
+    let rt = Features::EXPERIMENTAL_RAY_TRACING_PIPELINES;
+    let hit = Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
+
+    expect_ok(&plain, &ctx_with(rq, DownlevelFlags::empty()));
+    expect_ok(&plain, &ctx_with(rt, DownlevelFlags::empty()));
+    expect_ok(&plain, &ctx_with(rq.union(hit), DownlevelFlags::empty()));
+    expect_ok(&plain, &ctx_with(rt.union(hit), DownlevelFlags::empty()));
+
+    // vertex_return requires the hit-vertex-return feature, whichever ray
+    // gate feature satisfied the acceleration-structure requirement.
+    expect_entry_err(
+        &vr,
+        &ctx_with(rq, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(hit),
+    );
+    expect_entry_err(
+        &vr,
+        &ctx_with(rt, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(hit),
+    );
+    expect_ok(&vr, &ctx_with(rq.union(hit), DownlevelFlags::empty()));
+    expect_ok(&vr, &ctx_with(rt.union(hit), DownlevelFlags::empty()));
+    expect_ok(
+        &vr,
+        &ctx_with(rq.union(rt).union(hit), DownlevelFlags::empty()),
+    );
+}
+
+#[test]
+fn acceleration_structure_gate_precedes_vertex_return_count_and_visibility() {
+    let both = Features::EXPERIMENTAL_RAY_QUERY
+        .union(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES);
+    let rq = Features::EXPERIMENTAL_RAY_QUERY;
+    let hit = Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
+    let as_array = Features::ACCELERATION_STRUCTURE_BINDING_ARRAY;
+
+    // Everything else is wrong: neither ray feature, vertex_return missing
+    // its feature, count set (missing array feature) and unknown visibility.
+    let bad = with_count(
+        entry(0, ShaderStages(1 << 31), accel_type(true)),
+        2,
+    );
+    // 1. acceleration-structure gate wins over everything below.
+    expect_entry_err(
+        &bad,
+        &ctx_with(hit, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(both),
+    );
+    // 2. with a ray gate feature present, vertex_return's feature check is
+    //    still inside the `ty` match and precedes count/visibility.
+    expect_entry_err(
+        &bad,
+        &ctx_with(rq, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(hit),
+    );
+    // 3. with both early gates satisfied, count adds the array feature and
+    //    then unknown visibility is rejected before the final feature check.
+    assert_eq!(
+        check(&bad, &ctx_with(rq.union(hit), DownlevelFlags::empty())),
+        Err(CreateBindGroupLayoutError::InvalidVisibility(ShaderStages(
+            1 << 31
+        )))
+    );
+    // 4. With valid visibility the missing array feature is the final error.
+    let vr_count = with_count(entry(0, ShaderStages::COMPUTE, accel_type(true)), 2);
+    expect_entry_err(
+        &vr_count,
+        &ctx_with(rq.union(hit), DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(as_array),
+    );
+
+    // The binding-index limit is the one check before the ty match.
+    let mut limits = permissive_count_limits();
+    limits.max_bindings_per_bind_group = 1;
+    assert_eq!(
+        check(
+            &entry(1, ShaderStages::COMPUTE, accel_type(true)),
+            &ctx_with_limits(Features::empty(), DownlevelFlags::empty(), limits),
+        ),
+        Err(CreateBindGroupLayoutError::InvalidBindingIndex {
+            binding: 1,
+            maximum: 1,
+        })
+    );
+}
+
+#[test]
+fn acceleration_structure_array_feature_and_stage_accumulation() {
+    let rq = Features::EXPERIMENTAL_RAY_QUERY;
+    let hit = Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
+    let mesh = Features::EXPERIMENTAL_MESH_SHADER;
+    let ray_pipelines = Features::EXPERIMENTAL_RAY_TRACING_PIPELINES;
+    let as_array = Features::ACCELERATION_STRUCTURE_BINDING_ARRAY;
+
+    let array = with_count(entry(0, ShaderStages::COMPUTE, accel_type(false)), 2);
+    expect_entry_err(
+        &array,
+        &ctx_with(rq, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(as_array),
+    );
+    expect_ok(
+        &array,
+        &ctx_with(rq.union(as_array), DownlevelFlags::empty()),
+    );
+    // Some(1) and Some(0) are both arrays.
+    expect_entry_err(
+        &with_count(entry(0, ShaderStages::COMPUTE, accel_type(false)), 1),
+        &ctx_with(rq, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(as_array),
+    );
+    expect_entry_err(
+        &with_count(entry(0, ShaderStages::COMPUTE, accel_type(false)), 0),
+        &ctx_with(rq, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(as_array),
+    );
+    // No count: the array feature is not required.
+    expect_ok(
+        &entry(0, ShaderStages::COMPUTE, accel_type(false)),
+        &ctx_with(rq, DownlevelFlags::empty()),
+    );
+
+    // The array feature accumulates with visibility-required features into one
+    // MissingFeatures error.
+    let ray_array = with_count(
+        entry(0, ShaderStages::RAY_GENERATION, accel_type(false)),
+        2,
+    );
+    expect_entry_err(
+        &ray_array,
+        &ctx_with(rq, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(as_array.union(ray_pipelines)),
+    );
+    expect_ok(
+        &ray_array,
+        &ctx_with(
+            rq.union(as_array).union(ray_pipelines),
+            DownlevelFlags::empty(),
+        ),
+    );
+    let task_array = with_count(entry(0, ShaderStages::TASK, accel_type(false)), 2);
+    expect_entry_err(
+        &task_array,
+        &ctx_with(rq, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(as_array.union(mesh)),
+    );
+    // TASK visibility adds EXPERIMENTAL_MESH_SHADER to the array feature.
+    expect_ok(
+        &task_array,
+        &ctx_with(rq.union(as_array).union(mesh), DownlevelFlags::empty()),
+    );
+
+    // vertex_return's early feature check precedes the count's array feature.
+    let vr_array = with_count(entry(0, ShaderStages::COMPUTE, accel_type(true)), 2);
+    expect_entry_err(
+        &vr_array,
+        &ctx_with(rq, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(hit),
+    );
+    expect_ok(
+        &vr_array,
+        &ctx_with(rq.union(hit).union(as_array), DownlevelFlags::empty()),
+    );
+}
+
+// ===========================================================================
+// External-texture bindings
+// ===========================================================================
+
+#[test]
+fn external_texture_requires_external_texture_feature() {
+    let e = entry(0, ShaderStages::COMPUTE, external_texture_type());
+    expect_entry_err(
+        &e,
+        &ctx_empty(),
+        BindGroupLayoutEntryError::MissingFeatures(Features::EXTERNAL_TEXTURE),
+    );
+    // Unrelated ray/array features do not satisfy the gate.
+    expect_entry_err(
+        &e,
+        &ctx_with(
+            Features::EXPERIMENTAL_RAY_QUERY
+                .union(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES)
+                .union(Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN)
+                .union(Features::TEXTURE_BINDING_ARRAY),
+            DownlevelFlags::empty(),
+        ),
+        BindGroupLayoutEntryError::MissingFeatures(Features::EXTERNAL_TEXTURE),
+    );
+    expect_ok(
+        &e,
+        &ctx_with(Features::EXTERNAL_TEXTURE, DownlevelFlags::empty()),
+    );
+
+    let visibilities = [
+        ShaderStages::NONE,
+        ShaderStages::VERTEX,
+        ShaderStages::FRAGMENT,
+        ShaderStages::VERTEX_FRAGMENT,
+        ShaderStages::COMPUTE,
+    ];
+    let mut i = 0;
+    while i < visibilities.len() {
+        expect_ok(
+            &entry(0, visibilities[i], external_texture_type()),
+            &ctx_with(Features::EXTERNAL_TEXTURE, DownlevelFlags::empty()),
+        );
+        i += 1;
+    }
+}
+
+#[test]
+fn external_texture_count_is_array_unsupported_after_the_feature_gate() {
+    let ext = Features::EXTERNAL_TEXTURE;
+    let arr1 = with_count(entry(0, ShaderStages::COMPUTE, external_texture_type()), 1);
+    let arr0 = with_count(entry(0, ShaderStages::COMPUTE, external_texture_type()), 0);
+    expect_entry_err(
+        &arr1,
+        &ctx_with(ext, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::ArrayUnsupported,
+    );
+    expect_entry_err(
+        &arr0,
+        &ctx_with(ext, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::ArrayUnsupported,
+    );
+    // The feature gate precedes the count check.
+    expect_entry_err(
+        &arr1,
+        &ctx_empty(),
+        BindGroupLayoutEntryError::MissingFeatures(ext),
+    );
+
+    // The count check precedes unknown visibility and mesh/ray accumulation.
+    let arr_bad_vis = with_count(
+        entry(0, ShaderStages(1 << 31), external_texture_type()),
+        2,
+    );
+    expect_entry_err(
+        &arr_bad_vis,
+        &ctx_with(ext, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::ArrayUnsupported,
+    );
+    expect_entry_err(
+        &arr_bad_vis,
+        &ctx_empty(),
+        BindGroupLayoutEntryError::MissingFeatures(ext),
+    );
+    expect_entry_err(
+        &with_count(entry(0, ShaderStages::TASK, external_texture_type()), 2),
+        &ctx_with(ext, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::ArrayUnsupported,
+    );
+    expect_entry_err(
+        &with_count(
+            entry(0, ShaderStages::RAY_GENERATION, external_texture_type()),
+            2,
+        ),
+        &ctx_with(ext, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::ArrayUnsupported,
+    );
+
+    // Without a count, the same entry reaches the visibility check.
+    assert_eq!(
+        check(
+            &entry(0, ShaderStages(1 << 31), external_texture_type()),
+            &ctx_with(ext, DownlevelFlags::empty()),
+        ),
+        Err(CreateBindGroupLayoutError::InvalidVisibility(ShaderStages(
+            1 << 31
+        )))
+    );
+}
+
+#[test]
+fn external_texture_visibility_uses_existing_stage_and_feature_rules() {
+    let ext = Features::EXTERNAL_TEXTURE;
+    expect_ok(
+        &entry(0, ShaderStages::VERTEX_FRAGMENT, external_texture_type()),
+        &ctx_with(ext, DownlevelFlags::empty()),
+    );
+    // External textures are not writable storage and not storage buffers, so
+    // VERTEX requires neither VERTEX_WRITABLE_STORAGE nor VERTEX_STORAGE.
+    expect_ok(
+        &entry(0, ShaderStages::VERTEX, external_texture_type()),
+        &ctx_with(ext, DownlevelFlags::empty()),
+    );
+    expect_entry_err(
+        &entry(0, ShaderStages::TASK, external_texture_type()),
+        &ctx_with(ext, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(Features::EXPERIMENTAL_MESH_SHADER),
+    );
+    expect_entry_err(
+        &entry(0, ShaderStages::RAY_GENERATION, external_texture_type()),
+        &ctx_with(ext, DownlevelFlags::empty()),
+        BindGroupLayoutEntryError::MissingFeatures(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES),
+    );
+    // RAY_QUERY does not satisfy the ray-stage visibility requirement.
+    expect_entry_err(
+        &entry(0, ShaderStages::RAY_GENERATION, external_texture_type()),
+        &ctx_with(
+            ext.union(Features::EXPERIMENTAL_RAY_QUERY),
+            DownlevelFlags::empty(),
+        ),
+        BindGroupLayoutEntryError::MissingFeatures(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES),
+    );
+    expect_ok(
+        &entry(0, ShaderStages::MESH, external_texture_type()),
+        &ctx_with(
+            ext.union(Features::EXPERIMENTAL_MESH_SHADER),
+            DownlevelFlags::empty(),
+        ),
+    );
+    expect_ok(
+        &entry(0, ShaderStages::RAY_GENERATION, external_texture_type()),
+        &ctx_with(
+            ext.union(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES),
+            DownlevelFlags::empty(),
+        ),
+    );
+}
+
+// ===========================================================================
+// PerStageBindingTypeCounter
+// ===========================================================================
+
+#[test]
+fn per_stage_counter_default_and_single_stage_max() {
+    let mut c = PerStageBindingTypeCounter::default();
+    // Upstream starts the stage set at NONE and ORs every field equal to the
+    // maximum; with all-zero fields every tracked stage is "equal" to the
+    // zero maximum, so the reported zone contains all seven tracked stages.
+    assert_eq!(c.max(), (BindingZone::Stage(all_tracked_stages()), 0));
+
+    c.add(ShaderStages::VERTEX, 3);
+    assert_eq!(c.max(), (BindingZone::Stage(ShaderStages::VERTEX), 3));
+    c.add(ShaderStages::FRAGMENT, 2);
+    assert_eq!(c.max(), (BindingZone::Stage(ShaderStages::VERTEX), 3));
+    c.add(ShaderStages::FRAGMENT, 1);
+    assert_eq!(
+        c.max(),
+        (
+            BindingZone::Stage(ShaderStages::VERTEX.union(ShaderStages::FRAGMENT)),
+            3
+        )
+    );
+
+    let ray_stages = [
+        ShaderStages::RAY_GENERATION,
+        ShaderStages::ANY_HIT,
+        ShaderStages::CLOSEST_HIT,
+        ShaderStages::MISS,
+    ];
+    let mut i = 0;
+    while i < ray_stages.len() {
+        let mut one = PerStageBindingTypeCounter::default();
+        one.add(ray_stages[i], 7);
+        assert_eq!(one.max(), (BindingZone::Stage(ray_stages[i]), 7));
+        i += 1;
+    }
+}
+
+#[test]
+fn per_stage_counter_add_uses_visibility_membership() {
+    let mut c = PerStageBindingTypeCounter::default();
+    c.add(
+        ShaderStages::VERTEX_FRAGMENT.union(ShaderStages::COMPUTE),
+        2,
+    );
+    assert_eq!(
+        c.max(),
+        (
+            BindingZone::Stage(
+                ShaderStages::VERTEX
+                    .union(ShaderStages::FRAGMENT)
+                    .union(ShaderStages::COMPUTE)
+            ),
+            2
+        )
+    );
+    c.add(ShaderStages::VERTEX, 1);
+    assert_eq!(c.max(), (BindingZone::Stage(ShaderStages::VERTEX), 3));
+
+    let mut all = PerStageBindingTypeCounter::default();
+    all.add(all_tracked_stages(), 5);
+    assert_eq!(
+        all.max(),
+        (BindingZone::Stage(all_tracked_stages()), 5)
+    );
+
+    let mut with_native = PerStageBindingTypeCounter::default();
+    with_native.add(
+        ShaderStages::VERTEX
+            .union(ShaderStages::TASK)
+            .union(ShaderStages::MESH),
+        4,
+    );
+    assert_eq!(
+        with_native.max(),
+        (BindingZone::Stage(ShaderStages::VERTEX), 4)
+    );
+}
+
+#[test]
+fn per_stage_counter_ties_report_every_equal_stage() {
+    let mut c = PerStageBindingTypeCounter::default();
+    c.add(ShaderStages::RAY_GENERATION, 2);
+    c.add(ShaderStages::ANY_HIT, 2);
+    c.add(ShaderStages::CLOSEST_HIT, 2);
+    c.add(ShaderStages::MISS, 2);
+    assert_eq!(
+        c.max(),
+        (
+            BindingZone::Stage(
+                ShaderStages::RAY_GENERATION
+                    .union(ShaderStages::ANY_HIT)
+                    .union(ShaderStages::CLOSEST_HIT)
+                    .union(ShaderStages::MISS)
+            ),
+            2
+        )
+    );
+
+    // Non-maximal stages are not included even when they are nonzero.
+    c.add(ShaderStages::VERTEX, 1);
+    assert_eq!(
+        c.max(),
+        (
+            BindingZone::Stage(
+                ShaderStages::RAY_GENERATION
+                    .union(ShaderStages::ANY_HIT)
+                    .union(ShaderStages::CLOSEST_HIT)
+                    .union(ShaderStages::MISS)
+            ),
+            2
+        )
+    );
+
+    // A non-contiguous tie: vertex and miss only.
+    let mut sparse = PerStageBindingTypeCounter::default();
+    sparse.add(ShaderStages::VERTEX, 9);
+    sparse.add(ShaderStages::MISS, 9);
+    assert_eq!(
+        sparse.max(),
+        (
+            BindingZone::Stage(ShaderStages::VERTEX.union(ShaderStages::MISS)),
+            9
+        )
+    );
+}
+
+#[test]
+fn per_stage_counter_has_no_task_or_mesh_bucket() {
+    // Upstream's PerStageBindingTypeCounter has fields only for vertex,
+    // fragment, compute and the four ray stages. TASK/MESH visibility
+    // contributes to no per-stage bucket (the per-entry mesh feature check is
+    // separate); the port follows upstream's field set exactly.
+    let mut c = PerStageBindingTypeCounter::default();
+    c.add(
+        ShaderStages::TASK.union(ShaderStages::MESH),
+        10,
+    );
+    assert_eq!(c.max(), (BindingZone::Stage(all_tracked_stages()), 0));
+    assert_eq!(
+        c.validate(0, BindingTypeMaxCountErrorKind::SampledTextures),
+        Ok(())
+    );
+
+    c.add(
+        ShaderStages::VERTEX.union(ShaderStages::TASK),
+        3,
+    );
+    assert_eq!(c.max(), (BindingZone::Stage(ShaderStages::VERTEX), 3));
+}
+
+#[test]
+fn per_stage_counter_validate_is_inclusive() {
+    let mut c = PerStageBindingTypeCounter::default();
+    c.add(ShaderStages::VERTEX, 5);
+    c.add(ShaderStages::FRAGMENT, 3);
+
+    assert_eq!(
+        c.validate(5, BindingTypeMaxCountErrorKind::SampledTextures),
+        Ok(())
+    );
+    assert_eq!(
+        c.validate(6, BindingTypeMaxCountErrorKind::SampledTextures),
+        Ok(())
+    );
+    assert_eq!(
+        c.validate(4, BindingTypeMaxCountErrorKind::SampledTextures),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            4,
+            5
+        ))
+    );
+    assert_eq!(
+        c.validate(0, BindingTypeMaxCountErrorKind::UniformBuffers),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::UniformBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            5
+        ))
+    );
+
+    let empty = PerStageBindingTypeCounter::default();
+    // Zero count never fails, even against a zero limit.
+    assert_eq!(
+        empty.validate(0, BindingTypeMaxCountErrorKind::BindingArrayElements),
+        Ok(())
+    );
+}
+
+#[test]
+fn per_stage_counter_add_and_merge_saturate() {
+    let mut c = PerStageBindingTypeCounter::default();
+    c.add(ShaderStages::VERTEX, u32::MAX);
+    c.add(ShaderStages::VERTEX, 10);
+    c.add(ShaderStages::FRAGMENT, u32::MAX);
+    c.add(ShaderStages::FRAGMENT, 1);
+    assert_eq!(
+        c.max(),
+        (
+            BindingZone::Stage(ShaderStages::VERTEX.union(ShaderStages::FRAGMENT)),
+            u32::MAX
+        )
+    );
+
+    let mut other = PerStageBindingTypeCounter::default();
+    other.add(ShaderStages::VERTEX, 5);
+    other.add(ShaderStages::FRAGMENT, 5);
+    other.add(ShaderStages::COMPUTE, u32::MAX);
+    c.merge(&other);
+    assert_eq!(
+        c.max(),
+        (
+            BindingZone::Stage(
+                ShaderStages::VERTEX
+                    .union(ShaderStages::FRAGMENT)
+                    .union(ShaderStages::COMPUTE)
+            ),
+            u32::MAX
+        )
+    );
+}
+
+#[test]
+fn per_stage_counter_merge_sums_only_vertex_fragment_compute() {
+    // Upstream's merge literally adds only the vertex, fragment and compute
+    // fields; the ray-tracing fields are not merged.
+    let mut a = PerStageBindingTypeCounter::default();
+    a.add(ShaderStages::VERTEX, 1);
+    a.add(ShaderStages::FRAGMENT, 2);
+    a.add(ShaderStages::COMPUTE, 3);
+
+    let mut b = PerStageBindingTypeCounter::default();
+    b.add(ShaderStages::VERTEX, 2);
+    b.add(ShaderStages::FRAGMENT, 1);
+    b.add(ShaderStages::COMPUTE, 1);
+    b.add(ShaderStages::RAY_GENERATION, 100);
+    b.add(ShaderStages::ANY_HIT, 100);
+    b.add(ShaderStages::CLOSEST_HIT, 100);
+    b.add(ShaderStages::MISS, 100);
+
+    a.merge(&b);
+    // vertex = 3, fragment = 3, compute = 4; b's 100s are not merged, so the
+    // maximum is compute=4 rather than a 100-count ray stage.
+    assert_eq!(a.max(), (BindingZone::Stage(ShaderStages::COMPUTE), 4));
+
+    // Merging a counter that holds only ray-stage counts into a fresh counter
+    // leaves every field zero (and therefore reports all seven stages at 0).
+    let mut only_ray = PerStageBindingTypeCounter::default();
+    only_ray.add(ShaderStages::MISS, 9);
+    let mut target = PerStageBindingTypeCounter::default();
+    target.merge(&only_ray);
+    assert_eq!(target.max(), (BindingZone::Stage(all_tracked_stages()), 0));
+}
+
+// ===========================================================================
+// BindingTypeMaxCountValidator: add_binding accounting
+// ===========================================================================
+
+#[test]
+fn validator_counts_uniform_buffers_and_dynamic_uniform_totals() {
+    let limits = Limits::defaults();
+
+    assert_eq!(
+        validator_with(12, ShaderStages::VERTEX, uniform_type()).validate(&limits, false),
+        Ok(())
+    );
+    assert_eq!(
+        validator_with(13, ShaderStages::VERTEX, uniform_type()).validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::UniformBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            12,
+            13
+        ))
+    );
+
+    // 9 dynamic uniforms: the per-stage uniform counter (9 <= 12) passes; the
+    // whole-pipeline dynamic total (9 > 8) fails with BindingZone::Pipeline.
+    let dynamic = validator_with(9, ShaderStages::VERTEX, dynamic_uniform_type());
+    assert_eq!(
+        dynamic.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicUniformBuffers,
+            BindingZone::Pipeline,
+            8,
+            9
+        ))
+    );
+    // The pipeline total ignores which stage the dynamic buffer is visible in.
+    let dynamic_compute = validator_with(9, ShaderStages::COMPUTE, dynamic_uniform_type());
+    assert_eq!(
+        dynamic_compute.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicUniformBuffers,
+            BindingZone::Pipeline,
+            8,
+            9
+        ))
+    );
+    // Boundary: 8 dynamic uniforms fit both the per-stage and pipeline limits.
+    assert_eq!(
+        validator_with(8, ShaderStages::VERTEX, dynamic_uniform_type())
+            .validate(&limits, false),
+        Ok(())
+    );
+    let mut raised = Limits::defaults();
+    raised.max_dynamic_uniform_buffers_per_pipeline_layout = 9;
+    assert_eq!(
+        validator_with(9, ShaderStages::VERTEX, dynamic_uniform_type())
+            .validate(&raised, false),
+        Ok(())
+    );
+}
+
+#[test]
+fn validator_counts_storage_buffers_and_dynamic_storage_totals() {
+    let limits = Limits::defaults();
+
+    assert_eq!(
+        validator_with(8, ShaderStages::VERTEX, storage_type(false)).validate(&limits, false),
+        Ok(())
+    );
+    assert_eq!(
+        validator_with(9, ShaderStages::VERTEX, storage_type(false)).validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::StorageBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            8,
+            9
+        ))
+    );
+    // Both read-only and read-write storage buffers share the counter.
+    assert_eq!(
+        validator_with(9, ShaderStages::VERTEX, storage_type(true)).validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::StorageBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            8,
+            9
+        ))
+    );
+
+    // 5 dynamic storage buffers: the per-stage storage count (5 <= 8) passes;
+    // the pipeline total (5 > 4) fails.
+    let dynamic = validator_with(5, ShaderStages::VERTEX, dynamic_storage_type(false));
+    assert_eq!(
+        dynamic.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicStorageBuffers,
+            BindingZone::Pipeline,
+            4,
+            5
+        ))
+    );
+    let dynamic_read_only = validator_with(5, ShaderStages::COMPUTE, dynamic_storage_type(true));
+    assert_eq!(
+        dynamic_read_only.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicStorageBuffers,
+            BindingZone::Pipeline,
+            4,
+            5
+        ))
+    );
+    assert_eq!(
+        validator_with(4, ShaderStages::VERTEX, dynamic_storage_type(false))
+            .validate(&limits, false),
+        Ok(())
+    );
+    let mut raised = Limits::defaults();
+    raised.max_dynamic_storage_buffers_per_pipeline_layout = 5;
+    assert_eq!(
+        validator_with(5, ShaderStages::VERTEX, dynamic_storage_type(false))
+            .validate(&raised, false),
+        Ok(())
+    );
+}
+
+#[test]
+fn validator_counts_textures_samplers_and_storage_textures() {
+    let limits = Limits::defaults();
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+    let storage_texture = storage_texture_type(
+        StorageTextureAccess::WriteOnly,
+        TextureFormat::Rgba8Unorm,
+        TextureViewDimension::D2,
+    );
+
+    assert_eq!(
+        validator_with(16, ShaderStages::VERTEX, texture).validate(&limits, false),
+        Ok(())
+    );
+    assert_eq!(
+        validator_with(17, ShaderStages::VERTEX, texture).validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            16,
+            17
+        ))
+    );
+    assert_eq!(
+        validator_with(16, ShaderStages::VERTEX, sampler_type()).validate(&limits, false),
+        Ok(())
+    );
+    assert_eq!(
+        validator_with(17, ShaderStages::VERTEX, sampler_type()).validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::Samplers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            16,
+            17
+        ))
+    );
+    assert_eq!(
+        validator_with(4, ShaderStages::VERTEX, storage_texture).validate(&limits, false),
+        Ok(())
+    );
+    assert_eq!(
+        validator_with(5, ShaderStages::VERTEX, storage_texture).validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::StorageTextures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            4,
+            5
+        ))
+    );
+}
+
+#[test]
+fn validator_counts_acceleration_structures() {
+    let limits = Limits::defaults();
+    let accel = accel_type(false);
+
+    // Default max_acceleration_structures_per_shader_stage is 0.
+    assert_eq!(
+        validator_with(1, ShaderStages::VERTEX, accel).validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::AccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            1
+        ))
+    );
+    let mut one = Limits::defaults();
+    one.max_acceleration_structures_per_shader_stage = 1;
+    assert_eq!(
+        validator_with(1, ShaderStages::VERTEX, accel).validate(&one, false),
+        Ok(())
+    );
+    assert_eq!(
+        validator_with(2, ShaderStages::VERTEX, accel).validate(&one, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::AccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            1,
+            2
+        ))
+    );
+
+    // Per-stage tie: one in vertex, fragment and compute all hit limit 1.
+    let mut tied = BindingTypeMaxCountValidator::default();
+    tied.add_binding(&entry(0, ShaderStages::VERTEX, accel));
+    tied.add_binding(&entry(1, ShaderStages::FRAGMENT, accel));
+    tied.add_binding(&entry(2, ShaderStages::COMPUTE, accel));
+    assert_eq!(tied.validate(&one, false), Ok(()));
+    tied.add_binding(&entry(3, ShaderStages::VERTEX, accel));
+    assert_eq!(
+        tied.validate(&one, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::AccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            1,
+            2
+        ))
+    );
+
+    // An acceleration-structure *array* does not feed this counter at all.
+    let mut array = BindingTypeMaxCountValidator::default();
+    array.add_binding(&with_count(
+        entry(0, ShaderStages::VERTEX, accel),
+        3,
+    ));
+    let mut array_limits = Limits::defaults();
+    array_limits.max_binding_array_elements_per_shader_stage = 3;
+    array_limits.max_binding_array_acceleration_structure_elements_per_shader_stage = 3;
+    array_limits.max_acceleration_structures_per_shader_stage = 0;
+    array_limits.max_buffers_and_acceleration_structures_per_shader_stage = 100;
+    assert_eq!(array.validate(&array_limits, false), Ok(()));
+    assert_eq!(array.validate_binding_arrays(), Ok(()));
+}
+
+#[test]
+fn validator_counts_external_texture_conservatively() {
+    let external = external_texture_type();
+
+    // One external texture = 4 sampled textures + 1 sampler + 1 uniform.
+    let mut sampled_limit_3 = Limits::defaults();
+    sampled_limit_3.max_sampled_textures_per_shader_stage = 3;
+    assert_eq!(
+        validator_with(1, ShaderStages::VERTEX, external).validate(&sampled_limit_3, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            3,
+            4
+        ))
+    );
+    let mut sampled_limit_4 = Limits::defaults();
+    sampled_limit_4.max_sampled_textures_per_shader_stage = 4;
+    assert_eq!(
+        validator_with(1, ShaderStages::VERTEX, external).validate(&sampled_limit_4, false),
+        Ok(())
+    );
+
+    let mut sampler_limit_0 = sampled_limit_4.clone();
+    sampler_limit_0.max_samplers_per_shader_stage = 0;
+    assert_eq!(
+        validator_with(1, ShaderStages::VERTEX, external).validate(&sampler_limit_0, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::Samplers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            1
+        ))
+    );
+    let mut uniform_limit_0 = sampled_limit_4.clone();
+    uniform_limit_0.max_uniform_buffers_per_shader_stage = 0;
+    assert_eq!(
+        validator_with(1, ShaderStages::VERTEX, external).validate(&uniform_limit_0, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::UniformBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            1
+        ))
+    );
+
+    // Three externals: 12 sampled, 3 samplers, 3 uniforms.
+    let mut three_sampled = Limits::defaults();
+    three_sampled.max_sampled_textures_per_shader_stage = 12;
+    assert_eq!(
+        validator_with(3, ShaderStages::VERTEX, external).validate(&three_sampled, false),
+        Ok(())
+    );
+    let mut sampled_11 = three_sampled.clone();
+    sampled_11.max_sampled_textures_per_shader_stage = 11;
+    assert_eq!(
+        validator_with(3, ShaderStages::VERTEX, external).validate(&sampled_11, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            11,
+            12
+        ))
+    );
+    let mut sampler_2 = three_sampled.clone();
+    sampler_2.max_samplers_per_shader_stage = 2;
+    assert_eq!(
+        validator_with(3, ShaderStages::VERTEX, external).validate(&sampler_2, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::Samplers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            2,
+            3
+        ))
+    );
+    let mut uniform_2 = three_sampled.clone();
+    uniform_2.max_uniform_buffers_per_shader_stage = 2;
+    assert_eq!(
+        validator_with(3, ShaderStages::VERTEX, external).validate(&uniform_2, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::UniformBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            2,
+            3
+        ))
+    );
+    // External textures also feed the combined buffers+acceleration-structures
+    // counter through their conservative uniform-buffer count.
+    let mut combined_2 = three_sampled.clone();
+    combined_2.max_buffers_and_acceleration_structures_per_shader_stage = 2;
+    assert_eq!(
+        validator_with(3, ShaderStages::VERTEX, external).validate(&combined_2, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BuffersAndAccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            2,
+            3
+        ))
+    );
+    assert_eq!(
+        validator_with(3, ShaderStages::VERTEX, external).validate(&combined_2, true),
+        Ok(())
+    );
+
+    // VERTEX_FRAGMENT externals count in both stages and tie for the maximum.
+    assert_eq!(
+        validator_with(5, ShaderStages::VERTEX_FRAGMENT, external)
+            .validate(&Limits::defaults(), false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::VERTEX.union(ShaderStages::FRAGMENT)),
+            16,
+            20
+        ))
+    );
+}
+
+#[test]
+fn validator_external_texture_with_count_takes_the_array_branch() {
+    // Layout validation rejects an ExternalTexture with `count` (see
+    // external_texture_count_is_array_unsupported_after_the_feature_gate),
+    // but upstream's validator itself dispatches on `count.is_some()` first:
+    // such an entry only feeds binding_array_elements, not the conservative
+    // 4/1/1 accounting.
+    let ext_array = with_count(
+        entry(0, ShaderStages::VERTEX, external_texture_type()),
+        3,
+    );
+    let v = validator_with_entries(&[ext_array]);
+
+    let mut limits = Limits::defaults();
+    limits.max_binding_array_elements_per_shader_stage = 2;
+    // Zero limits prove the conservative sampled/sampler/uniform accounting
+    // is bypassed on the array branch.
+    limits.max_sampled_textures_per_shader_stage = 0;
+    limits.max_samplers_per_shader_stage = 0;
+    limits.max_uniform_buffers_per_shader_stage = 0;
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = 0;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            2,
+            3
+        ))
+    );
+
+    limits.max_binding_array_elements_per_shader_stage = 3;
+    assert_eq!(v.validate(&limits, false), Ok(()));
+    // It still sets the bindless flag (no uniform buffer here, so no conflict
+    // on its own; adding a plain uniform buffer triggers the conflict).
+    assert_eq!(v.validate_binding_arrays(), Ok(()));
+    let with_uniform =
+        validator_with_entries(&[ext_array, entry(1, ShaderStages::VERTEX, uniform_type())]);
+    assert_eq!(
+        with_uniform.validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+}
+
+#[test]
+fn validator_counts_arrays_only_as_array_elements() {
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+
+    // Texture array count 4: only binding_array_elements sees it.
+    let texture_array = with_count(entry(0, ShaderStages::VERTEX, texture), 4);
+    let v = validator_with_entries(&[texture_array]);
+    assert_eq!(
+        v.validate(&Limits::defaults(), false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            4
+        ))
+    );
+    let mut texture_array_limits = Limits::defaults();
+    texture_array_limits.max_binding_array_elements_per_shader_stage = 4;
+    // A zero sampled-texture limit proves the array did not feed the
+    // sampled-texture counter.
+    texture_array_limits.max_sampled_textures_per_shader_stage = 0;
+    assert_eq!(v.validate(&texture_array_limits, false), Ok(()));
+
+    // Sampler array count 3: binding_array_elements + binding_array_sampler_elements.
+    let sampler_array = with_count(entry(0, ShaderStages::VERTEX, sampler_type()), 3);
+    let v = validator_with_entries(&[sampler_array]);
+    assert_eq!(
+        v.validate(&Limits::defaults(), false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            3
+        ))
+    );
+    let mut sampler_array_limits = Limits::defaults();
+    sampler_array_limits.max_binding_array_elements_per_shader_stage = 3;
+    sampler_array_limits.max_binding_array_sampler_elements_per_shader_stage = 2;
+    assert_eq!(
+        v.validate(&sampler_array_limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArraySamplerElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            2,
+            3
+        ))
+    );
+    sampler_array_limits.max_binding_array_sampler_elements_per_shader_stage = 3;
+    // The ordinary sampler counter is untouched.
+    sampler_array_limits.max_samplers_per_shader_stage = 0;
+    assert_eq!(v.validate(&sampler_array_limits, false), Ok(()));
+
+    // Acceleration-structure array count 3.
+    let as_array = with_count(entry(0, ShaderStages::VERTEX, accel_type(false)), 3);
+    let v = validator_with_entries(&[as_array]);
+    assert_eq!(
+        v.validate(&Limits::defaults(), false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            3
+        ))
+    );
+    let mut as_array_limits = Limits::defaults();
+    as_array_limits.max_binding_array_elements_per_shader_stage = 3;
+    as_array_limits.max_binding_array_acceleration_structure_elements_per_shader_stage = 2;
+    assert_eq!(
+        v.validate(&as_array_limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayAccelerationStructureElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            2,
+            3
+        ))
+    );
+    as_array_limits.max_binding_array_acceleration_structure_elements_per_shader_stage = 3;
+    // The ordinary acceleration-structure counter stays zero (its default
+    // limit is 0); only the array-specific counters see the entry.
+    assert_eq!(v.validate(&as_array_limits, false), Ok(()));
+    assert_eq!(v.validate_binding_arrays(), Ok(()));
+
+    // A uniform array does not feed uniform_buffers (or dynamic totals).
+    let uniform_array = with_count(entry(0, ShaderStages::VERTEX, uniform_type()), 4);
+    let v = validator_with_entries(&[uniform_array]);
+    let mut uniform_array_limits = Limits::defaults();
+    uniform_array_limits.max_binding_array_elements_per_shader_stage = 4;
+    uniform_array_limits.max_uniform_buffers_per_shader_stage = 0;
+    uniform_array_limits.max_buffers_and_acceleration_structures_per_shader_stage = 0;
+    assert_eq!(v.validate(&uniform_array_limits, false), Ok(()));
+    assert_eq!(v.validate_binding_arrays(), Ok(()));
+
+    // A dynamically offset uniform array feeds neither uniform_buffers nor
+    // the pipeline dynamic total, so it is not a binding-array conflict.
+    let dynamic_array = with_count(
+        entry(0, ShaderStages::VERTEX, dynamic_uniform_type()),
+        2,
+    );
+    let v = validator_with_entries(&[dynamic_array]);
+    let mut dynamic_array_limits = Limits::defaults();
+    dynamic_array_limits.max_binding_array_elements_per_shader_stage = 2;
+    dynamic_array_limits.max_uniform_buffers_per_shader_stage = 0;
+    dynamic_array_limits.max_dynamic_uniform_buffers_per_pipeline_layout = 0;
+    dynamic_array_limits.max_buffers_and_acceleration_structures_per_shader_stage = 0;
+    assert_eq!(v.validate(&dynamic_array_limits, false), Ok(()));
+    assert_eq!(v.validate_binding_arrays(), Ok(()));
+
+    // Some(0) is still an array: it adds zero elements and succeeds against
+    // zero array limits (the bindless flag it sets is checked separately).
+    let zero_array = with_count(entry(0, ShaderStages::VERTEX, texture), 0);
+    let v = validator_with_entries(&[zero_array]);
+    assert_eq!(v.validate(&Limits::defaults(), false), Ok(()));
+    assert_eq!(v.validate_binding_arrays(), Ok(()));
+}
+
+#[test]
+fn validator_array_element_totals_span_types_and_stages() {
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+    let mut v = BindingTypeMaxCountValidator::default();
+    v.add_binding(&with_count(
+        entry(0, ShaderStages::VERTEX, texture),
+        2,
+    ));
+    v.add_binding(&with_count(
+        entry(1, ShaderStages::FRAGMENT, sampler_type()),
+        3,
+    ));
+    v.add_binding(&with_count(
+        entry(2, ShaderStages::COMPUTE, accel_type(false)),
+        4,
+    ));
+
+    let mut limits = Limits::defaults();
+    limits.max_binding_array_elements_per_shader_stage = 3;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayElements,
+            BindingZone::Stage(ShaderStages::COMPUTE),
+            3,
+            4
+        ))
+    );
+    limits.max_binding_array_elements_per_shader_stage = 4;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArraySamplerElements,
+            BindingZone::Stage(ShaderStages::FRAGMENT),
+            0,
+            3
+        ))
+    );
+    limits.max_binding_array_sampler_elements_per_shader_stage = 3;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayAccelerationStructureElements,
+            BindingZone::Stage(ShaderStages::COMPUTE),
+            0,
+            4
+        ))
+    );
+    limits.max_binding_array_acceleration_structure_elements_per_shader_stage = 4;
+    assert_eq!(v.validate(&limits, false), Ok(()));
+}
+
+#[test]
+fn validator_per_stage_max_ties_and_task_mesh_visibility() {
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+
+    // 2 vertex, 3 fragment, 1 compute sampled textures: fragment is the max.
+    let mut v = BindingTypeMaxCountValidator::default();
+    let mut i = 0;
+    while i < 2 {
+        v.add_binding(&entry(i, ShaderStages::VERTEX, texture));
+        i += 1;
+    }
+    i = 0;
+    while i < 3 {
+        v.add_binding(&entry(10 + i, ShaderStages::FRAGMENT, texture));
+        i += 1;
+    }
+    v.add_binding(&entry(20, ShaderStages::COMPUTE, texture));
+    let mut limit_2 = Limits::defaults();
+    limit_2.max_sampled_textures_per_shader_stage = 2;
+    assert_eq!(
+        v.validate(&limit_2, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::FRAGMENT),
+            2,
+            3
+        ))
+    );
+
+    // 3 vertex and 3 fragment tie; compute is 1.
+    let mut tied = BindingTypeMaxCountValidator::default();
+    i = 0;
+    while i < 3 {
+        tied.add_binding(&entry(i, ShaderStages::VERTEX, texture));
+        tied.add_binding(&entry(10 + i, ShaderStages::FRAGMENT, texture));
+        i += 1;
+    }
+    tied.add_binding(&entry(20, ShaderStages::COMPUTE, texture));
+    assert_eq!(
+        tied.validate(&limit_2, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::VERTEX.union(ShaderStages::FRAGMENT)),
+            2,
+            3
+        ))
+    );
+    let mut limit_3 = Limits::defaults();
+    limit_3.max_sampled_textures_per_shader_stage = 3;
+    assert_eq!(tied.validate(&limit_3, false), Ok(()));
+
+    // TASK/MESH-only visibility is not counted by upstream's counter bucket
+    // set, so even 20 task-visible textures pass the default limit of 16.
+    let task_only = validator_with(20, ShaderStages::TASK, texture);
+    assert_eq!(task_only.validate(&Limits::defaults(), false), Ok(()));
+    let mesh_only = validator_with(20, ShaderStages::MESH, sampler_type());
+    assert_eq!(mesh_only.validate(&Limits::defaults(), false), Ok(()));
+    // TASK|VERTEX only feeds the vertex bucket.
+    let mut mixed = BindingTypeMaxCountValidator::default();
+    mixed.add_binding(&entry(
+        0,
+        ShaderStages::VERTEX.union(ShaderStages::TASK),
+        texture,
+    ));
+    let mut zero = Limits::defaults();
+    zero.max_sampled_textures_per_shader_stage = 0;
+    assert_eq!(
+        mixed.validate(&zero, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            1
+        ))
+    );
+
+    // Uniform tie: 12 vertex and 12 fragment uniform buffers; compute has 1.
+    let mut uniforms = BindingTypeMaxCountValidator::default();
+    i = 0;
+    while i < 12 {
+        uniforms.add_binding(&entry(i, ShaderStages::VERTEX, uniform_type()));
+        uniforms.add_binding(&entry(100 + i, ShaderStages::FRAGMENT, uniform_type()));
+        i += 1;
+    }
+    uniforms.add_binding(&entry(200, ShaderStages::COMPUTE, uniform_type()));
+    assert_eq!(uniforms.validate(&Limits::defaults(), false), Ok(()));
+    let mut uniform_limit_11 = Limits::defaults();
+    uniform_limit_11.max_uniform_buffers_per_shader_stage = 11;
+    assert_eq!(
+        uniforms.validate(&uniform_limit_11, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::UniformBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX.union(ShaderStages::FRAGMENT)),
+            11,
+            12
+        ))
+    );
+}
+
+#[test]
+fn validator_validate_reports_violations_in_upstream_order_then_combined_then_strict() {
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+    let storage_texture = storage_texture_type(
+        StorageTextureAccess::WriteOnly,
+        TextureFormat::Rgba8Unorm,
+        TextureViewDimension::D2,
+    );
+
+    // Accumulate a violation of every count kind, all in the vertex stage so
+    // the expected zones/counts are simple.
+    let mut v = BindingTypeMaxCountValidator::default();
+    let mut i = 0;
+    while i < 9 {
+        v.add_binding(&entry(i, ShaderStages::VERTEX, dynamic_uniform_type()));
+        i += 1;
+    }
+    i = 0;
+    while i < 5 {
+        v.add_binding(&entry(
+            100 + i,
+            ShaderStages::VERTEX,
+            dynamic_storage_type(false),
+        ));
+        i += 1;
+    }
+    i = 0;
+    while i < 17 {
+        v.add_binding(&entry(200 + i, ShaderStages::VERTEX, texture));
+        i += 1;
+    }
+    i = 0;
+    while i < 17 {
+        v.add_binding(&entry(300 + i, ShaderStages::VERTEX, sampler_type()));
+        i += 1;
+    }
+    i = 0;
+    while i < 4 {
+        v.add_binding(&entry(
+            400 + i,
+            ShaderStages::VERTEX,
+            storage_type(false),
+        ));
+        i += 1;
+    }
+    i = 0;
+    while i < 5 {
+        v.add_binding(&entry(500 + i, ShaderStages::VERTEX, storage_texture));
+        i += 1;
+    }
+    i = 0;
+    while i < 4 {
+        v.add_binding(&entry(600 + i, ShaderStages::VERTEX, uniform_type()));
+        i += 1;
+    }
+    // Arrays: 17 + 18 + 19 = 54 binding-array elements total.
+    v.add_binding(&with_count(
+        entry(700, ShaderStages::VERTEX, texture),
+        17,
+    ));
+    v.add_binding(&with_count(
+        entry(701, ShaderStages::VERTEX, sampler_type()),
+        18,
+    ));
+    v.add_binding(&with_count(
+        entry(702, ShaderStages::VERTEX, accel_type(false)),
+        19,
+    ));
+    // One non-array acceleration structure.
+    v.add_binding(&entry(800, ShaderStages::VERTEX, accel_type(false)));
+
+    let mut limits = Limits::defaults();
+    // uniform 4 + 9 dynamic = 13; storage 4 + 5 dynamic = 9; accel 1 => 23.
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = 20;
+
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicUniformBuffers,
+            BindingZone::Pipeline,
+            8,
+            9
+        ))
+    );
+    limits.max_dynamic_uniform_buffers_per_pipeline_layout = 9;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicStorageBuffers,
+            BindingZone::Pipeline,
+            4,
+            5
+        ))
+    );
+    limits.max_dynamic_storage_buffers_per_pipeline_layout = 5;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            16,
+            17
+        ))
+    );
+    limits.max_sampled_textures_per_shader_stage = 17;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::Samplers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            16,
+            17
+        ))
+    );
+    limits.max_samplers_per_shader_stage = 17;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::StorageBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            8,
+            9
+        ))
+    );
+    limits.max_storage_buffers_per_shader_stage = 9;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::StorageTextures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            4,
+            5
+        ))
+    );
+    limits.max_storage_textures_per_shader_stage = 5;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::UniformBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            12,
+            13
+        ))
+    );
+    limits.max_uniform_buffers_per_shader_stage = 13;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            54
+        ))
+    );
+    limits.max_binding_array_elements_per_shader_stage = 54;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArraySamplerElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            18
+        ))
+    );
+    limits.max_binding_array_sampler_elements_per_shader_stage = 18;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayAccelerationStructureElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            19
+        ))
+    );
+    limits.max_binding_array_acceleration_structure_elements_per_shader_stage = 19;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::AccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            0,
+            1
+        ))
+    );
+    limits.max_acceleration_structures_per_shader_stage = 1;
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BuffersAndAccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            20,
+            23
+        ))
+    );
+    // Inclusive boundary: raising the combined limit to the exact count
+    // succeeds.
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = 23;
+    assert_eq!(v.validate(&limits, false), Ok(()));
+    // strict_webgpu_compliance skips only the combined check, so the same
+    // validator passes with the combined limit still at 20.
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = 20;
+    assert_eq!(v.validate(&limits, true), Ok(()));
+    // ... but strict does not skip any per-type check.
+    limits.max_samplers_per_shader_stage = 16;
+    assert_eq!(
+        v.validate(&limits, true),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::Samplers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            16,
+            17
+        ))
+    );
+}
+
+#[test]
+fn validator_combined_buffers_and_acceleration_structures_strict_flag() {
+    let mut limits = Limits::defaults();
+    limits.max_uniform_buffers_per_shader_stage = 100;
+    limits.max_storage_buffers_per_shader_stage = 100;
+    limits.max_acceleration_structures_per_shader_stage = 100;
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = 3;
+
+    let mut v = BindingTypeMaxCountValidator::default();
+    let mut i = 0;
+    while i < 2 {
+        v.add_binding(&entry(i, ShaderStages::VERTEX, uniform_type()));
+        i += 1;
+    }
+    v.add_binding(&entry(10, ShaderStages::VERTEX, storage_type(false)));
+    v.add_binding(&entry(11, ShaderStages::VERTEX, accel_type(false)));
+
+    // vertex: 2 uniform + 1 storage + 1 acceleration structure = 4.
+    assert_eq!(
+        v.buffers_and_acceleration_structures().max(),
+        (BindingZone::Stage(ShaderStages::VERTEX), 4)
+    );
+    assert_eq!(v.buffers_and_acceleration_structures_in_vertex_stage(), 4);
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BuffersAndAccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            3,
+            4
+        ))
+    );
+    // strict_webgpu_compliance skips the combined check.
+    assert_eq!(v.validate(&limits, true), Ok(()));
+    // Inclusive boundary for the combined limit.
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = 4;
+    assert_eq!(v.validate(&limits, false), Ok(()));
+    // Strict mode still enforces the individual type limits.
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = 100;
+    limits.max_uniform_buffers_per_shader_stage = 1;
+    assert_eq!(
+        v.validate(&limits, true),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::UniformBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            1,
+            2
+        ))
+    );
+}
+
+#[test]
+fn validator_dynamic_totals_are_pipeline_scoped_and_ignore_visibility_buckets() {
+    let limits = Limits::defaults();
+
+    // TASK visibility is not a per-stage bucket, but the pipeline dynamic
+    // totals are visibility-independent: 9 task-visible dynamic uniforms fail
+    // the pipeline limit of 8 even though uniform_buffers.max() is 0.
+    assert_eq!(
+        validator_with(9, ShaderStages::TASK, dynamic_uniform_type())
+            .validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicUniformBuffers,
+            BindingZone::Pipeline,
+            8,
+            9
+        ))
+    );
+    assert_eq!(
+        validator_with(5, ShaderStages::TASK, dynamic_storage_type(false))
+            .validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicStorageBuffers,
+            BindingZone::Pipeline,
+            4,
+            5
+        ))
+    );
+
+    // 4 vertex + 4 fragment dynamic uniforms pass; a 9th in compute turns the
+    // pipeline total to 9 and fails.
+    let mut v = BindingTypeMaxCountValidator::default();
+    let mut i = 0;
+    while i < 4 {
+        v.add_binding(&entry(i, ShaderStages::VERTEX, dynamic_uniform_type()));
+        v.add_binding(&entry(
+            10 + i,
+            ShaderStages::FRAGMENT,
+            dynamic_uniform_type(),
+        ));
+        i += 1;
+    }
+    assert_eq!(v.validate(&limits, false), Ok(()));
+    v.add_binding(&entry(30, ShaderStages::COMPUTE, dynamic_uniform_type()));
+    assert_eq!(
+        v.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicUniformBuffers,
+            BindingZone::Pipeline,
+            8,
+            9
+        ))
+    );
+
+    // Dynamic storage totals behave the same way and span stages.
+    let mut s = BindingTypeMaxCountValidator::default();
+    i = 0;
+    while i < 2 {
+        s.add_binding(&entry(
+            i,
+            ShaderStages::VERTEX,
+            dynamic_storage_type(false),
+        ));
+        s.add_binding(&entry(
+            10 + i,
+            ShaderStages::FRAGMENT,
+            dynamic_storage_type(true),
+        ));
+        i += 1;
+    }
+    assert_eq!(s.validate(&limits, false), Ok(()));
+    s.add_binding(&entry(30, ShaderStages::COMPUTE, dynamic_storage_type(false)));
+    assert_eq!(
+        s.validate(&limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicStorageBuffers,
+            BindingZone::Pipeline,
+            4,
+            5
+        ))
+    );
+}
+
+#[test]
+fn validator_merge_sums_all_counters_with_upstream_quirks() {
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+
+    let mut a = BindingTypeMaxCountValidator::default();
+    a.add_binding(&entry(0, ShaderStages::VERTEX, uniform_type()));
+    a.add_binding(&entry(1, ShaderStages::VERTEX, uniform_type()));
+    a.add_binding(&entry(2, ShaderStages::COMPUTE, dynamic_uniform_type()));
+    a.add_binding(&with_count(
+        entry(3, ShaderStages::VERTEX, texture),
+        5,
+    ));
+    a.add_binding(&with_count(
+        entry(4, ShaderStages::FRAGMENT, sampler_type()),
+        2,
+    ));
+    a.add_binding(&entry(5, ShaderStages::VERTEX, accel_type(false)));
+    a.add_binding(&entry(6, ShaderStages::VERTEX, texture));
+
+    let mut b = BindingTypeMaxCountValidator::default();
+    b.add_binding(&entry(0, ShaderStages::VERTEX, uniform_type()));
+    b.add_binding(&entry(1, ShaderStages::FRAGMENT, uniform_type()));
+    b.add_binding(&entry(2, ShaderStages::VERTEX, dynamic_storage_type(false)));
+    b.add_binding(&with_count(
+        entry(3, ShaderStages::VERTEX, sampler_type()),
+        4,
+    ));
+    b.add_binding(&with_count(
+        entry(4, ShaderStages::VERTEX, accel_type(false)),
+        3,
+    ));
+    b.add_binding(&entry(5, ShaderStages::VERTEX, texture));
+    b.add_binding(&entry(6, ShaderStages::FRAGMENT, accel_type(false)));
+
+    // Each input alone mixes arrays with dynamic offsets and uniform buffers.
+    assert_eq!(
+        a.validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+    assert_eq!(
+        b.validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+
+    let mut merged = BindingTypeMaxCountValidator::default();
+    merged.merge(&a);
+    merged.merge(&b);
+
+    // Merged totals:
+    //   uniform: vertex 2+1=3, fragment 1, compute 1
+    //   storage: vertex 1
+    //   acceleration structures: vertex 1, fragment 1
+    //   sampled textures: vertex 1+1=2
+    //   binding_array_elements: vertex 5+4+3=12, fragment 2
+    //   binding_array_sampler_elements: vertex 4, fragment 2
+    //   binding_array_acceleration_structure_elements: vertex 3
+    //   dynamic uniform 1, dynamic storage 1
+    assert_eq!(merged.buffers_and_acceleration_structures_in_vertex_stage(), 5);
+    assert_eq!(
+        merged.buffers_and_acceleration_structures().max(),
+        (BindingZone::Stage(ShaderStages::VERTEX), 5)
+    );
+
+    // Upstream's merge does not propagate `has_bindless_array`: both inputs
+    // mix arrays with uniform/dynamic buffers, yet the merged validator
+    // reports the binding-array conflict as absent.
+    assert_eq!(merged.validate_binding_arrays(), Ok(()));
+
+    // Sampled-texture merge: 1 (a) + 1 (b) = 2 in vertex.
+    let mut sampled_limit = Limits::defaults();
+    sampled_limit.max_sampled_textures_per_shader_stage = 1;
+    assert_eq!(
+        merged.validate(&sampled_limit, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            1,
+            2
+        ))
+    );
+    // Uniform merge: vertex 3 (a's 2 + b's 1), fragment 1, compute 1.
+    let mut uniform_limit = Limits::defaults();
+    uniform_limit.max_uniform_buffers_per_shader_stage = 2;
+    assert_eq!(
+        merged.validate(&uniform_limit, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::UniformBuffers,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            2,
+            3
+        ))
+    );
+
+    let mut array_limits = Limits::defaults();
+    array_limits.max_binding_array_elements_per_shader_stage = 12;
+    array_limits.max_binding_array_sampler_elements_per_shader_stage = 4;
+    array_limits.max_binding_array_acceleration_structure_elements_per_shader_stage = 3;
+    // acceleration structures: a vertex 1 + b fragment 1, tie at 1.
+    assert_eq!(
+        merged.validate(&array_limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::AccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX.union(ShaderStages::FRAGMENT)),
+            0,
+            1
+        ))
+    );
+    array_limits.max_acceleration_structures_per_shader_stage = 1;
+    assert_eq!(merged.validate(&array_limits, false), Ok(()));
+    array_limits.max_buffers_and_acceleration_structures_per_shader_stage = 4;
+    assert_eq!(
+        merged.validate(&array_limits, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BuffersAndAccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            4,
+            5
+        ))
+    );
+    array_limits.max_buffers_and_acceleration_structures_per_shader_stage = 5;
+    assert_eq!(merged.validate(&array_limits, false), Ok(()));
+    // The merged binding-array sampler/AS counters are visible through the
+    // earlier checks, too.
+    let mut sampler_array_limit = array_limits.clone();
+    sampler_array_limit.max_binding_array_sampler_elements_per_shader_stage = 3;
+    assert_eq!(
+        merged.validate(&sampler_array_limit, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArraySamplerElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            3,
+            4
+        ))
+    );
+    let mut as_array_limit = array_limits.clone();
+    as_array_limit.max_binding_array_acceleration_structure_elements_per_shader_stage = 2;
+    assert_eq!(
+        merged.validate(&as_array_limit, false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::BindingArrayAccelerationStructureElements,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            2,
+            3
+        ))
+    );
+
+    // Pipeline dynamic totals also add across a merge: 8 + 1 dynamic uniforms,
+    // 4 + 1 dynamic storage buffers.
+    let mut left = BindingTypeMaxCountValidator::default();
+    let mut i = 0;
+    while i < 8 {
+        left.add_binding(&entry(i, ShaderStages::VERTEX, dynamic_uniform_type()));
+        i += 1;
+    }
+    let mut right = BindingTypeMaxCountValidator::default();
+    right.add_binding(&entry(0, ShaderStages::COMPUTE, dynamic_uniform_type()));
+    left.merge(&right);
+    assert_eq!(
+        left.validate(&Limits::defaults(), false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicUniformBuffers,
+            BindingZone::Pipeline,
+            8,
+            9
+        ))
+    );
+
+    let mut storage_left = BindingTypeMaxCountValidator::default();
+    i = 0;
+    while i < 4 {
+        storage_left.add_binding(&entry(
+            i,
+            ShaderStages::VERTEX,
+            dynamic_storage_type(false),
+        ));
+        i += 1;
+    }
+    let mut storage_right = BindingTypeMaxCountValidator::default();
+    storage_right.add_binding(&entry(
+        0,
+        ShaderStages::FRAGMENT,
+        dynamic_storage_type(false),
+    ));
+    storage_left.merge(&storage_right);
+    assert_eq!(
+        storage_left.validate(&Limits::defaults(), false),
+        Err(max_count_error(
+            BindingTypeMaxCountErrorKind::DynamicStorageBuffers,
+            BindingZone::Pipeline,
+            4,
+            5
+        ))
+    );
+}
+
+#[test]
+fn validator_validate_binding_arrays_matches_upstream_conflicts() {
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+    let array = with_count(entry(0, ShaderStages::VERTEX, texture), 1);
+    let uniform = entry(1, ShaderStages::VERTEX, uniform_type());
+    let dynamic_uniform = entry(2, ShaderStages::VERTEX, dynamic_uniform_type());
+    let dynamic_storage = entry(3, ShaderStages::VERTEX, dynamic_storage_type(false));
+    let external = entry(4, ShaderStages::VERTEX, external_texture_type());
+    let uniform_array = with_count(entry(5, ShaderStages::VERTEX, uniform_type()), 4);
+    let dynamic_uniform_array = with_count(
+        entry(6, ShaderStages::VERTEX, dynamic_uniform_type()),
+        2,
+    );
+    let dynamic_storage_array = with_count(
+        entry(7, ShaderStages::VERTEX, dynamic_storage_type(false)),
+        2,
+    );
+    let sampler_array = with_count(entry(8, ShaderStages::VERTEX, sampler_type()), 1);
+    let as_array = with_count(entry(9, ShaderStages::VERTEX, accel_type(false)), 1);
+    let zero_array = with_count(entry(10, ShaderStages::VERTEX, texture), 0);
+
+    // Without a binding array there is no conflict, even with dynamic buffers
+    // and uniform buffers together.
+    assert_eq!(
+        validator_with_entries(&[uniform, dynamic_uniform, dynamic_storage])
+            .validate_binding_arrays(),
+        Ok(())
+    );
+    // Alone, each array or non-array entry is fine.
+    let alone = [
+        array,
+        uniform,
+        dynamic_uniform,
+        dynamic_storage,
+        external,
+        uniform_array,
+        dynamic_uniform_array,
+        dynamic_storage_array,
+        sampler_array,
+        as_array,
+        zero_array,
+    ];
+    let mut i = 0;
+    while i < alone.len() {
+        assert_eq!(
+            validator_with_entries(&[alone[i]]).validate_binding_arrays(),
+            Ok(()),
+            "entry {:?} alone",
+            alone[i]
+        );
+        i += 1;
+    }
+
+    // Binding array + non-array uniform buffer.
+    assert_eq!(
+        validator_with_entries(&[array, uniform]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    // Binding array + non-array dynamic uniform buffer.
+    assert_eq!(
+        validator_with_entries(&[array, dynamic_uniform]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+    // Binding array + non-array dynamic storage buffer.
+    assert_eq!(
+        validator_with_entries(&[array, dynamic_storage]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+    // The dynamic-offset conflict is checked before the uniform-buffer one.
+    assert_eq!(
+        validator_with_entries(&[array, uniform, dynamic_storage]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+
+    // Uniform arrays and dynamically offset arrays do not increment the
+    // ordinary uniform/dynamic counters, so on their own they do not conflict.
+    assert_eq!(
+        validator_with_entries(&[uniform_array]).validate_binding_arrays(),
+        Ok(())
+    );
+    assert_eq!(
+        validator_with_entries(&[dynamic_uniform_array]).validate_binding_arrays(),
+        Ok(())
+    );
+    assert_eq!(
+        validator_with_entries(&[dynamic_storage_array]).validate_binding_arrays(),
+        Ok(())
+    );
+    // ... but an array plus a non-array uniform/dynamic buffer does.
+    assert_eq!(
+        validator_with_entries(&[uniform_array, uniform]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    assert_eq!(
+        validator_with_entries(&[uniform_array, dynamic_uniform]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+    assert_eq!(
+        validator_with_entries(&[sampler_array, uniform]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    assert_eq!(
+        validator_with_entries(&[as_array, uniform]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    assert_eq!(
+        validator_with_entries(&[as_array, dynamic_storage]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+
+    // Some(0) still sets the bindless flag, so it conflicts with a uniform
+    // buffer even though it adds zero array elements.
+    assert_eq!(
+        validator_with_entries(&[zero_array, uniform]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    assert_eq!(
+        validator_with_entries(&[zero_array, dynamic_storage]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+
+    // External textures feed the uniform-buffer counter conservatively, so an
+    // external texture plus any binding array is a uniform-buffer conflict.
+    assert_eq!(
+        validator_with_entries(&[external, array]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    assert_eq!(
+        validator_with_entries(&[external, sampler_array]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    assert_eq!(
+        validator_with_entries(&[external, as_array]).validate_binding_arrays(),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    // Without a binding array, no dynamic-offset conflict is raised, even
+    // though the external texture feeds uniform_buffers.
+    assert_eq!(
+        validator_with_entries(&[external, dynamic_uniform]).validate_binding_arrays(),
+        Ok(())
+    );
+}
+
+#[test]
+fn binding_type_max_count_error_kind_limit_names_match_upstream() {
+    let cases = [
+        (
+            BindingTypeMaxCountErrorKind::DynamicUniformBuffers,
+            "max_dynamic_uniform_buffers_per_pipeline_layout",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::DynamicStorageBuffers,
+            "max_dynamic_storage_buffers_per_pipeline_layout",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::SampledTextures,
+            "max_sampled_textures_per_shader_stage",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::Samplers,
+            "max_samplers_per_shader_stage",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::StorageBuffers,
+            "max_storage_buffers_per_shader_stage",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::StorageTextures,
+            "max_storage_textures_per_shader_stage",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::UniformBuffers,
+            "max_uniform_buffers_per_shader_stage",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::BindingArrayElements,
+            "max_binding_array_elements_per_shader_stage",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::BindingArraySamplerElements,
+            "max_binding_array_sampler_elements_per_shader_stage",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::BindingArrayAccelerationStructureElements,
+            "max_binding_array_acceleration_structure_elements_per_shader_stage",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::AccelerationStructures,
+            "max_acceleration_structures_per_shader_stage",
+        ),
+        (
+            BindingTypeMaxCountErrorKind::BuffersAndAccelerationStructures,
+            "max_buffers_and_acceleration_structures_per_shader_stage",
+        ),
+    ];
+    let mut i = 0;
+    while i < cases.len() {
+        assert_eq!(cases[i].0.limit_name(), cases[i].1);
+        i += 1;
+    }
+}
+
+// ===========================================================================
+// Whole-layout validation: count pass and binding-array conflicts
+// ===========================================================================
+
+#[test]
+fn layout_count_validation_reports_upstream_payloads_and_boundaries() {
+    let defaults = Limits::defaults();
+    let ctx = ctx_limits(defaults.clone());
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+    let storage_texture = storage_texture_type(
+        StorageTextureAccess::WriteOnly,
+        TextureFormat::Rgba8Unorm,
+        TextureViewDimension::D2,
+    );
+
+    // 17 sampled textures visible from both stages: tie zone, per-stage max.
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &repeated_entries(17, ShaderStages::VERTEX_FRAGMENT, texture),
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::SampledTextures,
+        BindingZone::Stage(ShaderStages::VERTEX.union(ShaderStages::FRAGMENT)),
+        16,
+        17,
+    );
+    // Inclusive boundary: exactly 16 passes.
+    assert_eq!(
+        validate_bind_group_layout(
+            &repeated_entries(16, ShaderStages::VERTEX_FRAGMENT, texture),
+            &ctx
+        ),
+        Ok(())
+    );
+
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &repeated_entries(17, ShaderStages::VERTEX, sampler_type()),
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::Samplers,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        16,
+        17,
+    );
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &repeated_entries(13, ShaderStages::VERTEX, uniform_type()),
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::UniformBuffers,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        12,
+        13,
+    );
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &repeated_entries(9, ShaderStages::VERTEX, storage_type(true)),
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::StorageBuffers,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        8,
+        9,
+    );
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &repeated_entries(5, ShaderStages::VERTEX, storage_texture),
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::StorageTextures,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        4,
+        5,
+    );
+
+    // Dynamic pipeline totals.
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &repeated_entries(9, ShaderStages::VERTEX, dynamic_uniform_type()),
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::DynamicUniformBuffers,
+        BindingZone::Pipeline,
+        8,
+        9,
+    );
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &repeated_entries(
+                5,
+                ShaderStages::VERTEX,
+                dynamic_storage_type(true),
+            ),
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::DynamicStorageBuffers,
+        BindingZone::Pipeline,
+        4,
+        5,
+    );
+    // Dynamic totals count every visibility: TASK-only dynamic uniforms do
+    // not feed the per-stage uniform bucket but still exceed the pipeline
+    // total of 8.
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &repeated_entries(9, ShaderStages::TASK, dynamic_uniform_type()),
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::DynamicUniformBuffers,
+        BindingZone::Pipeline,
+        8,
+        9,
+    );
+
+    // A non-array acceleration structure uses max_acceleration_structures.
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &[entry(0, ShaderStages::VERTEX, accel_type(false))],
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::AccelerationStructures,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        0,
+        1,
+    );
+}
+
+#[test]
+fn layout_acceleration_structure_arrays_use_array_counters() {
+    let defaults = Limits::defaults();
+    let ctx = ctx_limits(defaults.clone());
+    let entries = [with_count(
+        entry(0, ShaderStages::VERTEX, accel_type(false)),
+        3,
+    )];
+
+    // First array counter checked: binding_array_elements.
+    expect_layout_too_many(
+        validate_bind_group_layout(&entries, &ctx),
+        BindingTypeMaxCountErrorKind::BindingArrayElements,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        0,
+        3,
+    );
+
+    let mut array_ok = defaults.clone();
+    array_ok.max_binding_array_elements_per_shader_stage = 3;
+    expect_layout_too_many(
+        validate_bind_group_layout(&entries, &ctx_limits(array_ok)),
+        BindingTypeMaxCountErrorKind::BindingArrayAccelerationStructureElements,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        0,
+        3,
+    );
+
+    // With both array limits raised, the array no longer feeds the ordinary
+    // acceleration-structure counter (still at its default max of 0) and the
+    // layout is accepted.
+    let mut arrays_ok = defaults.clone();
+    arrays_ok.max_binding_array_elements_per_shader_stage = 3;
+    arrays_ok.max_binding_array_acceleration_structure_elements_per_shader_stage = 3;
+    assert_eq!(
+        validate_bind_group_layout(&entries, &ctx_limits(arrays_ok)),
+        Ok(())
+    );
+}
+
+#[test]
+fn layout_counts_external_textures_and_binding_array_totals() {
+    let defaults = Limits::defaults();
+    let ctx = ctx_limits(defaults.clone());
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+    let external = external_texture_type();
+
+    // Five external textures in vertex+fragment: each contributes 4 sampled
+    // textures, so both stages reach 20 > 16 and tie for the maximum.
+    expect_layout_too_many(
+        validate_bind_group_layout(
+            &repeated_entries(5, ShaderStages::VERTEX_FRAGMENT, external),
+            &ctx,
+        ),
+        BindingTypeMaxCountErrorKind::SampledTextures,
+        BindingZone::Stage(ShaderStages::VERTEX.union(ShaderStages::FRAGMENT)),
+        16,
+        20,
+    );
+    // Four external textures reach exactly 4*4 = 16 sampled textures, 4
+    // samplers and 4 uniforms: all within the default limits.
+    assert_eq!(
+        validate_bind_group_layout(
+            &repeated_entries(4, ShaderStages::VERTEX_FRAGMENT, external),
+            &ctx
+        ),
+        Ok(())
+    );
+
+    // Three external textures with reduced limits exercise the sampler and
+    // uniform parts of the conservative accounting.
+    let externals = repeated_entries(3, ShaderStages::VERTEX, external);
+    let mut sampled_11 = defaults.clone();
+    sampled_11.max_sampled_textures_per_shader_stage = 11;
+    expect_layout_too_many(
+        validate_bind_group_layout(&externals, &ctx_limits(sampled_11)),
+        BindingTypeMaxCountErrorKind::SampledTextures,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        11,
+        12,
+    );
+    let mut sampler_2 = defaults.clone();
+    sampler_2.max_sampled_textures_per_shader_stage = 12;
+    sampler_2.max_samplers_per_shader_stage = 2;
+    expect_layout_too_many(
+        validate_bind_group_layout(&externals, &ctx_limits(sampler_2)),
+        BindingTypeMaxCountErrorKind::Samplers,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        2,
+        3,
+    );
+    let mut uniform_2 = defaults.clone();
+    uniform_2.max_sampled_textures_per_shader_stage = 12;
+    uniform_2.max_samplers_per_shader_stage = 3;
+    uniform_2.max_uniform_buffers_per_shader_stage = 2;
+    expect_layout_too_many(
+        validate_bind_group_layout(&externals, &ctx_limits(uniform_2)),
+        BindingTypeMaxCountErrorKind::UniformBuffers,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        2,
+        3,
+    );
+    let mut combined_2 = defaults.clone();
+    combined_2.max_sampled_textures_per_shader_stage = 12;
+    combined_2.max_samplers_per_shader_stage = 3;
+    combined_2.max_uniform_buffers_per_shader_stage = 3;
+    combined_2.max_buffers_and_acceleration_structures_per_shader_stage = 2;
+    expect_layout_too_many(
+        validate_bind_group_layout(&externals, &ctx_limits(combined_2)),
+        BindingTypeMaxCountErrorKind::BuffersAndAccelerationStructures,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        2,
+        3,
+    );
+
+    // Array element totals across types: two texture arrays (3+3) and one
+    // sampler array (2) => 8 binding-array elements, 2 sampler-array elements.
+    let entries = [
+        with_count(entry(0, ShaderStages::VERTEX, texture), 3),
+        with_count(entry(1, ShaderStages::VERTEX, texture), 3),
+        with_count(entry(2, ShaderStages::VERTEX, sampler_type()), 2),
+    ];
+    let mut array_7 = defaults.clone();
+    array_7.max_binding_array_elements_per_shader_stage = 7;
+    expect_layout_too_many(
+        validate_bind_group_layout(&entries, &ctx_limits(array_7)),
+        BindingTypeMaxCountErrorKind::BindingArrayElements,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        7,
+        8,
+    );
+    let mut sampler_array_1 = defaults.clone();
+    sampler_array_1.max_binding_array_elements_per_shader_stage = 8;
+    sampler_array_1.max_binding_array_sampler_elements_per_shader_stage = 1;
+    expect_layout_too_many(
+        validate_bind_group_layout(&entries, &ctx_limits(sampler_array_1)),
+        BindingTypeMaxCountErrorKind::BindingArraySamplerElements,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        1,
+        2,
+    );
+    let mut arrays_ok = defaults.clone();
+    arrays_ok.max_binding_array_elements_per_shader_stage = 8;
+    arrays_ok.max_binding_array_sampler_elements_per_shader_stage = 2;
+    assert_eq!(
+        validate_bind_group_layout(&entries, &ctx_limits(arrays_ok)),
+        Ok(())
+    );
+
+    // Only arrays: dynamic and uniform buffers with `count` feed neither the
+    // ordinary counters nor the dynamic totals, so zero limits for all of
+    // those still accept this layout.
+    let array_only = [
+        with_count(entry(0, ShaderStages::VERTEX, dynamic_uniform_type()), 2),
+        with_count(
+            entry(1, ShaderStages::VERTEX, dynamic_storage_type(true)),
+            3,
+        ),
+        with_count(entry(2, ShaderStages::VERTEX, uniform_type()), 4),
+    ];
+    let mut only_array_limits = defaults.clone();
+    only_array_limits.max_binding_array_elements_per_shader_stage = 9;
+    only_array_limits.max_uniform_buffers_per_shader_stage = 0;
+    only_array_limits.max_dynamic_uniform_buffers_per_pipeline_layout = 0;
+    only_array_limits.max_dynamic_storage_buffers_per_pipeline_layout = 0;
+    only_array_limits.max_storage_buffers_per_shader_stage = 0;
+    only_array_limits.max_buffers_and_acceleration_structures_per_shader_stage = 0;
+    assert_eq!(
+        validate_bind_group_layout(&array_only, &ctx_limits(only_array_limits)),
+        Ok(())
+    );
+}
+
+#[test]
+fn layout_count_validation_precedes_binding_array_conflicts() {
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+    // Binding 0 is a texture array, bindings 1 and 2 are uniform buffers.
+    // Both a uniform-count violation and a binding-array/uniform conflict are
+    // present, as well as a binding-array-elements violation.
+    let entries = [
+        with_count(entry(0, ShaderStages::COMPUTE, texture), 2),
+        entry(1, ShaderStages::COMPUTE, uniform_type()),
+        entry(2, ShaderStages::COMPUTE, uniform_type()),
+    ];
+
+    // 1. Uniform buffers (12 default, here 1) are checked before arrays.
+    let mut uniform_1 = Limits::defaults();
+    uniform_1.max_uniform_buffers_per_shader_stage = 1;
+    expect_layout_too_many(
+        validate_bind_group_layout(&entries, &ctx_limits(uniform_1)),
+        BindingTypeMaxCountErrorKind::UniformBuffers,
+        BindingZone::Stage(ShaderStages::COMPUTE),
+        1,
+        2,
+    );
+
+    // 2. With the uniform limit raised, binding_array_elements is the next
+    //    violation (default 0, count 2), still before the binding-array
+    //    conflict check.
+    let mut uniform_2 = Limits::defaults();
+    uniform_2.max_uniform_buffers_per_shader_stage = 2;
+    expect_layout_too_many(
+        validate_bind_group_layout(&entries, &ctx_limits(uniform_2)),
+        BindingTypeMaxCountErrorKind::BindingArrayElements,
+        BindingZone::Stage(ShaderStages::COMPUTE),
+        0,
+        2,
+    );
+
+    // 3. With both count limits satisfied, validate_binding_arrays reports the
+    //    conflict.
+    let mut counts_ok = Limits::defaults();
+    counts_ok.max_uniform_buffers_per_shader_stage = 2;
+    counts_ok.max_binding_array_elements_per_shader_stage = 2;
+    assert_eq!(
+        validate_bind_group_layout(&entries, &ctx_limits(counts_ok)),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+}
+
+#[test]
+fn layout_binding_array_conflicts_and_non_conflicts() {
+    let ctx = ctx_limits(permissive_count_limits());
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+    let external = external_texture_type();
+
+    // Alone, each of these layouts is valid.
+    assert_eq!(
+        validate_bind_group_layout(
+            &[with_count(entry(0, ShaderStages::COMPUTE, texture), 2)],
+            &ctx
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        validate_bind_group_layout(&[entry(0, ShaderStages::COMPUTE, uniform_type())], &ctx),
+        Ok(())
+    );
+    assert_eq!(
+        validate_bind_group_layout(
+            &[with_count(entry(0, ShaderStages::COMPUTE, uniform_type()), 4)],
+            &ctx
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        validate_bind_group_layout(
+            &[with_count(
+                entry(0, ShaderStages::COMPUTE, dynamic_uniform_type()),
+                2
+            )],
+            &ctx
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        validate_bind_group_layout(
+            &[with_count(
+                entry(0, ShaderStages::COMPUTE, dynamic_storage_type(true)),
+                2
+            )],
+            &ctx
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        validate_bind_group_layout(&[entry(0, ShaderStages::COMPUTE, external)], &ctx),
+        Ok(())
+    );
+    // Uniform + dynamic buffers without a binding array are not a conflict.
+    assert_eq!(
+        validate_bind_group_layout(
+            &[
+                entry(0, ShaderStages::COMPUTE, uniform_type()),
+                entry(1, ShaderStages::COMPUTE, dynamic_uniform_type()),
+                entry(2, ShaderStages::COMPUTE, dynamic_storage_type(true)),
+            ],
+            &ctx
+        ),
+        Ok(())
+    );
+
+    // Array + uniform buffer.
+    let array_uniform = [
+        with_count(entry(0, ShaderStages::COMPUTE, texture), 2),
+        entry(1, ShaderStages::COMPUTE, uniform_type()),
+    ];
+    assert_eq!(
+        validate_bind_group_layout(&array_uniform, &ctx),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    // The strict flag does not skip validate_binding_arrays.
+    assert_eq!(
+        validate_bind_group_layout_with_options(&array_uniform, &ctx, &strict_options()),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+
+    // Array + dynamic uniform buffer.
+    let array_dynamic_uniform = [
+        with_count(entry(0, ShaderStages::COMPUTE, texture), 2),
+        entry(1, ShaderStages::COMPUTE, dynamic_uniform_type()),
+    ];
+    assert_eq!(
+        validate_bind_group_layout(&array_dynamic_uniform, &ctx),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+    // Array + dynamic storage buffer.
+    let array_dynamic_storage = [
+        with_count(entry(0, ShaderStages::COMPUTE, sampler_type()), 2),
+        entry(1, ShaderStages::COMPUTE, dynamic_storage_type(true)),
+    ];
+    assert_eq!(
+        validate_bind_group_layout(&array_dynamic_storage, &ctx),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+    // Dynamic-offset conflict is reported before the uniform conflict.
+    assert_eq!(
+        validate_bind_group_layout(
+            &[
+                with_count(entry(0, ShaderStages::COMPUTE, texture), 2),
+                entry(1, ShaderStages::COMPUTE, uniform_type()),
+                entry(2, ShaderStages::COMPUTE, dynamic_storage_type(true)),
+            ],
+            &ctx
+        ),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray)
+    );
+
+    // Some(0) is still an array and conflicts with a uniform buffer.
+    assert_eq!(
+        validate_bind_group_layout(
+            &[
+                with_count(entry(0, ShaderStages::COMPUTE, texture), 0),
+                entry(1, ShaderStages::COMPUTE, uniform_type()),
+            ],
+            &ctx
+        ),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+
+    // External textures feed uniform_buffers, so an external texture plus any
+    // binding array is a uniform-buffer conflict.
+    assert_eq!(
+        validate_bind_group_layout(
+            &[
+                entry(0, ShaderStages::COMPUTE, external),
+                with_count(entry(1, ShaderStages::COMPUTE, texture), 1),
+            ],
+            &ctx
+        ),
+        Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer)
+    );
+    // External texture + dynamic storage (no array) has no conflict.
+    assert_eq!(
+        validate_bind_group_layout(
+            &[
+                entry(0, ShaderStages::COMPUTE, external),
+                entry(1, ShaderStages::COMPUTE, dynamic_storage_type(true)),
+            ],
+            &ctx
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn layout_per_entry_errors_precede_count_and_conflict_validation() {
+    let ctx = ctx_limits(Limits::defaults());
+    let texture = texture_type(
+        float_filterable(),
+        TextureViewDimension::D2,
+        false,
+    );
+
+    // Binding 0 is a texture array that would violate the default array
+    // element limit (0); binding 1 has a per-entry error. Entry validation
+    // runs for all entries first, so binding 1's error wins.
+    let array = with_count(entry(0, ShaderStages::COMPUTE, texture), 5);
+    let bad_texture = entry(
+        1,
+        ShaderStages::COMPUTE,
+        texture_type(float_filterable(), TextureViewDimension::D2, true),
+    );
+    let expected_entry_error = Err(CreateBindGroupLayoutError::Entry {
+        binding: 1,
+        error: BindGroupLayoutEntryError::SampleTypeFloatFilterableBindingMultisampled,
+    });
+    assert_eq!(
+        validate_bind_group_layout(&[array, bad_texture], &ctx),
+        expected_entry_error
+    );
+    assert_eq!(
+        validate_bind_group_layout(&[bad_texture, array], &ctx),
+        expected_entry_error
+    );
+
+    // Unknown visibility on binding 0 beats the count violation on binding 1.
+    let bad_visibility = entry(
+        0,
+        ShaderStages(1 << 31),
+        uniform_type(),
+    );
+    let array_one = with_count(entry(1, ShaderStages::COMPUTE, texture), 5);
+    assert_eq!(
+        validate_bind_group_layout(&[array_one, bad_visibility], &ctx),
+        Err(CreateBindGroupLayoutError::InvalidVisibility(ShaderStages(
+            1 << 31
+        )))
+    );
+
+    // A duplicate binding beats both per-entry and count errors.
+    let duplicate = [
+        with_count(entry(0, ShaderStages::COMPUTE, texture), 5),
+        entry(0, ShaderStages::COMPUTE, uniform_type()),
+    ];
+    assert_eq!(
+        validate_bind_group_layout(&duplicate, &ctx),
+        Err(CreateBindGroupLayoutError::ConflictBinding(0))
+    );
+
+    // An ExternalTexture with a count is an entry-level ArrayUnsupported
+    // error (feature supplied by `ctx_limits`) and wins over the count
+    // violation of the other array entry.
+    let external_array = with_count(
+        entry(0, ShaderStages::COMPUTE, external_texture_type()),
+        2,
+    );
+    let other_array = with_count(entry(1, ShaderStages::COMPUTE, texture), 5);
+    assert_eq!(
+        validate_bind_group_layout(&[external_array, other_array], &ctx),
+        Err(CreateBindGroupLayoutError::Entry {
+            binding: 0,
+            error: BindGroupLayoutEntryError::ArrayUnsupported,
+        })
+    );
+}
+
+#[test]
+fn validate_bind_group_layout_with_options_handles_strict_flag() {
+    let mut limits = Limits::defaults();
+    limits.max_uniform_buffers_per_shader_stage = 100;
+    limits.max_storage_buffers_per_shader_stage = 100;
+    limits.max_acceleration_structures_per_shader_stage = 100;
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = 3;
+
+    let entries = [
+        entry(0, ShaderStages::VERTEX, uniform_type()),
+        entry(1, ShaderStages::VERTEX, uniform_type()),
+        entry(2, ShaderStages::VERTEX, storage_type(true)),
+        entry(3, ShaderStages::VERTEX, accel_type(false)),
+    ];
+    let ctx = ctx_limits(limits.clone());
+    let combined_error = Err(CreateBindGroupLayoutError::TooManyBindings(
+        max_count_error(
+            BindingTypeMaxCountErrorKind::BuffersAndAccelerationStructures,
+            BindingZone::Stage(ShaderStages::VERTEX),
+            3,
+            4,
+        ),
+    ));
+
+    // Default `validate_bind_group_layout` is strict=false.
+    assert_eq!(
+        validate_bind_group_layout(&entries, &ctx),
+        combined_error
+    );
+    assert_eq!(
+        validate_bind_group_layout_with_options(
+            &entries,
+            &ctx,
+            &BindGroupLayoutValidationOptions::default()
+        ),
+        combined_error
+    );
+    // strict_webgpu_compliance skips only the combined check.
+    assert_eq!(
+        validate_bind_group_layout_with_options(&entries, &ctx, &strict_options()),
+        Ok(())
+    );
+
+    // strict mode still enforces each individual type limit.
+    let mut uniform_1 = limits.clone();
+    uniform_1.max_buffers_and_acceleration_structures_per_shader_stage = 100;
+    uniform_1.max_uniform_buffers_per_shader_stage = 1;
+    let two_uniforms = [
+        entry(0, ShaderStages::VERTEX, uniform_type()),
+        entry(1, ShaderStages::VERTEX, uniform_type()),
+    ];
+    expect_layout_too_many(
+        validate_bind_group_layout_with_options(
+            &two_uniforms,
+            &ctx_limits(uniform_1),
+            &strict_options(),
+        ),
+        BindingTypeMaxCountErrorKind::UniformBuffers,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        1,
+        2,
+    );
+
+    let mut accel_0 = limits.clone();
+    accel_0.max_buffers_and_acceleration_structures_per_shader_stage = 100;
+    accel_0.max_acceleration_structures_per_shader_stage = 0;
+    expect_layout_too_many(
+        validate_bind_group_layout_with_options(
+            &[entry(0, ShaderStages::VERTEX, accel_type(false))],
+            &ctx_limits(accel_0),
+            &strict_options(),
+        ),
+        BindingTypeMaxCountErrorKind::AccelerationStructures,
+        BindingZone::Stage(ShaderStages::VERTEX),
+        0,
+        1,
+    );
 }

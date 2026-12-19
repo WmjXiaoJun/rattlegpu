@@ -21,7 +21,7 @@
 //! named constants in `batch2_flag_constants_match_the_audit_model`).
 //!
 //! The existing `tests/view_tests.rs` (82), `tests/vertex_tests.rs` (67) and
-//! `tests/bind_group_tests.rs` (66) remain the detailed golden suites; this
+//! `tests/bind_group_tests.rs` remain the detailed golden suites; this
 //! file is the independent cross-check and the place where the binding-order
 //! finding from the review is pinned.
 
@@ -98,7 +98,11 @@ const F_TEXTURE_ATOMIC: u32 = 1 << 25;
 const F_VERTEX_WRITABLE: u32 = 1 << 26;
 const F_PARTIALLY_BOUND: u32 = 1 << 27;
 const F_MESH: u32 = 1 << 28;
+const F_EXTERNAL: u32 = 1 << 29;
+const F_AS_ARRAY: u32 = 1 << 30;
+const F_VERTEX_RETURN: u32 = 1 << 31;
 const F_RAY: u32 = 1 << 14;
+const F_RAY_QUERY: u32 = 1 << 15;
 const F_MULTISAMPLE_ARRAY: u32 = 1 << 11;
 const F_16BIT: u32 = 1 << 0;
 const F_BC: u32 = 1 << 3;
@@ -160,6 +164,16 @@ fn batch2_flag_constants_match_the_audit_model() {
         F_PARTIALLY_BOUND
     );
     assert_eq!(Features::EXPERIMENTAL_MESH_SHADER.bits(), F_MESH);
+    assert_eq!(Features::EXTERNAL_TEXTURE.bits(), F_EXTERNAL);
+    assert_eq!(
+        Features::ACCELERATION_STRUCTURE_BINDING_ARRAY.bits(),
+        F_AS_ARRAY
+    );
+    assert_eq!(
+        Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN.bits(),
+        F_VERTEX_RETURN
+    );
+    assert_eq!(Features::EXPERIMENTAL_RAY_QUERY.bits(), F_RAY_QUERY);
     assert_eq!(
         Features::EXPERIMENTAL_RAY_TRACING_PIPELINES.bits(),
         F_RAY
@@ -193,6 +207,9 @@ fn batch2_flag_constants_match_the_audit_model() {
         F_VERTEX_WRITABLE,
         F_PARTIALLY_BOUND,
         F_MESH,
+        F_EXTERNAL,
+        F_AS_ARRAY,
+        F_VERTEX_RETURN,
     ];
     let mut i = 0;
     while i < new_bits.len() {
@@ -728,15 +745,15 @@ fn oracle_bgl_entry(
     let mut required_features: u32 = 0;
     let mut required_downlevel: u32 = 0;
 
-    let (array_feature, writable_storage): (u32, bool) = match entry.ty {
+    let (array_feature, writable_storage): (Option<u32>, bool) = match entry.ty {
         BindingType::Buffer { ty, .. } => match ty {
-            BufferBindingType::Uniform => (F_BUFFER_ARRAY, false),
+            BufferBindingType::Uniform => (Some(F_BUFFER_ARRAY), false),
             BufferBindingType::Storage { read_only } => (
-                F_BUFFER_ARRAY | F_STORAGE_RESOURCE_ARRAY,
+                Some(F_BUFFER_ARRAY | F_STORAGE_RESOURCE_ARRAY),
                 !read_only,
             ),
         },
-        BindingType::Sampler(_) => (F_TEXTURE_ARRAY, false),
+        BindingType::Sampler(_) => (Some(F_TEXTURE_ARRAY), false),
         BindingType::Texture {
             sample_type,
             view_dimension,
@@ -756,7 +773,7 @@ fn oracle_bgl_entry(
                     error: E::Non2DMultisampled(view_dimension),
                 });
             }
-            (F_TEXTURE_ARRAY, false)
+            (Some(F_TEXTURE_ARRAY), false)
         }
         BindingType::StorageTexture {
             access,
@@ -792,14 +809,49 @@ fn oracle_bgl_entry(
                 required_features |= F_TEXTURE_ATOMIC;
             }
             (
-                F_TEXTURE_ARRAY | F_STORAGE_RESOURCE_ARRAY,
+                Some(F_TEXTURE_ARRAY | F_STORAGE_RESOURCE_ARRAY),
                 access != StorageTextureAccess::ReadOnly,
             )
+        }
+        BindingType::AccelerationStructure { vertex_return } => {
+            // Upstream `require_acceleration_structures`: either ray feature.
+            // The port reports the full missing disjunction when neither bit
+            // is set (documented deviation, same as buffer.rs).
+            if (features & (F_RAY_QUERY | F_RAY)) == 0 {
+                return Err(CE::Entry {
+                    binding: entry.binding,
+                    error: E::MissingFeatures(Features(F_RAY_QUERY | F_RAY)),
+                });
+            }
+            if vertex_return && (features & F_VERTEX_RETURN) == 0 {
+                return Err(CE::Entry {
+                    binding: entry.binding,
+                    error: E::MissingFeatures(Features(F_VERTEX_RETURN)),
+                });
+            }
+            (Some(F_AS_ARRAY), false)
+        }
+        BindingType::ExternalTexture => {
+            if (features & F_EXTERNAL) == 0 {
+                return Err(CE::Entry {
+                    binding: entry.binding,
+                    error: E::MissingFeatures(Features(F_EXTERNAL)),
+                });
+            }
+            (None, false)
         }
     };
 
     if entry.count.is_some() {
-        required_features |= array_feature;
+        match array_feature {
+            Some(feature) => required_features |= feature,
+            None => {
+                return Err(CE::Entry {
+                    binding: entry.binding,
+                    error: E::ArrayUnsupported,
+                });
+            }
+        }
     }
 
     let visibility = entry.visibility.bits();
@@ -885,11 +937,60 @@ fn oracle_bgl_layout(
             format_flags,
         )?;
     }
+
+    // Upstream's BindingTypeMaxCountValidator::validate_binding_arrays pass.
+    // Count limits are permissive in this matrix (see `random_bgl_context`);
+    // these two conflicts are the remaining whole-layout checks.
+    let mut has_bindless = false;
+    let mut has_dynamic_nonarray = false;
+    let mut has_uniform_nonarray = false;
+    i = 0;
+    while i < entries.len() {
+        if entries[i].count.is_some() {
+            has_bindless = true;
+        } else {
+            match entries[i].ty {
+                BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset,
+                    ..
+                } => {
+                    has_uniform_nonarray = true;
+                    if has_dynamic_offset {
+                        has_dynamic_nonarray = true;
+                    }
+                }
+                BindingType::Buffer {
+                    ty: BufferBindingType::Storage { .. },
+                    has_dynamic_offset,
+                    ..
+                } => {
+                    if has_dynamic_offset {
+                        has_dynamic_nonarray = true;
+                    }
+                }
+                BindingType::ExternalTexture => {
+                    // Conservative 1 uniform buffer per external texture.
+                    has_uniform_nonarray = true;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    if has_bindless && has_dynamic_nonarray {
+        return Err(
+            CreateBindGroupLayoutError::ContainsBothBindingArrayAndDynamicOffsetArray,
+        );
+    }
+    if has_bindless && has_uniform_nonarray {
+        return Err(CreateBindGroupLayoutError::ContainsBothBindingArrayAndUniformBuffer);
+    }
     Ok(())
 }
 
 fn random_binding_type(rng: &mut Rng) -> BindingType {
-    match rng.below(10) {
+    match rng.below(12) {
         0 => BindingType::Buffer {
             ty: BufferBindingType::Uniform,
             has_dynamic_offset: rng.chance(50),
@@ -925,6 +1026,10 @@ fn random_binding_type(rng: &mut Rng) -> BindingType {
             ]),
             multisampled: rng.chance(40),
         },
+        10 => BindingType::AccelerationStructure {
+            vertex_return: rng.chance(50),
+        },
+        11 => BindingType::ExternalTexture,
         _ => BindingType::StorageTexture {
             access: rng.pick(&[
                 StorageTextureAccess::WriteOnly,
@@ -981,15 +1086,34 @@ fn random_bgl_context(rng: &mut Rng) -> (BindGroupLayoutValidationContext, u32) 
     let max_bindings = rng.pick(&[1000u32, 1000, 4, 0, u32::MAX]);
     let mut limits = Limits::defaults();
     limits.max_bindings_per_bind_group = max_bindings;
+    // The layout matrix checks per-entry rules and binding-array conflicts;
+    // binding-count limits are covered in `tests/bind_group_tests.rs`. Raise
+    // every count ceiling so this oracle does not need a second count model.
+    limits.max_dynamic_uniform_buffers_per_pipeline_layout = u32::MAX;
+    limits.max_dynamic_storage_buffers_per_pipeline_layout = u32::MAX;
+    limits.max_sampled_textures_per_shader_stage = u32::MAX;
+    limits.max_samplers_per_shader_stage = u32::MAX;
+    limits.max_storage_buffers_per_shader_stage = u32::MAX;
+    limits.max_storage_textures_per_shader_stage = u32::MAX;
+    limits.max_uniform_buffers_per_shader_stage = u32::MAX;
+    limits.max_binding_array_elements_per_shader_stage = u32::MAX;
+    limits.max_binding_array_acceleration_structure_elements_per_shader_stage = u32::MAX;
+    limits.max_binding_array_sampler_elements_per_shader_stage = u32::MAX;
+    limits.max_acceleration_structures_per_shader_stage = u32::MAX;
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = u32::MAX;
 
     let relevant_features = [
         F_RAY,
+        F_RAY_QUERY,
         F_BUFFER_ARRAY,
         F_STORAGE_RESOURCE_ARRAY,
         F_TEXTURE_ARRAY,
         F_TEXTURE_ATOMIC,
         F_VERTEX_WRITABLE,
         F_MESH,
+        F_EXTERNAL,
+        F_AS_ARRAY,
+        F_VERTEX_RETURN,
     ];
     let mut features: u32 = 0;
     let mut i = 0;
