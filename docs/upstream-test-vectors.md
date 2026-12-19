@@ -6,6 +6,11 @@
 > `tests/sampler_tests.rs`; see `docs/phase1-review.md`. The phase-0 gap notes
 > below for those APIs are superseded.
 >
+> **Phase-4 addendum (2026-12-20):** WGSL lexer/parser and pass-query/pipeline
+> limit tests live in `tests/wgsl_lexer_tests.rs`, `tests/wgsl_parser_tests.rs`,
+> `tests/pass_query_tests.rs`, `tests/pipeline_limits_tests.rs`, extended
+> `tests/command_tests.rs`, and `tests/phase4_audit.rs`.
+>
 > **Phase-3 addendum (2026-12-20):** pipeline-layout, query, command-state and
 > attachment-overlap tests live in `tests/pipeline_layout_tests.rs`,
 > `tests/query_tests.rs`, `tests/command_tests.rs` and

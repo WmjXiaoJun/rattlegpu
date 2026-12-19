@@ -39,8 +39,12 @@ use wgpu_rattle::format::{TextureAspect, TextureFormat, TextureFormatFeatures};
 use wgpu_rattle::format_features::FormatFeatureToggles;
 use wgpu_rattle::limits::Limits;
 use wgpu_rattle::origin::Origin3d;
+use wgpu_rattle::pass_query::PassQueryState;
 use wgpu_rattle::pipeline_layout::{
     validate_pipeline_layout, PipelineLayoutDescriptor, PipelineLayoutValidationContext,
+};
+use wgpu_rattle::pipeline_limits::{
+    validate_render_pipeline_resource_limits, PipelineLimitsContext, PipelineVertexProcessor,
 };
 use wgpu_rattle::query::{
     validate_query_resolve, validate_query_set_descriptor, QueryFeatureToggles,
@@ -68,6 +72,8 @@ use wgpu_rattle::vertex::{
 use wgpu_rattle::view::{
     validate_texture_view, FormatAspects, TextureViewDescriptor, TextureViewValidationContext,
 };
+use wgpu_rattle::wgsl_lexer::lex;
+use wgpu_rattle::wgsl_parser::parse_module;
 
 fn main() -> u8 {
     let e = Extent3d {
@@ -563,9 +569,10 @@ fn main() -> u8 {
     // Phase 3: pipeline layout, queries, command state and attachment overlap.
     let pipeline_layout_desc = PipelineLayoutDescriptor::new(Vec::new(), 0);
     let pipeline_layout_ctx = PipelineLayoutValidationContext::default();
-    if validate_pipeline_layout(&pipeline_layout_desc, &pipeline_layout_ctx).is_err() {
-        return 106;
-    }
+    let pipeline_layout_info = match validate_pipeline_layout(&pipeline_layout_desc, &pipeline_layout_ctx) {
+        Ok(info) => info,
+        Err(_) => return 106,
+    };
 
     let query_set_desc = QuerySetDescriptor {
         ty: QueryType::Occlusion,
@@ -592,6 +599,39 @@ fn main() -> u8 {
     let overlap_identity = AttachmentIdentity::d2(1, 0, 0);
     if validate_color_attachment_overlaps(&[Some(overlap_identity)], &[]).is_err() {
         return 111;
+    }
+
+    // Phase 2 start / phase 3 completion: WGSL lexing, pass query state,
+    // pipeline resource limits.
+    match lex("fn main() -> f32 { return 1.0; }") {
+        Ok(tokens) => {
+            if tokens.is_empty() {
+                return 112;
+            }
+        }
+        Err(_) => return 112,
+    }
+    match parse_module("fn main() -> f32 { return 1.0; }") {
+        Ok(module) => {
+            if module.items.is_empty() {
+                return 115;
+            }
+        }
+        Err(_) => return 115,
+    }
+    let mut pass_query_state = PassQueryState::new_compute(QueryFeatureToggles::NONE);
+    if pass_query_state.finish().is_err() {
+        return 113;
+    }
+    let pipeline_limits_ctx = PipelineLimitsContext::new(Limits::defaults());
+    if validate_render_pipeline_resource_limits(
+        &pipeline_layout_info,
+        PipelineVertexProcessor::Mesh,
+        &pipeline_limits_ctx,
+    )
+    .is_err()
+    {
+        return 114;
     }
 
     0

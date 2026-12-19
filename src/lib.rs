@@ -59,6 +59,10 @@ pub mod texture;
 pub mod units;
 pub mod vertex;
 pub mod view;
+pub mod wgsl_lexer;
+pub mod wgsl_parser;
+pub mod pass_query;
+pub mod pipeline_limits;
 
 #[cfg(test)]
 mod tests;

@@ -2739,6 +2739,12 @@ strong {
 .mix-command { background: #b6e36b; }
 .mix-attachment-overlap { background: #ff96aa; }
 .mix-phase3-audit { background: #f0c4ff; }
+.mix-pass-query { background: #6fe0c8; }
+.mix-pipeline-limits { background: #ffb38a; }
+.mix-phase4-audit { background: #f7b9e2; }
+.mix-wgsl-lexer { background: #86c7ff; }
+.mix-wgsl-parser { background: #c9b6ff; }
+.mix-doctests { background: #d9e2ef; }
 
 .mix-legend {
   display: flex;
@@ -2900,6 +2906,10 @@ strong {
 .arch-val:hover {
   border-color: rgba(110, 242, 182, 0.3);
   background: rgba(10, 24, 30, 0.72);
+}
+
+.arch-val-wide {
+  grid-column: span 2;
 }
 
 .arch-val b {
@@ -3660,6 +3670,10 @@ strong {
 @media (max-width: 480px) {
   .arch-validators {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .arch-val-wide {
+    grid-column: auto;
   }
 
   .arch-val {

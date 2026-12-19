@@ -9,10 +9,18 @@
 //!   * `set_vertex_buffer` (~2870-2907),
 //!   * `draw` (~3065-3099),
 //!   * `draw_indexed` (~3101-3149),
+//!   * `draw_mesh_tasks` (~3151-3199),
 //!   * `multi_draw_indirect` (~3201-3395),
 //!   * `multi_draw_indirect_count` (~3397-3537),
 //!   * `get_src_stride_of_indirect_args` (~4560-4568),
 //!   * the helpers `IndexState` (~409-429) and `VertexLimits` (~431-545);
+//! * `wgpu-core/src/command/draw.rs`:
+//!   * `validate_mesh_draw_multiview` (~176-197),
+//!   * `DrawError::MeshPipelineMultiviewLimitsViolated` (~80-86);
+//! * `wgpu-core/src/validation.rs`:
+//!   * `InvalidWorkgroupSizeError` (~2311-2330),
+//!   * `WorkgroupSizeCheck::check_and_compute_total_invocations`
+//!     (~2332-2379);
 //! * `wgpu-core/src/command/compute.rs`:
 //!   * `dispatch_workgroups` (~944-972),
 //!   * `dispatch_workgroups_indirect` (~974-1060),
@@ -58,19 +66,28 @@
 //!   check performed by `draw_indexed`.
 //! * [`validate_draw`] — `RenderPass::draw`.
 //! * [`validate_draw_indexed`] — `RenderPass::draw_indexed`.
+//! * [`validate_draw_mesh_tasks`] — `RenderPass::draw_mesh_tasks`; applies the
+//!   mesh/task workgroup limits through [`WorkgroupSizeCheck`], with the
+//!   task-vs-mesh limit pair selected by `has_task_shader`.
+//! * [`validate_mesh_draw_multiview`] — the shared mesh-shader multiview gate
+//!   from `command/draw.rs` (also called first by every mesh/task indirect
+//!   wrapper).
 //!
 //! Indirect draws:
 //!
 //! * [`validate_indirect_draw`] and the family-specific wrappers
 //!   [`validate_draw_indirect`], [`validate_draw_indexed_indirect`],
-//!   [`validate_multi_draw_indirect`] and
-//!   [`validate_multi_draw_indexed_indirect`].
+//!   [`validate_multi_draw_indirect`],
+//!   [`validate_multi_draw_indexed_indirect`],
+//!   [`validate_draw_mesh_tasks_indirect`] and
+//!   [`validate_multi_draw_mesh_tasks_indirect`].
 //! * [`validate_indirect_draw_count`] and the wrappers
 //!   [`validate_multi_draw_indirect_count`] and
-//!   [`validate_multi_draw_indexed_indirect_count`].
+//!   [`validate_multi_draw_indexed_indirect_count`], plus the mesh/task
+//!   wrapper [`validate_multi_draw_mesh_tasks_indirect_count`].
 //! * [`get_src_stride_of_indirect_args`] — 16 bytes for a non-indexed draw,
-//!   20 for an indexed draw (upstream also has a 12-byte mesh-task variant,
-//!   which is outside this slice; see below).
+//!   20 for an indexed draw and 12 for mesh/task draws (upstream uses
+//!   `size_of::<DispatchIndirectArgs>()` for the mesh-task family).
 //!
 //! Compute dispatches:
 //!
@@ -97,23 +114,29 @@
 //! [`CommandStateContext`] carries:
 //!
 //! * `limits` — only `max_vertex_buffers` (by
-//!   [`validate_set_vertex_buffer`]) and `max_compute_workgroups_per_dimension`
-//!   (by [`validate_dispatch_workgroups`]) are read;
+//!   [`validate_set_vertex_buffer`]),
+//!   `max_compute_workgroups_per_dimension` (by
+//!   [`validate_dispatch_workgroups`]), and the mesh/task limits
+//!   `max_task_workgroups_per_dimension`, `max_task_workgroup_total_count`,
+//!   `max_mesh_workgroups_per_dimension`, `max_mesh_workgroup_total_count` and
+//!   `max_mesh_multiview_view_count` (by [`validate_draw_mesh_tasks`] and
+//!   [`validate_mesh_draw_multiview`]) are read;
 //! * `downlevel` — only [`DownlevelFlags::INDIRECT_EXECUTION`] is read (by
-//!   the three indirect entry points; upstream checks it in `multi_draw_indirect`,
+//!   the indirect entry points; upstream checks it in `multi_draw_indirect`,
 //!   `multi_draw_indirect_count` and `dispatch_workgroups_indirect`);
 //! * `features` — carried for context-shape parity with the other validation
 //!   modules. No bit of this crate's [`Features`] subset is read by this
-//!   slice. The only upstream feature consulted, `MULTI_DRAW_INDIRECT_COUNT`,
-//!   has no bit in [`Features`] and is modelled by
-//!   [`CommandStateCapabilities::multi_draw_indirect_count`];
-//! * `capabilities` — port-local gates for the two upstream flags that
+//!   slice. The upstream features consulted (`MULTI_DRAW_INDIRECT_COUNT` and
+//!   `EXPERIMENTAL_MESH_SHADER_MULTIVIEW`) have no bits in [`Features`] and
+//!   are modelled by [`CommandStateCapabilities`];
+//! * `capabilities` — port-local gates for the three upstream flags that
 //!   [`crate::flags`] does not declare:
 //!
 //! | Capability | Upstream flag | Checked by |
 //! |---|---|---|
 //! | [`CommandCapability::MultiDrawIndirectCount`] | `Features::MULTI_DRAW_INDIRECT_COUNT` | [`validate_indirect_draw_count`] (first check) |
 //! | [`CommandCapability::BaseVertex`] | `DownlevelFlags::BASE_VERTEX` | [`validate_draw_indexed`] when `base_vertex != 0` (last check) |
+//! | [`CommandCapability::ExperimentalMeshShaderMultiview`] | `Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW` | [`validate_mesh_draw_multiview`] when `multiview_mask` is `Some` |
 //!
 //! When a capability is disabled the port reports
 //! [`CommandStateError::MissingCapability`] with the corresponding
@@ -121,6 +144,10 @@
 //! and `MissingDownlevelFlags(BASE_VERTEX)` respectively. The two upstream
 //! error types remain the shape of [`CommandStateError::MissingDownlevelFlags`]
 //! (used for `INDIRECT_EXECUTION`) and of the port-local capability error.
+//! The mesh-shader multiview gate is an exception: upstream raises
+//! `DrawError::MeshPipelineMultiviewLimitsViolated` for a missing feature as
+//! well as for an out-of-range view index, so [`validate_mesh_draw_multiview`]
+//! reports that error (not `MissingCapability`) when the capability is off.
 //!
 //! # Check order
 //!
@@ -208,6 +235,42 @@
 //! `IndexBeyondLimit` where a full wgpu pass would first report
 //! `MissingIndexBuffer` in `is_ready`.
 //!
+//! ## `draw_mesh_tasks` ([`validate_draw_mesh_tasks`])
+//!
+//! 1. If `multiview_mask` is `Some`, [`validate_mesh_draw_multiview`] requires
+//!    [`CommandCapability::ExperimentalMeshShaderMultiview`] (upstream
+//!    `Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW`) and
+//!    `highest_view_index < limits.max_mesh_multiview_view_count`; otherwise
+//!    [`CommandStateError::MeshPipelineMultiviewLimitsViolated`]
+//!    `{ highest_view_index, max_multiviews }`. `None` always passes.
+//! 2. `WorkgroupSizeCheck` picks its limits from `has_task_shader`:
+//!    task shader → `max_task_workgroups_per_dimension` and
+//!    `max_task_workgroup_total_count`; mesh-only →
+//!    `max_mesh_workgroups_per_dimension` and
+//!    `max_mesh_workgroup_total_count`. The per-dimension limit is passed three
+//!    times (`[limit; 3]`), the total is
+//!    `x.saturating_mul(y).saturating_mul(z)` in `u32`.
+//! 3. The check fails when the total exceeds the total limit **or** any
+//!    dimension exceeds the per-dimension limit →
+//!    [`CommandStateError::InvalidWorkgroupSize`] wrapping
+//!    [`InvalidWorkgroupSizeError::LimitExceeded`] `{ dimensions,
+//!    per_dimension_limits: [limit; 3], per_dimension_limits_desc:
+//!    "max_task_mesh_workgroups_per_dimension", total, total_limit,
+//!    total_limit_desc: "max_task_mesh_workgroup_total_count" }`. The two
+//!    description strings are the same for both `has_task_shader` branches,
+//!    exactly as upstream.
+//! 4. A zero total (any zero dimension) is allowed and the function returns
+//!    `Ok(total)`; upstream only skips the raw draw when `total_count == 0`.
+//!    Because `Limits::defaults()` has all four mesh/task workgroup limits at
+//!    zero, `[0, 0, 0]` passes with defaults while any non-zero dimension
+//!    fails. The compute limit `max_compute_workgroups_per_dimension` is not
+//!    consulted.
+//!
+//! The `is_ready` check (including upstream `WrongPipelineType`, pipeline
+//! presence, bind groups and immediates) and the binding/immediate flushes are
+//! omitted, as for the other direct draws. `has_task_shader` stands in for the
+//! upstream `RenderPipeline::has_task_shader` field.
+//!
 //! ## Indirect draws ([`validate_indirect_draw`] family)
 //!
 //! 1. `downlevel` has [`DownlevelFlags::INDIRECT_EXECUTION`] →
@@ -216,18 +279,30 @@
 //!    `MissingBufferUsage`.
 //! 3. `offset % 4 == 0` →
 //!    [`CommandStateError::UnalignedIndirectBufferOffset`] `(offset)`.
-//! 4. `stride = get_src_stride_of_indirect_args(family)` (16 or 20) and
+//! 4. `stride = get_src_stride_of_indirect_args(family)` (16, 20 or 12) and
 //!    `args_size = stride * count` in `u64`. The binding fits exactly when
 //!    `args_size <= buffer.size && buffer.size - args_size >= offset`
 //!    (overflow-safe form of `offset + args_size <= buffer.size`). Otherwise
 //!    → [`CommandStateError::IndirectBufferOverrun`] `{ count, offset,
 //!    args_size, buffer_size }`. On a `u64` multiplication overflow the
 //!    payload carries `args_size = u64::MAX` (upstream's `unwrap_or(u64::MAX)`);
-//!    for a `u32` count and a 16/20-byte stride the product always fits.
+//!    for a `u32` count and a 16/20/12-byte stride the product always fits.
 //! 5. If `count == 0`, upstream returns after the checks above (skipping
 //!    memory initialization and the raw draw). The port returns `Ok` after
 //!    the same checks; note that `count == 0` still fails a missing flag,
 //!    usage, unaligned offset, or `offset > buffer.size`.
+//!
+//! For the mesh-task family, upstream runs
+//! [`validate_mesh_draw_multiview`] before the downlevel/usages/alignment/bounds
+//! sequence above. [`validate_indirect_draw`] is the family-generic post-
+//! multiview core and does **not** perform that check; the mesh-task wrappers
+//! [`validate_draw_mesh_tasks_indirect`] and
+//! [`validate_multi_draw_mesh_tasks_indirect`] call
+//! `validate_mesh_draw_multiview` first and then delegate here, preserving the
+//! upstream order. `draw_mesh_tasks_indirect` is `count = 1`; the multi wrapper
+//! uses the caller's count. Upstream does not inspect the group-count contents
+//! of mesh-task indirect arguments in this path (nor validate them against the
+//! mesh/task workgroup limits), so `has_task_shader` is not a parameter here.
 //!
 //! The indirect-validation pass (`device.indirect_validation`) is omitted: the
 //! port never reads an indirect argument buffer, so it does not validate
@@ -235,6 +310,7 @@
 //! `get_dst_stride_of_indirect_args` constants, and it does not reject
 //! `first_instance != 0` when `Features::INDIRECT_FIRST_INSTANCE` is off (the
 //! check upstream performs only on the validation-path readback).
+//! Upstream also disables that readback pass for `DrawMeshTasks`.
 //!
 //! ## `multi_draw_indirect_count`
 //! ([`validate_indirect_draw_count`])
@@ -260,6 +336,14 @@
 //! bounds check. Upstream checks the count buffer's bounds after the indirect
 //! argument buffer's bounds, so an indirect overrun wins over a count-buffer
 //! overrun.
+//!
+//! For `DrawMeshTasks`, [`validate_multi_draw_mesh_tasks_indirect_count`] runs
+//! [`validate_mesh_draw_multiview`] **before** this sequence, mirroring
+//! upstream `multi_draw_indirect_count` (where the check precedes the
+//! `MULTI_DRAW_INDIRECT_COUNT` feature requirement, downlevel, usages,
+//! `offset % 4`, the 12-byte-stride argument bounds and the count-buffer
+//! bounds). The generic [`validate_indirect_draw_count`] core does not run the
+//! multiview check.
 //!
 //! ## `dispatch_workgroups` ([`validate_dispatch_workgroups`])
 //!
@@ -304,12 +388,16 @@
 //!   raw-draw guards, and the `indirect_validation` feature path including
 //!   its validation shader/bind-group machinery and destination-buffer
 //!   rewriting;
-//! * **Mesh/task draws**: `draw_mesh_tasks`, `multi_draw_mesh_tasks_indirect`,
-//!   `multi_draw_mesh_tasks_indirect_count`, the 12-byte
-//!   `DrawCommandFamily::DrawMeshTasks` stride, mesh/task workgroup dimension
-//!   and multiview checks. [`DrawCommandFamily`] therefore has only `Draw` and
-//!   `DrawIndexed`, and [`get_src_stride_of_indirect_args`] only returns 16 and
-//!   20;
+//! * **Mesh/task shader-side limits**: shader-module validation's
+//!   `WorkgroupSizeCheck` limits for compute/task/mesh invocation dimensions
+//!   and its `Zero` check (`max_task_invocations_per_*`,
+//!   `max_mesh_invocations_per_*`, `max_compute_workgroup_size_*`), and mesh
+//!   output/task-payload limits, are not part of draw validation. Draw
+//!   validation only checks the mesh/task workgroup counts against
+//!   `max_*_workgroups_per_dimension` / `max_*_workgroup_total_count` (as
+//!   upstream `draw_mesh_tasks` does) and the multiview gate. `is_ready`'s
+//!   `WrongPipelineType` / `has_task_shader` derivation from a pipeline object
+//!   is omitted; the caller passes `has_task_shader` directly.
 //! * **Readback-based draw-range validation pass**: the upstream
 //!   indirect-validation pass that inspects indirect arguments for
 //!   vertex/index/instance limits and `first_instance` feature validity
@@ -357,6 +445,29 @@
 //!   host-state detail outside this pure check.
 //! * `validate_draw` and `validate_draw_indexed` return `Ok(())`; they do not
 //!   report whether a raw draw would be issued for zero counts.
+//! * [`WorkgroupSizeCheck`] stores its `dimensions` and `per_dimension_limits`
+//!   as `[u32; 3]` values rather than upstream's `&[u32; 3]` references; the
+//!   computation and payload fields are identical.
+//!   [`InvalidWorkgroupSizeError::Zero`] is retained for shape parity but is
+//!   never returned by `check_and_compute_total_invocations` (upstream callers
+//!   check zero separately; mesh/task draws allow a zero total). Only the mesh
+//!   draw path returns `InvalidWorkgroupSizeError` here; compute dispatch keeps
+//!   its separate upstream `DispatchError::InvalidGroupSize` shape
+//!   ([`CommandStateError::InvalidGroupSize`]).
+//! * [`validate_draw_mesh_tasks`] returns the `WorkgroupSizeCheck` total
+//!   (`Ok(u32)`) rather than `Ok(())`, so callers can mirror upstream's
+//!   `if total_count > 0` raw-draw guard. Zero is a valid return value.
+//! * `multiview_mask` is `Option<u32>` (upstream `Option<NonZeroU32>`); `Some(0)`
+//!   cannot occur upstream (the render-pass descriptor rejects it) and is
+//!   totalized as `None` here. For every other mask the highest set bit is
+//!   `31 - mask.leading_zeros()`, exactly as upstream.
+//! * Upstream's `Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW` has no bit in
+//!   [`Features`] and is modelled by
+//!   [`CommandCapability::ExperimentalMeshShaderMultiview`]. As upstream's
+//!   `validate_mesh_draw_multiview` combines the missing-feature and
+//!   out-of-range conditions in one `if`, both report
+//!   [`CommandStateError::MeshPipelineMultiviewLimitsViolated`], not
+//!   `MissingCapability`.
 
 use crate::flags::{BufferUsages, DownlevelFlags, Features};
 use crate::limits::Limits;
@@ -378,6 +489,14 @@ pub const DRAW_INDEXED_INDIRECT_ARGS_SIZE: u64 = 20;
 /// (three `u32`s).
 pub const DISPATCH_INDIRECT_ARGS_SIZE: u64 = 12;
 
+/// Byte size of the mesh/task indirect argument struct.
+///
+/// Upstream `get_src_stride_of_indirect_args` returns
+/// `size_of::<wgt::DispatchIndirectArgs>()` for
+/// [`DrawCommandFamily::DrawMeshTasks`], so the mesh-task stride equals
+/// [`DISPATCH_INDIRECT_ARGS_SIZE`] (12).
+pub const DRAW_MESH_TASKS_INDIRECT_ARGS_SIZE: u64 = 12;
+
 /// Required alignment of an indirect buffer offset, in bytes. Upstream spells
 /// this as the inline literal `4` at every indirect entry point.
 pub const INDIRECT_OFFSET_ALIGNMENT: u64 = 4;
@@ -388,26 +507,28 @@ pub const INDIRECT_COUNT_BYTES: u64 = 4;
 
 /// The kind of indirect draw command, mirroring upstream
 /// `wgpu_core::command::DrawCommandFamily`.
-///
-/// Upstream has a third `DrawMeshTasks` variant (12-byte arguments); mesh/task
-/// draws are outside this slice, so only the two draw families are modelled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DrawCommandFamily {
     /// Non-indexed draw: 16-byte `DrawIndirectArgs`.
     Draw,
     /// Indexed draw: 20-byte `DrawIndexedIndirectArgs`.
     DrawIndexed,
+    /// Mesh/task draw: 12-byte `DispatchIndirectArgs`.
+    DrawMeshTasks,
 }
 
 /// Upstream `get_src_stride_of_indirect_args`: the byte stride between
 /// consecutive argument structs in an indirect draw buffer.
 ///
-/// Mirrors the pinned `const fn` for the two modelled families: 16 for
-/// [`DrawCommandFamily::Draw`], 20 for [`DrawCommandFamily::DrawIndexed`].
+/// Mirrors the pinned `const fn`: 16 for [`DrawCommandFamily::Draw`], 20 for
+/// [`DrawCommandFamily::DrawIndexed`], and 12 for
+/// [`DrawCommandFamily::DrawMeshTasks`] (upstream uses
+/// `size_of::<DispatchIndirectArgs>()`).
 pub fn get_src_stride_of_indirect_args(family: DrawCommandFamily) -> u64 {
     match family {
         DrawCommandFamily::Draw => DRAW_INDIRECT_ARGS_SIZE,
         DrawCommandFamily::DrawIndexed => DRAW_INDEXED_INDIRECT_ARGS_SIZE,
+        DrawCommandFamily::DrawMeshTasks => DRAW_MESH_TASKS_INDIRECT_ARGS_SIZE,
     }
 }
 
@@ -423,6 +544,9 @@ pub enum CommandCapability {
     /// Upstream `DownlevelFlags::BASE_VERTEX`; required by
     /// [`validate_draw_indexed`] when `base_vertex != 0`.
     BaseVertex,
+    /// Upstream `Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW`; required by
+    /// [`validate_mesh_draw_multiview`] when `multiview_mask` is `Some`.
+    ExperimentalMeshShaderMultiview,
 }
 
 /// Feature/downlevel gates not declared in [`crate::flags`].
@@ -436,6 +560,8 @@ pub struct CommandStateCapabilities {
     pub multi_draw_indirect_count: bool,
     /// Upstream `DownlevelFlags::BASE_VERTEX`.
     pub base_vertex: bool,
+    /// Upstream `Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW`.
+    pub experimental_mesh_shader_multiview: bool,
 }
 
 impl CommandStateCapabilities {
@@ -444,6 +570,7 @@ impl CommandStateCapabilities {
         Self {
             multi_draw_indirect_count: true,
             base_vertex: true,
+            experimental_mesh_shader_multiview: true,
         }
     }
 
@@ -457,21 +584,28 @@ impl CommandStateCapabilities {
         match capability {
             CommandCapability::MultiDrawIndirectCount => self.multi_draw_indirect_count,
             CommandCapability::BaseVertex => self.base_vertex,
+            CommandCapability::ExperimentalMeshShaderMultiview => {
+                self.experimental_mesh_shader_multiview
+            }
         }
     }
 }
 
 /// Device state consulted by command-state validation.
 ///
-/// `limits` supplies `max_vertex_buffers` and
-/// `max_compute_workgroups_per_dimension`; `downlevel` supplies
-/// `INDIRECT_EXECUTION`; `capabilities` supplies the two upstream flags that
-/// [`crate::flags`] cannot express. `features` is carried for context-shape
-/// parity and is not read by this slice; see the module documentation.
+/// `limits` supplies `max_vertex_buffers`,
+/// `max_compute_workgroups_per_dimension`, the mesh/task workgroup limits and
+/// `max_mesh_multiview_view_count`; `downlevel` supplies `INDIRECT_EXECUTION`;
+/// `capabilities` supplies the three upstream flags that [`crate::flags`]
+/// cannot express. `features` is carried for context-shape parity and is not
+/// read by this slice; see the module documentation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandStateContext {
-    /// Device limits. Read: `max_vertex_buffers` and
-    /// `max_compute_workgroups_per_dimension`.
+    /// Device limits. Read: `max_vertex_buffers`,
+    /// `max_compute_workgroups_per_dimension`,
+    /// `max_task_workgroups_per_dimension`, `max_task_workgroup_total_count`,
+    /// `max_mesh_workgroups_per_dimension`, `max_mesh_workgroup_total_count`
+    /// and `max_mesh_multiview_view_count`.
     pub limits: Limits,
     /// Enabled device features (not read by this slice; context-shape parity).
     pub features: Features,
@@ -487,7 +621,8 @@ impl CommandStateContext {
     ///
     /// Populate `capabilities` (for example with
     /// [`CommandStateCapabilities::all`]) to enable
-    /// `MULTI_DRAW_INDIRECT_COUNT` and `BASE_VERTEX`.
+    /// `MULTI_DRAW_INDIRECT_COUNT`, `BASE_VERTEX` and
+    /// `EXPERIMENTAL_MESH_SHADER_MULTIVIEW`.
     pub fn new(limits: Limits, features: Features, downlevel: DownlevelFlags) -> Self {
         Self {
             limits,
@@ -1046,14 +1181,234 @@ pub fn validate_draw_indexed(
     Ok(())
 }
 
+/// Upstream `wgpu_core::validation::InvalidWorkgroupSizeError` (~2311-2330).
+///
+/// The mesh/task draw path reaches this through upstream
+/// `DrawError::InvalidGroupSize(InvalidWorkgroupSizeError)`; the port exposes
+/// it as the payload of [`CommandStateError::InvalidWorkgroupSize`]. Compute
+/// dispatches keep their separate upstream `DispatchError::InvalidGroupSize`
+/// shape ([`CommandStateError::InvalidGroupSize`]).
+///
+/// `Zero` is part of the upstream enum for shader/pipeline creation, where a
+/// caller checks for a zero total separately; it is never returned by
+/// [`WorkgroupSizeCheck::check_and_compute_total_invocations`], and a
+/// mesh/task draw with a zero total is valid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InvalidWorkgroupSizeError {
+    /// A dimension or the total invocation count exceeds its limit.
+    LimitExceeded {
+        /// The requested `[x, y, z]` dimensions.
+        dimensions: [u32; 3],
+        /// The per-axis limits (upstream passes the same limit three times).
+        per_dimension_limits: [u32; 3],
+        /// Name of the per-dimension limit for the error message.
+        per_dimension_limits_desc: &'static str,
+        /// The product of the three dimensions, computed with
+        /// `saturating_mul` in `u32`.
+        total: u32,
+        /// The total invocation limit.
+        total_limit: u32,
+        /// Name of the total limit for the error message.
+        total_limit_desc: &'static str,
+    },
+    /// A workgroup size has a zero total (at least one dimension is zero).
+    ///
+    /// Upstream shader/pipeline validation returns this separately when it
+    /// requires a non-zero workgroup size; this helper never produces it.
+    Zero {
+        /// The dimensions whose product is zero.
+        dimensions: [u32; 3],
+    },
+}
+
+/// Upstream `wgpu_core::validation::WorkgroupSizeCheck` (~2332-2379).
+///
+/// A by-value port used by [`validate_draw_mesh_tasks`]. Upstream borrows
+/// `dimensions` and `per_dimension_limits` as `&[u32; 3]`; the port stores
+/// copies of the fixed-size arrays.
+///
+/// [`Self::check_and_compute_total_invocations`] computes the product of the
+/// three dimensions with `saturating_mul` (a synthetic product above
+/// `u32::MAX` therefore saturates to `u32::MAX`), then fails with
+/// [`InvalidWorkgroupSizeError::LimitExceeded`] when the total exceeds
+/// `total_limit` **or** any dimension exceeds its per-dimension limit. Zero
+/// dimensions are allowed: this helper does not implement upstream's separate
+/// zero-size check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkgroupSizeCheck {
+    /// Requested `[x, y, z]` dimensions.
+    pub dimensions: [u32; 3],
+    /// Per-axis limits.
+    pub per_dimension_limits: [u32; 3],
+    /// Name of the per-dimension limit for the error message.
+    pub per_dimension_limits_desc: &'static str,
+    /// Total invocation limit.
+    pub total_limit: u32,
+    /// Name of the total limit for the error message.
+    pub total_limit_desc: &'static str,
+}
+
+impl WorkgroupSizeCheck {
+    /// Check the dimensions against the per-dimension and total limits and
+    /// return the (saturating) total invocation count.
+    ///
+    /// Mirrors upstream
+    /// `WorkgroupSizeCheck::check_and_compute_total_invocations`: the total is
+    /// computed first, then `total > total_limit` and any
+    /// `dimension > per_dimension_limit` are combined into one
+    /// [`InvalidWorkgroupSizeError::LimitExceeded`] carrying all fields (even
+    /// when both conditions hold). Zero dimensions are accepted.
+    pub fn check_and_compute_total_invocations(
+        self,
+    ) -> Result<u32, InvalidWorkgroupSizeError> {
+        let mut total: u32 = 1u32;
+        let mut index: usize = 0;
+        while index < 3 {
+            total = total.saturating_mul(self.dimensions[index]);
+            index += 1;
+        }
+
+        let invalid_total_invocations = total > self.total_limit;
+
+        let mut dimension_too_large = false;
+        index = 0;
+        while index < 3 {
+            if self.dimensions[index] > self.per_dimension_limits[index] {
+                dimension_too_large = true;
+            }
+            index += 1;
+        }
+
+        if invalid_total_invocations || dimension_too_large {
+            Err(InvalidWorkgroupSizeError::LimitExceeded {
+                dimensions: self.dimensions,
+                per_dimension_limits: self.per_dimension_limits,
+                per_dimension_limits_desc: self.per_dimension_limits_desc,
+                total,
+                total_limit: self.total_limit,
+                total_limit_desc: self.total_limit_desc,
+            })
+        } else {
+            Ok(total)
+        }
+    }
+}
+
+/// Validate the mesh-shader multiview gate, mirroring upstream
+/// `wgpu_core::command::draw::validate_mesh_draw_multiview` (~176-197).
+///
+/// When `multiview_mask` is `Some(mask)`, the highest set bit is the highest
+/// view index (`31 - mask.leading_zeros()`). Upstream accepts the mask only
+/// when `Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW` is enabled — modelled
+/// by [`CommandCapability::ExperimentalMeshShaderMultiview`] — **and**
+/// `highest_view_index < limits.max_mesh_multiview_view_count`; otherwise it
+/// reports upstream `DrawError::MeshPipelineMultiviewLimitsViolated`, here
+/// [`CommandStateError::MeshPipelineMultiviewLimitsViolated`]
+/// `{ highest_view_index, max_multiviews }`. A missing feature and an
+/// out-of-range index produce the same error (upstream combines them in one
+/// `if`).
+///
+/// `None` always succeeds, even without the feature and with a zero limit.
+/// Upstream's mask is `Option<NonZeroU32>`; the port uses `Option<u32>` and
+/// totalizes `Some(0)` as `None` (a zero mask selects no view and cannot occur
+/// in a validated render pass, which rejects it before a draw is recorded).
+pub fn validate_mesh_draw_multiview(
+    multiview_mask: Option<u32>,
+    ctx: &CommandStateContext,
+) -> Result<(), CommandStateError> {
+    let mask = match multiview_mask {
+        Some(mask) => mask,
+        None => return Ok(()),
+    };
+    if mask == 0 {
+        return Ok(());
+    }
+
+    let highest_view_index = 31u32 - mask.leading_zeros();
+    let max_multiviews = ctx.limits.max_mesh_multiview_view_count;
+    if !ctx
+        .capabilities
+        .allows(CommandCapability::ExperimentalMeshShaderMultiview)
+        || highest_view_index >= max_multiviews
+    {
+        return Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index,
+            max_multiviews,
+        });
+    }
+    Ok(())
+}
+
+/// Validate `RenderPass::draw_mesh_tasks`, mirroring upstream `draw_mesh_tasks`
+/// (~3151-3199) after the omitted `is_ready` and flush steps.
+///
+/// Upstream's surviving checks, in order:
+///
+/// 1. [`validate_mesh_draw_multiview`] (when the pass has a multiview mask);
+/// 2. `WorkgroupSizeCheck::check_and_compute_total_invocations` with the limit
+///    pair chosen by `has_task_shader` (upstream
+///    `RenderPipeline::has_task_shader`):
+///    * `true` → `max_task_workgroups_per_dimension` and
+///      `max_task_workgroup_total_count`;
+///    * `false` → `max_mesh_workgroups_per_dimension` and
+///      `max_mesh_workgroup_total_count`;
+///    The per-dimension limit is `[limit; 3]`, the total is
+///    `x.saturating_mul(y).saturating_mul(z)`. The two description strings are
+///    always `"max_task_mesh_workgroups_per_dimension"` and
+///    `"max_task_mesh_workgroup_total_count"`, exactly as upstream, in both
+///    branches.
+///
+/// A dimension or total over its limit returns
+/// [`CommandStateError::InvalidWorkgroupSize`] wrapping
+/// [`InvalidWorkgroupSizeError::LimitExceeded`]. Zero counts are valid and do
+/// not error; the returned total (which may be 0) is the value upstream uses
+/// for its `if total_count > 0` raw-draw guard. All four mesh/task workgroup
+/// limits are `0` in `Limits::defaults()`, so `[0, 0, 0]` passes with defaults
+/// and any non-zero dimension fails the per-dimension check. The compute
+/// dispatch limit `max_compute_workgroups_per_dimension` is not consulted.
+///
+/// Upstream's `is_ready` (`WrongPipelineType`, `MissingPipeline`, bind
+/// groups/immediates, missing blend constant/vertex buffers), binding and
+/// immediate flushes, and the HAL call are omitted. `has_task_shader` is
+/// supplied by the caller instead of being read from a pipeline object.
+pub fn validate_draw_mesh_tasks(
+    group_count: [u32; 3],
+    has_task_shader: bool,
+    multiview_mask: Option<u32>,
+    ctx: &CommandStateContext,
+) -> Result<u32, CommandStateError> {
+    validate_mesh_draw_multiview(multiview_mask, ctx)?;
+
+    let mut groups_size_limit = ctx.limits.max_mesh_workgroups_per_dimension;
+    let mut max_groups = ctx.limits.max_mesh_workgroup_total_count;
+    if has_task_shader {
+        groups_size_limit = ctx.limits.max_task_workgroups_per_dimension;
+        max_groups = ctx.limits.max_task_workgroup_total_count;
+    }
+
+    let check = WorkgroupSizeCheck {
+        dimensions: group_count,
+        per_dimension_limits: [groups_size_limit, groups_size_limit, groups_size_limit],
+        per_dimension_limits_desc: "max_task_mesh_workgroups_per_dimension",
+        total_limit: max_groups,
+        total_limit_desc: "max_task_mesh_workgroup_total_count",
+    };
+    match check.check_and_compute_total_invocations() {
+        Ok(total) => Ok(total),
+        Err(error) => Err(CommandStateError::InvalidWorkgroupSize(error)),
+    }
+}
+
 /// Resolved information from a successful [`validate_indirect_draw`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IndirectDrawInfo {
     /// Draw family whose stride was used.
     pub family: DrawCommandFamily,
-    /// Number of indirect draws requested by the caller (1 for `draw_indirect`).
+    /// Number of indirect draws requested by the caller (1 for `draw_indirect`
+    /// and `draw_mesh_tasks_indirect`).
     pub count: u32,
-    /// Source stride between argument structs (`get_src_stride_of_indirect_args`).
+    /// Source stride between argument structs (`get_src_stride_of_indirect_args`):
+    /// 16, 20 or 12 bytes.
     pub stride: u64,
     /// Total bytes spanned by the arguments: `stride * count` (0 when `count == 0`).
     pub args_size: u64,
@@ -1064,18 +1419,28 @@ pub struct IndirectDrawInfo {
 /// Validate an indirect draw command family, mirroring upstream
 /// `multi_draw_indirect`.
 ///
-/// `count` is 1 for `draw_indirect` / `draw_indexed_indirect` and the caller's
-/// count for `multi_draw_indirect` / `multi_draw_indexed_indirect`. Checks, in
-/// order (see the module documentation for detail):
+/// `count` is 1 for `draw_indirect` / `draw_indexed_indirect` /
+/// `draw_mesh_tasks_indirect` and the caller's count for
+/// `multi_draw_indirect` / `multi_draw_indexed_indirect` /
+/// `multi_draw_mesh_tasks_indirect`. Checks, in order (see the module
+/// documentation for detail):
 ///
 /// 1. `downlevel` has `INDIRECT_EXECUTION`;
 /// 2. the indirect buffer has `INDIRECT` usage;
 /// 3. `offset % 4 == 0`;
 /// 4. `stride * count` fits at `offset` (`args_size <= buffer.size &&
-///    buffer.size - args_size >= offset`).
+///    buffer.size - args_size >= offset`). `stride` is 16 for `Draw`, 20 for
+///    `DrawIndexed` and 12 for `DrawMeshTasks`.
 ///
 /// A zero count still runs every check above and then returns `Ok`; upstream
 /// skips memory initialization and the raw draw after those checks.
+///
+/// This is the family-generic core **after** upstream's mesh-shader multiview
+/// gate. It does not run [`validate_mesh_draw_multiview`]; a caller passing
+/// [`DrawCommandFamily::DrawMeshTasks`] directly is responsible for that check
+/// (upstream runs it before the checks above). The mesh-task wrappers
+/// [`validate_draw_mesh_tasks_indirect`] and
+/// [`validate_multi_draw_mesh_tasks_indirect`] run it first.
 pub fn validate_indirect_draw(
     family: DrawCommandFamily,
     buffer: &BufferMetadata,
@@ -1173,6 +1538,41 @@ pub fn validate_multi_draw_indexed_indirect(
     validate_indirect_draw(DrawCommandFamily::DrawIndexed, buffer, offset, count, ctx)
 }
 
+/// Validate `RenderPass::draw_mesh_tasks_indirect` (mesh/task pipeline, one
+/// 12-byte `DispatchIndirectArgs` argument struct).
+///
+/// Upstream routes this through `multi_draw_indirect` with
+/// `DrawCommandFamily::DrawMeshTasks` and `count = 1`. Order after the omitted
+/// `is_ready`/flush steps: [`validate_mesh_draw_multiview`] first, then the
+/// common indirect checks of [`validate_indirect_draw`] — `INDIRECT_EXECUTION`,
+/// `INDIRECT` usage, `offset % 4 == 0`, and a 12-byte fit at `offset`.
+pub fn validate_draw_mesh_tasks_indirect(
+    buffer: &BufferMetadata,
+    offset: BufferAddress,
+    multiview_mask: Option<u32>,
+    ctx: &CommandStateContext,
+) -> Result<IndirectDrawInfo, CommandStateError> {
+    validate_mesh_draw_multiview(multiview_mask, ctx)?;
+    validate_indirect_draw(DrawCommandFamily::DrawMeshTasks, buffer, offset, 1, ctx)
+}
+
+/// Validate `RenderPass::multi_draw_mesh_tasks_indirect` (mesh/task pipeline,
+/// `count` 12-byte `DispatchIndirectArgs` argument structs).
+///
+/// Same order as [`validate_draw_mesh_tasks_indirect`]:
+/// [`validate_mesh_draw_multiview`] first, then the family-generic indirect
+/// checks with a 12-byte stride. `count == 0` still runs every check.
+pub fn validate_multi_draw_mesh_tasks_indirect(
+    buffer: &BufferMetadata,
+    offset: BufferAddress,
+    count: u32,
+    multiview_mask: Option<u32>,
+    ctx: &CommandStateContext,
+) -> Result<IndirectDrawInfo, CommandStateError> {
+    validate_mesh_draw_multiview(multiview_mask, ctx)?;
+    validate_indirect_draw(DrawCommandFamily::DrawMeshTasks, buffer, offset, count, ctx)
+}
+
 /// Resolved information from a successful [`validate_indirect_draw_count`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IndirectDrawCountInfo {
@@ -1180,7 +1580,7 @@ pub struct IndirectDrawCountInfo {
     pub family: DrawCommandFamily,
     /// Maximum number of draws the caller may execute.
     pub max_count: u32,
-    /// Source stride between argument structs (16 or 20).
+    /// Source stride between argument structs (16, 20 or 12).
     pub stride: u64,
     /// Total bytes spanned by the indirect arguments: `stride * max_count`.
     pub args_size: u64,
@@ -1205,6 +1605,13 @@ pub struct IndirectDrawCountInfo {
 /// 6. `stride * max_count` fits at `offset` (upstream reports `count: 1` in
 ///    the `IndirectBufferOverrun` payload regardless of `max_count`);
 /// 7. the count buffer holds 4 bytes at `count_buffer_offset`.
+///
+/// `stride` is 16 for `Draw`, 20 for `DrawIndexed` and 12 for `DrawMeshTasks`.
+/// This is the family-generic core **after** upstream's mesh-shader multiview
+/// gate; a caller passing [`DrawCommandFamily::DrawMeshTasks`] directly is
+/// responsible for [`validate_mesh_draw_multiview`] (which upstream runs before
+/// even the `MULTI_DRAW_INDIRECT_COUNT` feature check). The mesh-task wrapper
+/// [`validate_multi_draw_mesh_tasks_indirect_count`] runs it first.
 pub fn validate_indirect_draw_count(
     family: DrawCommandFamily,
     indirect_buffer: &BufferMetadata,
@@ -1330,6 +1737,47 @@ pub fn validate_multi_draw_indexed_indirect_count(
     )
 }
 
+/// Validate `RenderPass::multi_draw_mesh_tasks_indirect_count` (mesh/task
+/// pipeline, `max_count` 12-byte `DispatchIndirectArgs` structs plus a 4-byte
+/// draw count).
+///
+/// Upstream `multi_draw_indirect_count` order, after the omitted `is_ready` and
+/// flush steps:
+///
+/// 1. [`validate_mesh_draw_multiview`] (`DrawMeshTasks` family only);
+/// 2. [`CommandCapability::MultiDrawIndirectCount`];
+/// 3. `downlevel` has `INDIRECT_EXECUTION`;
+/// 4. the indirect buffer has `INDIRECT` usage;
+/// 5. the count buffer has `INDIRECT` usage;
+/// 6. `offset % 4 == 0`;
+/// 7. `12 * max_count` fits at `offset` (the `IndirectBufferOverrun` payload
+///    hard-codes `count: 1`);
+/// 8. the count buffer holds 4 bytes at `count_buffer_offset`.
+///
+/// Steps 2-8 are [`validate_indirect_draw_count`] with
+/// [`DrawCommandFamily::DrawMeshTasks`]; the multiview gate runs before all of
+/// them because upstream performs it before the feature requirement.
+pub fn validate_multi_draw_mesh_tasks_indirect_count(
+    indirect_buffer: &BufferMetadata,
+    offset: BufferAddress,
+    count_buffer: &BufferMetadata,
+    count_buffer_offset: BufferAddress,
+    max_count: u32,
+    multiview_mask: Option<u32>,
+    ctx: &CommandStateContext,
+) -> Result<IndirectDrawCountInfo, CommandStateError> {
+    validate_mesh_draw_multiview(multiview_mask, ctx)?;
+    validate_indirect_draw_count(
+        DrawCommandFamily::DrawMeshTasks,
+        indirect_buffer,
+        offset,
+        count_buffer,
+        count_buffer_offset,
+        max_count,
+        ctx,
+    )
+}
+
 /// Validate `ComputePass::dispatch_workgroups`.
 ///
 /// Each `groups[i]` must be `<= limits.max_compute_workgroups_per_dimension`;
@@ -1420,7 +1868,12 @@ pub fn validate_dispatch_workgroups_indirect(
 /// `MissingDownlevelFlags` is used for `INDIRECT_EXECUTION`.
 /// `MissingCapability` carries the upstream flag (absent from
 /// [`crate::flags`]) that is missing: `MULTI_DRAW_INDIRECT_COUNT` (upstream
-/// `MissingFeatures`) or `BASE_VERTEX` (upstream `MissingDownlevelFlags`).
+/// `MissingFeatures`), `BASE_VERTEX` (upstream `MissingDownlevelFlags`), or
+/// `EXPERIMENTAL_MESH_SHADER_MULTIVIEW` (upstream `MissingFeatures` for calls
+/// that go through `MissingCapability`). The mesh-shader multiview gate
+/// itself reports [`CommandStateError::MeshPipelineMultiviewLimitsViolated`]
+/// even when only the feature is missing, exactly like upstream
+/// `validate_mesh_draw_multiview`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandStateError {
     /// A buffer lacks the usage required by the command.
@@ -1516,6 +1969,30 @@ pub enum CommandStateError {
         /// Slot that determined the limit.
         slot: u32,
     },
+    /// A mesh/task draw in a multiview render pass lacks upstream
+    /// `Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW` (modelled by
+    /// [`CommandCapability::ExperimentalMeshShaderMultiview`]) or addresses a
+    /// view above `limits.max_mesh_multiview_view_count`.
+    ///
+    /// Upstream `DrawError::MeshPipelineMultiviewLimitsViolated`: the highest
+    /// set bit of the pass's multiview mask must be below `max_multiviews`
+    /// when the feature is enabled; otherwise this error carries both values.
+    MeshPipelineMultiviewLimitsViolated {
+        /// Highest set bit (0-based view index) of the multiview mask.
+        highest_view_index: u32,
+        /// `limits.max_mesh_multiview_view_count`.
+        max_multiviews: u32,
+    },
+    /// A mesh/task draw's group counts exceed the per-dimension or total
+    /// workgroup limits.
+    ///
+    /// Upstream `DrawError::InvalidGroupSize(InvalidWorkgroupSizeError)`; the
+    /// payload is [`InvalidWorkgroupSizeError::LimitExceeded`] with
+    /// `{ dimensions, per_dimension_limits, per_dimension_limits_desc, total,
+    /// total_limit, total_limit_desc }`. Compute dispatch's separate
+    /// `DispatchError::InvalidGroupSize` shape is
+    /// [`CommandStateError::InvalidGroupSize`].
+    InvalidWorkgroupSize(InvalidWorkgroupSizeError),
     /// A dispatch group dimension exceeds
     /// `limits.max_compute_workgroups_per_dimension`.
     InvalidGroupSize {

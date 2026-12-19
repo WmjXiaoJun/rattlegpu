@@ -9,6 +9,14 @@
 > present. Remaining copy-command orchestration, texture-view validation and
 > bind-group entry/dynamic-offset work is still out of scope.
 >
+> **Phase-4 addendum (2026-12-20):** mesh/task draws and pipeline resource
+> limits, pass-level query/timestamp state (`src/pass_query.rs`), and the
+> phase-2 start — WGSL lexer + numeric literal parsing (`src/wgsl_lexer.rs`)
+> and a syntax-only WGSL parser/AST (`src/wgsl_parser.rs`, based on naga's
+> WGSL parser at the pinned commit) — are now implemented; see
+> `docs/phase4-review.md`. WGSL type checking, naga IR/validation and code
+> generation remain out of scope.
+>
 > **Phase-3 addendum (2026-12-20):** pipeline-layout validation
 > (`src/pipeline_layout.rs`), query set/timestamp/query-resolve validation
 > (`src/query.rs`), command-state checks for vertex/index buffers, draws,

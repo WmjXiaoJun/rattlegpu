@@ -64,6 +64,10 @@ memory safety of safe code.
 | `src/query.rs` | `wgpu-core/src/command/query.rs`, `command/mod.rs` (`validate_pass_timestamp_writes`), `device/resource.rs` (`create_query_set_inner`) | query set descriptors, query use/type, timestamp writes, query resolve |
 | `src/command.rs` | `wgpu-core/src/command/render.rs`, `command/compute.rs` | vertex/index binding, draw, indirect draws, dispatch and indirect dispatch checks |
 | `src/attachment_overlap.rs` | `wgpu-core/src/command/render.rs` (`check_attachment_overlap`) | color/resolve subresource-overlap validation from caller-supplied identities |
+| `src/pass_query.rs` | `wgpu-core/src/command/render.rs`, `command/compute.rs`, `command/pass.rs` | per-pass query state: active occlusion/pipeline-statistics queries, used-query tracking, timestamps |
+| `src/pipeline_limits.rs` | `wgpu-core/src/device/resource.rs` (`create_render_pipeline_or_error_inner` ~5274-5306) | bind-groups-plus-vertex-buffers and per-stage buffer/acceleration resource limits |
+| `src/wgsl_lexer.rs` | `naga/src/front/wgsl/parse/lexer.rs`, `number.rs` | full WGSL tokenizer, spans, keywords/reserved words, numeric literal parsing (f16/f32/f64/i32/u32/i64/u64) |
+| `src/wgsl_parser.rs` | `naga/src/front/wgsl/parse/{ast,mod,conv}.rs` | recursive-descent WGSL parser + AST for the supported syntax subset (syntax only; no type checking/naga IR) |
 | `src/tests.rs` | — | oracle-free tests compiled by both Cargo and Rattle |
 
 `src/lib.rs` is the crate root. There is no dependency on an external crate in
@@ -256,15 +260,22 @@ binding size.
   query sets/timestamps/resolves (`src/query.rs`), command-state checks for
   vertex/index buffers, draws, indirect draws and dispatches (`src/command.rs`),
   and the attachment-overlap helper (`src/attachment_overlap.rs`).
+* **Phase-3 completion**: mesh/task draw validation (in `src/command.rs`),
+  the per-pass query/timestamp state machine (`src/pass_query.rs`), and
+  pipeline resource-limit checks (`src/pipeline_limits.rs`).
+* **Phase-2 start**: a full WGSL lexer with numeric literal parsing
+  (`src/wgsl_lexer.rs`) and a syntax-only recursive-descent WGSL parser with
+  spans and AST (`src/wgsl_parser.rs`) for real vertex/fragment/compute
+  shaders; type checking, the naga IR and backends remain future work.
 * **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/scene.js`): a
   16-scenario Rust CLI, an offline browser Validation Lab, and a live
   WebGPU→WebGL2→Canvas2D Render Lab drawing a 3D crystal.
 
 `docs/phase1-review.md`, `docs/phase1-batch2-review.md`,
-`docs/phase1-final-review.md`, `docs/phase2-review.md`, and
-`docs/phase3-review.md` record the independent audits and remaining scope
-gaps (shader modules/interfaces, naga, full encoder/resource state tracking,
-GPU backends, etc.).
+`docs/phase1-final-review.md`, `docs/phase2-review.md`,
+`docs/phase3-review.md`, and `docs/phase4-review.md` record the independent
+audits and remaining scope gaps (WGSL type checking/naga IR, full
+encoder/resource-state tracking, GPU backends, etc.).
 
 ## Build systems
 

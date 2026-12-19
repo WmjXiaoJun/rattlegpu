@@ -5,10 +5,17 @@
 //!
 //! * `wgpu-core/src/command/render.rs`: `set_index_buffer` (~2814-2868),
 //!   `set_vertex_buffer` (~2870-2907), `draw` (~3065-3099), `draw_indexed`
-//!   (~3101-3149), `multi_draw_indirect` (~3201-3395),
+//!   (~3101-3149), `draw_mesh_tasks` (~3151-3199),
+//!   `multi_draw_indirect` (~3201-3395),
 //!   `multi_draw_indirect_count` (~3397-3537), `IndexState` (~409-429),
 //!   `VertexLimits` (~431-545), `get_src_stride_of_indirect_args`
 //!   (~4560-4568);
+//! * `wgpu-core/src/command/draw.rs`: `validate_mesh_draw_multiview`
+//!   (~176-197) and `DrawError::MeshPipelineMultiviewLimitsViolated`
+//!   (~80-86);
+//! * `wgpu-core/src/validation.rs`: `InvalidWorkgroupSizeError`
+//!   (~2311-2330) and `WorkgroupSizeCheck`
+//!   (~2332-2379);
 //! * `wgpu-core/src/command/compute.rs`: `dispatch_workgroups` (~944-972),
 //!   `dispatch_workgroups_indirect` (~974-1060);
 //! * `wgpu-core/src/resource.rs`: `Buffer::check_usage` (~658-671) and
@@ -34,14 +41,19 @@ use wgpu_rattle::command::{
     get_src_stride_of_indirect_args, resolve_vertex_or_index_binding_range,
     validate_dispatch_workgroups, validate_dispatch_workgroups_indirect, validate_draw,
     validate_draw_indexed, validate_draw_indexed_indirect, validate_draw_indirect,
-    validate_indirect_draw, validate_indirect_draw_count, validate_multi_draw_indexed_indirect,
-    validate_multi_draw_indexed_indirect_count, validate_multi_draw_indirect,
-    validate_multi_draw_indirect_count, validate_set_index_buffer, validate_set_vertex_buffer,
-    BufferMetadata, BufferRange, CommandCapability, CommandStateCapabilities,
-    CommandStateContext, CommandStateError, DrawCommandFamily, IndexBufferBinding, IndexFormat,
-    IndexState, IndirectDrawCountInfo, IndirectDrawInfo, VertexBufferBinding, VertexLimits,
-    VertexStep, VertexStepMode, DISPATCH_INDIRECT_ARGS_SIZE, DRAW_INDEXED_INDIRECT_ARGS_SIZE,
-    DRAW_INDIRECT_ARGS_SIZE, INDIRECT_COUNT_BYTES, INDIRECT_OFFSET_ALIGNMENT, VERTEX_ALIGNMENT,
+    validate_draw_mesh_tasks, validate_draw_mesh_tasks_indirect, validate_indirect_draw,
+    validate_indirect_draw_count, validate_mesh_draw_multiview,
+    validate_multi_draw_indexed_indirect, validate_multi_draw_indexed_indirect_count,
+    validate_multi_draw_indirect, validate_multi_draw_indirect_count,
+    validate_multi_draw_mesh_tasks_indirect, validate_multi_draw_mesh_tasks_indirect_count,
+    validate_set_index_buffer, validate_set_vertex_buffer, BufferMetadata, BufferRange,
+    CommandCapability, CommandStateCapabilities, CommandStateContext, CommandStateError,
+    DrawCommandFamily, IndexBufferBinding, IndexFormat, IndexState, IndirectDrawCountInfo,
+    IndirectDrawInfo, InvalidWorkgroupSizeError, VertexBufferBinding, VertexLimits, VertexStep,
+    VertexStepMode, WorkgroupSizeCheck, DISPATCH_INDIRECT_ARGS_SIZE,
+    DRAW_INDEXED_INDIRECT_ARGS_SIZE, DRAW_INDIRECT_ARGS_SIZE,
+    DRAW_MESH_TASKS_INDIRECT_ARGS_SIZE, INDIRECT_COUNT_BYTES, INDIRECT_OFFSET_ALIGNMENT,
+    VERTEX_ALIGNMENT,
 };
 use wgpu_rattle::flags::{BufferUsages, DownlevelFlags, Features};
 use wgpu_rattle::limits::Limits;
@@ -143,6 +155,99 @@ fn index_state(limit: u64) -> IndexState {
     }
 }
 
+/// Context with the upstream recommended mesh-shader limits
+/// (`max_task_workgroups_per_dimension = 65535`,
+/// `max_task_workgroup_total_count = 1 << 22`,
+/// `max_mesh_workgroups_per_dimension = 1024`,
+/// `max_mesh_workgroup_total_count = 1024`), no downlevel flags and no
+/// port-local capabilities.
+fn mesh_ctx() -> CommandStateContext {
+    let mut ctx = CommandStateContext::default();
+    ctx.limits = Limits::defaults().using_recommended_minimum_mesh_shader_values();
+    ctx
+}
+
+/// `mesh_ctx` plus `INDIRECT_EXECUTION` (still no port-local capabilities).
+fn mesh_indirect_ctx() -> CommandStateContext {
+    let mut ctx = mesh_ctx();
+    ctx.downlevel = DownlevelFlags::INDIRECT_EXECUTION;
+    ctx
+}
+
+/// `mesh_indirect_ctx` plus every port-local capability.
+fn mesh_full_ctx() -> CommandStateContext {
+    let mut ctx = mesh_indirect_ctx();
+    ctx.capabilities = CommandStateCapabilities::all();
+    ctx
+}
+
+/// Context whose task or mesh workgroup limits are `(per_dimension, total)`;
+/// all other limits are defaults.
+fn ctx_with_mesh_workgroup_limits(
+    task_shader: bool,
+    per_dimension: u32,
+    total: u32,
+) -> CommandStateContext {
+    let mut limits = Limits::defaults();
+    if task_shader {
+        limits.max_task_workgroups_per_dimension = per_dimension;
+        limits.max_task_workgroup_total_count = total;
+    } else {
+        limits.max_mesh_workgroups_per_dimension = per_dimension;
+        limits.max_mesh_workgroup_total_count = total;
+    }
+    let mut ctx = CommandStateContext::default();
+    ctx.limits = limits;
+    ctx
+}
+
+/// Context with `max_mesh_multiview_view_count = max_multiviews`, optionally
+/// enabling `Features::EXPERIMENTAL_MESH_SHADER_MULTIVIEW`.
+fn ctx_with_mesh_multiview(max_multiviews: u32, feature: bool) -> CommandStateContext {
+    let mut ctx = CommandStateContext::default();
+    ctx.limits.max_mesh_multiview_view_count = max_multiviews;
+    ctx.capabilities.experimental_mesh_shader_multiview = feature;
+    ctx
+}
+
+/// The `InvalidWorkgroupSizeError::LimitExceeded` error that a mesh/task draw
+/// lookup produces for `dimensions` against a uniform per-dimension limit
+/// `per_dimension` and a total limit `total_limit`, with the fixed upstream
+/// description strings.
+fn mesh_limit_exceeded(
+    dimensions: [u32; 3],
+    per_dimension: u32,
+    total: u32,
+    total_limit: u32,
+) -> CommandStateError {
+    CommandStateError::InvalidWorkgroupSize(InvalidWorkgroupSizeError::LimitExceeded {
+        dimensions,
+        per_dimension_limits: [per_dimension, per_dimension, per_dimension],
+        per_dimension_limits_desc: "max_task_mesh_workgroups_per_dimension",
+        total,
+        total_limit,
+        total_limit_desc: "max_task_mesh_workgroup_total_count",
+    })
+}
+
+/// Run a `WorkgroupSizeCheck` with the supplied limits and placeholder
+/// descriptions; used to test the helper's arithmetic independently from
+/// `validate_draw_mesh_tasks`.
+fn workgroup_check(
+    dimensions: [u32; 3],
+    per_dimension_limits: [u32; 3],
+    total_limit: u32,
+) -> Result<u32, InvalidWorkgroupSizeError> {
+    WorkgroupSizeCheck {
+        dimensions,
+        per_dimension_limits,
+        per_dimension_limits_desc: "per_dimension_limits_desc",
+        total_limit,
+        total_limit_desc: "total_limit_desc",
+    }
+    .check_and_compute_total_invocations()
+}
+
 // ===========================================================================
 // Constants and wgpu-types oracle
 // ===========================================================================
@@ -152,6 +257,7 @@ fn constants_and_arg_sizes_match_wgpu_types() {
     assert_eq!(DRAW_INDIRECT_ARGS_SIZE, 16);
     assert_eq!(DRAW_INDEXED_INDIRECT_ARGS_SIZE, 20);
     assert_eq!(DISPATCH_INDIRECT_ARGS_SIZE, 12);
+    assert_eq!(DRAW_MESH_TASKS_INDIRECT_ARGS_SIZE, 12);
     assert_eq!(INDIRECT_OFFSET_ALIGNMENT, 4);
     assert_eq!(INDIRECT_COUNT_BYTES, 4);
     assert_eq!(VERTEX_ALIGNMENT, 4);
@@ -168,6 +274,12 @@ fn constants_and_arg_sizes_match_wgpu_types() {
     );
     assert_eq!(
         DISPATCH_INDIRECT_ARGS_SIZE,
+        size_of::<wgpu_types::DispatchIndirectArgs>() as u64
+    );
+    // Upstream `get_src_stride_of_indirect_args(DrawMeshTasks)` is
+    // `size_of::<wgt::DispatchIndirectArgs>()`, so the mesh-task stride is 12.
+    assert_eq!(
+        DRAW_MESH_TASKS_INDIRECT_ARGS_SIZE,
         size_of::<wgpu_types::DispatchIndirectArgs>() as u64
     );
 
@@ -191,6 +303,18 @@ fn constants_and_arg_sizes_match_wgpu_types() {
         get_src_stride_of_indirect_args(DrawCommandFamily::DrawIndexed),
         DRAW_INDEXED_INDIRECT_ARGS_SIZE
     );
+    assert_eq!(
+        get_src_stride_of_indirect_args(DrawCommandFamily::DrawMeshTasks),
+        12
+    );
+    assert_eq!(
+        get_src_stride_of_indirect_args(DrawCommandFamily::DrawMeshTasks),
+        DRAW_MESH_TASKS_INDIRECT_ARGS_SIZE
+    );
+    assert_eq!(
+        get_src_stride_of_indirect_args(DrawCommandFamily::DrawMeshTasks),
+        size_of::<wgpu_types::DispatchIndirectArgs>() as u64
+    );
 }
 
 #[test]
@@ -206,10 +330,21 @@ fn context_defaults_and_capability_helpers() {
         .capabilities
         .allows(CommandCapability::MultiDrawIndirectCount));
     assert!(!ctx.capabilities.allows(CommandCapability::BaseVertex));
+    assert!(!ctx
+        .capabilities
+        .allows(CommandCapability::ExperimentalMeshShaderMultiview));
+    assert!(!ctx.capabilities.experimental_mesh_shader_multiview);
 
     let caps = CommandStateCapabilities::all();
     assert!(caps.allows(CommandCapability::MultiDrawIndirectCount));
     assert!(caps.allows(CommandCapability::BaseVertex));
+    assert!(caps.allows(CommandCapability::ExperimentalMeshShaderMultiview));
+    assert!(caps.experimental_mesh_shader_multiview);
+
+    let mut one = CommandStateCapabilities::empty();
+    one.experimental_mesh_shader_multiview = true;
+    assert!(one.allows(CommandCapability::ExperimentalMeshShaderMultiview));
+    assert!(!one.allows(CommandCapability::BaseVertex));
 
     let ctx = CommandStateContext::new(
         Limits::defaults(),
@@ -3146,4 +3281,1107 @@ fn capability_error_payloads_are_stable() {
         err,
         CommandStateError::MissingCapability(CommandCapability::BaseVertex)
     );
+}
+
+// ===========================================================================
+// Mesh/task draw validation: WorkgroupSizeCheck, multiview gate, draw_mesh_tasks
+// ===========================================================================
+
+#[test]
+fn workgroup_size_check_arithmetic_and_boundaries() {
+    // 2 * 3 * 4 = 24: every dimension and the total are below the limits.
+    assert_eq!(workgroup_check([2, 3, 4], [10, 10, 10], 100), Ok(24));
+    // Equality at both the per-dimension and total limits is allowed.
+    assert_eq!(workgroup_check([10, 10, 1], [10, 10, 10], 100), Ok(100));
+
+    // Total-only violation: every dimension is within its per-dimension limit.
+    assert_eq!(
+        workgroup_check([10, 10, 2], [10, 10, 10], 100),
+        Err(InvalidWorkgroupSizeError::LimitExceeded {
+            dimensions: [10, 10, 2],
+            per_dimension_limits: [10, 10, 10],
+            per_dimension_limits_desc: "per_dimension_limits_desc",
+            total: 200,
+            total_limit: 100,
+            total_limit_desc: "total_limit_desc",
+        })
+    );
+
+    // Per-dimension-only violation: the total is within the total limit, but
+    // the error still reports the computed total.
+    assert_eq!(
+        workgroup_check([11, 10, 1], [10, 10, 10], 100),
+        Err(InvalidWorkgroupSizeError::LimitExceeded {
+            dimensions: [11, 10, 1],
+            per_dimension_limits: [10, 10, 10],
+            per_dimension_limits_desc: "per_dimension_limits_desc",
+            total: 110,
+            total_limit: 100,
+            total_limit_desc: "total_limit_desc",
+        })
+    );
+
+    // Both conditions at once still yield one error with the full payload and
+    // the unclamped (but saturating) product.
+    assert_eq!(
+        workgroup_check([11, 10, 2], [10, 10, 10], 100),
+        Err(InvalidWorkgroupSizeError::LimitExceeded {
+            dimensions: [11, 10, 2],
+            per_dimension_limits: [10, 10, 10],
+            per_dimension_limits_desc: "per_dimension_limits_desc",
+            total: 220,
+            total_limit: 100,
+            total_limit_desc: "total_limit_desc",
+        })
+    );
+
+    // Zero dimensions are accepted by this helper and make the product zero,
+    // even when the total limit is zero (`[10, 0, 10]` → total 0).
+    assert_eq!(workgroup_check([0, 0, 0], [10, 10, 10], 100), Ok(0));
+    assert_eq!(workgroup_check([10, 0, 10], [10, 10, 10], 0), Ok(0));
+
+    // A zero total does not bypass the per-dimension check.
+    assert_eq!(
+        workgroup_check([0, 11, 0], [10, 10, 10], 100),
+        Err(InvalidWorkgroupSizeError::LimitExceeded {
+            dimensions: [0, 11, 0],
+            per_dimension_limits: [10, 10, 10],
+            per_dimension_limits_desc: "per_dimension_limits_desc",
+            total: 0,
+            total_limit: 100,
+            total_limit_desc: "total_limit_desc",
+        })
+    );
+
+    // Saturation quirk preserved from upstream: the product saturates to
+    // u32::MAX, so a u32::MAX total limit does not see it as "invalid_total".
+    // With all per-dimension limits also u32::MAX the check succeeds.
+    assert_eq!(
+        workgroup_check(
+            [u32::MAX, u32::MAX, u32::MAX],
+            [u32::MAX, u32::MAX, u32::MAX],
+            u32::MAX
+        ),
+        Ok(u32::MAX)
+    );
+    assert_eq!(
+        workgroup_check(
+            [u32::MAX, u32::MAX, 2],
+            [u32::MAX, u32::MAX, u32::MAX],
+            u32::MAX - 1
+        ),
+        Err(InvalidWorkgroupSizeError::LimitExceeded {
+            dimensions: [u32::MAX, u32::MAX, 2],
+            per_dimension_limits: [u32::MAX, u32::MAX, u32::MAX],
+            per_dimension_limits_desc: "per_dimension_limits_desc",
+            total: u32::MAX,
+            total_limit: u32::MAX - 1,
+            total_limit_desc: "total_limit_desc",
+        })
+    );
+    // The same saturated product fails the per-dimension check when only the
+    // total limit is u32::MAX.
+    assert_eq!(
+        workgroup_check(
+            [u32::MAX, u32::MAX, u32::MAX],
+            [10, 10, 10],
+            u32::MAX
+        ),
+        Err(InvalidWorkgroupSizeError::LimitExceeded {
+            dimensions: [u32::MAX, u32::MAX, u32::MAX],
+            per_dimension_limits: [10, 10, 10],
+            per_dimension_limits_desc: "per_dimension_limits_desc",
+            total: u32::MAX,
+            total_limit: u32::MAX,
+            total_limit_desc: "total_limit_desc",
+        })
+    );
+}
+
+#[test]
+fn mesh_task_workgroup_limits_select_task_or_mesh_limits() {
+    // Recommended upstream mesh-shader limits:
+    //   mesh-only: per-dimension 1024, total 1024
+    //   task shader: per-dimension 65535, total 1 << 22
+    let ctx = mesh_ctx();
+
+    // Mesh-only pipeline: dimensions and total below 1024.
+    assert_eq!(validate_draw_mesh_tasks([1, 1, 1], false, None, &ctx), Ok(1));
+    assert_eq!(
+        validate_draw_mesh_tasks([1024, 1, 1], false, None, &ctx),
+        Ok(1024)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([512, 2, 1], false, None, &ctx),
+        Ok(1024)
+    );
+    // Total-only violation: each dimension is <= 1024 but the product is 1028.
+    assert_eq!(
+        validate_draw_mesh_tasks([2, 2, 257], false, None, &ctx),
+        Err(mesh_limit_exceeded([2, 2, 257], 1024, 1028, 1024))
+    );
+    // Per-dimension-only violation: 1025 > 1024 even though the total is only
+    // 1025, and the payload reports both `total` and `total_limit`.
+    assert_eq!(
+        validate_draw_mesh_tasks([1025, 1, 1], false, None, &ctx),
+        Err(mesh_limit_exceeded([1025, 1, 1], 1024, 1025, 1024))
+    );
+
+    // Task-shader pipeline: the same limits are 65535 / 1 << 22.
+    assert_eq!(
+        validate_draw_mesh_tasks([65535, 1, 1], true, None, &ctx),
+        Ok(65535)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([1024, 4096, 1], true, None, &ctx),
+        Ok(4194304)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([2000, 1, 1], true, None, &ctx),
+        Ok(2000)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([65536, 1, 1], true, None, &ctx),
+        Err(mesh_limit_exceeded([65536, 1, 1], 65535, 65536, 4194304))
+    );
+    // 2048 * 2048 * 2 = 8388608 > 1 << 22, while every dimension is <= 65535.
+    assert_eq!(
+        validate_draw_mesh_tasks([2048, 2048, 2], true, None, &ctx),
+        Err(mesh_limit_exceeded(
+            [2048, 2048, 2],
+            65535,
+            8388608,
+            4194304
+        ))
+    );
+
+    // Crossing the `has_task_shader` switch flips the outcome for the same
+    // counts: [1025,1,1] is fine with a task shader, [65535,1,1] is not
+    // mesh-only.
+    assert_eq!(
+        validate_draw_mesh_tasks([1025, 1, 1], true, None, &ctx),
+        Ok(1025)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([65535, 1, 1], false, None, &ctx),
+        Err(mesh_limit_exceeded([65535, 1, 1], 1024, 65535, 1024))
+    );
+}
+
+#[test]
+fn mesh_task_zero_counts_and_default_limits() {
+    // `Limits::defaults()` has all four mesh/task workgroup limits at zero:
+    // a zero total passes (0 <= 0 and all dimensions 0 <= 0) and any non-zero
+    // dimension fails the per-dimension check, even though the total is 0.
+    let defaults = CommandStateContext::default();
+    assert_eq!(
+        validate_draw_mesh_tasks([0, 0, 0], false, None, &defaults),
+        Ok(0)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([0, 0, 0], true, None, &defaults),
+        Ok(0)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([1, 0, 0], false, None, &defaults),
+        Err(mesh_limit_exceeded([1, 0, 0], 0, 0, 0))
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([0, 0, 1], true, None, &defaults),
+        Err(mesh_limit_exceeded([0, 0, 1], 0, 0, 0))
+    );
+
+    let ctx = mesh_ctx();
+    assert_eq!(
+        validate_draw_mesh_tasks([0, 0, 0], false, None, &ctx),
+        Ok(0)
+    );
+    // A zero dimension puts the total at 0; the other dimensions are still
+    // checked against the per-dimension limit.
+    assert_eq!(
+        validate_draw_mesh_tasks([0, 1024, 0], false, None, &ctx),
+        Ok(0)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([0, 1025, 0], false, None, &ctx),
+        Err(mesh_limit_exceeded([0, 1025, 0], 1024, 0, 1024))
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([0, 65535, 0], true, None, &ctx),
+        Ok(0)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([0, 65536, 0], true, None, &ctx),
+        Err(mesh_limit_exceeded([0, 65536, 0], 65535, 0, 4194304))
+    );
+}
+
+#[test]
+fn mesh_task_draw_does_not_consult_compute_or_other_branch_limits() {
+    // The compute dispatch limit `max_compute_workgroups_per_dimension` is
+    // never read by `draw_mesh_tasks`.
+    let mut ctx = mesh_ctx();
+    ctx.limits.max_compute_workgroups_per_dimension = 1;
+    assert_eq!(
+        validate_draw_mesh_tasks([1024, 1, 1], false, None, &ctx),
+        Ok(1024)
+    );
+    ctx.limits.max_compute_workgroups_per_dimension = 0;
+    assert_eq!(
+        validate_draw_mesh_tasks([1, 1, 1], true, None, &ctx),
+        Ok(1)
+    );
+
+    // Task-shader limits do not leak into a mesh-only pipeline and vice versa.
+    let mut custom = ctx_with_mesh_workgroup_limits(false, 7, 100);
+    custom.limits.max_task_workgroups_per_dimension = 1;
+    custom.limits.max_task_workgroup_total_count = 1;
+    assert_eq!(
+        validate_draw_mesh_tasks([7, 1, 1], false, None, &custom),
+        Ok(7)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([7, 1, 1], true, None, &custom),
+        Err(mesh_limit_exceeded([7, 1, 1], 1, 7, 1))
+    );
+
+    let mut custom = ctx_with_mesh_workgroup_limits(true, 7, 100);
+    custom.limits.max_mesh_workgroups_per_dimension = 1;
+    custom.limits.max_mesh_workgroup_total_count = 1;
+    assert_eq!(
+        validate_draw_mesh_tasks([7, 1, 1], true, None, &custom),
+        Ok(7)
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks([7, 1, 1], false, None, &custom),
+        Err(mesh_limit_exceeded([7, 1, 1], 1, 7, 1))
+    );
+}
+
+#[test]
+fn mesh_task_saturation_preserves_upstream_quirk() {
+    // Product `u32::MAX * u32::MAX * 2` saturates to u32::MAX. With
+    // `total_limit == u32::MAX` upstream sees `total > total_limit` as false
+    // and accepts the draw, returning the saturated total.
+    let ctx = ctx_with_mesh_workgroup_limits(true, u32::MAX, u32::MAX);
+    assert_eq!(
+        validate_draw_mesh_tasks([u32::MAX, u32::MAX, 2], true, None, &ctx),
+        Ok(u32::MAX)
+    );
+
+    // Lowering the total limit by one makes the same saturated total fail.
+    let ctx = ctx_with_mesh_workgroup_limits(true, u32::MAX, u32::MAX - 1);
+    assert_eq!(
+        validate_draw_mesh_tasks([u32::MAX, u32::MAX, 2], true, None, &ctx),
+        Err(mesh_limit_exceeded(
+            [u32::MAX, u32::MAX, 2],
+            u32::MAX,
+            u32::MAX,
+            u32::MAX - 1
+        ))
+    );
+
+    // A small per-dimension limit still rejects the saturated product.
+    let ctx = ctx_with_mesh_workgroup_limits(true, 10, u32::MAX);
+    assert_eq!(
+        validate_draw_mesh_tasks([u32::MAX, u32::MAX, u32::MAX], true, None, &ctx),
+        Err(mesh_limit_exceeded(
+            [u32::MAX, u32::MAX, u32::MAX],
+            10,
+            u32::MAX,
+            u32::MAX
+        ))
+    );
+}
+
+#[test]
+fn mesh_draw_multiview_gate_covers_feature_and_highest_view() {
+    // No mask: always valid, even without the feature and with a zero limit.
+    let defaults = CommandStateContext::default();
+    assert_eq!(validate_mesh_draw_multiview(None, &defaults), Ok(()));
+
+    // Mask present with the feature off and the default zero limit.
+    assert_eq!(
+        validate_mesh_draw_multiview(Some(1), &defaults),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 0,
+            max_multiviews: 0,
+        })
+    );
+    // `Some(0)` is unrepresentable upstream (NonZeroU32) and is totalized as
+    // `None` here: no view is selected, so the gate passes.
+    assert_eq!(validate_mesh_draw_multiview(Some(0), &defaults), Ok(()));
+
+    // Feature enabled but no allowed view count.
+    assert_eq!(
+        validate_mesh_draw_multiview(Some(1), &ctx_with_mesh_multiview(0, true)),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 0,
+            max_multiviews: 0,
+        })
+    );
+    // Feature disabled even though the view count would allow the mask:
+    // upstream combines both conditions into one error, and `max_multiviews`
+    // reports the configured limit (8), not zero.
+    assert_eq!(
+        validate_mesh_draw_multiview(Some(1), &ctx_with_mesh_multiview(8, false)),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 0,
+            max_multiviews: 8,
+        })
+    );
+
+    // Feature on, limit 8: highest set bit must be < 8.
+    let ctx = ctx_with_mesh_multiview(8, true);
+    assert_eq!(validate_mesh_draw_multiview(Some(1), &ctx), Ok(())); // bit 0
+    assert_eq!(validate_mesh_draw_multiview(Some(2), &ctx), Ok(())); // bit 1
+    assert_eq!(validate_mesh_draw_multiview(Some(3), &ctx), Ok(())); // bits 0,1
+    assert_eq!(validate_mesh_draw_multiview(Some(7), &ctx), Ok(())); // bits 0..2
+    assert_eq!(validate_mesh_draw_multiview(Some(255), &ctx), Ok(())); // bits 0..7
+    assert_eq!(validate_mesh_draw_multiview(Some(128), &ctx), Ok(())); // bit 7
+    assert_eq!(
+        validate_mesh_draw_multiview(Some(256), &ctx),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 8,
+            max_multiviews: 8,
+        })
+    );
+    assert_eq!(
+        validate_mesh_draw_multiview(Some(1u32 << 31), &ctx),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 31,
+            max_multiviews: 8,
+        })
+    );
+
+    // Boundary: limit == highest bit fails; limit == highest bit + 1 passes.
+    let ctx = ctx_with_mesh_multiview(7, true);
+    assert_eq!(
+        validate_mesh_draw_multiview(Some(64), &ctx),
+        Ok(())
+    ); // highest bit 6 < 7
+    assert_eq!(
+        validate_mesh_draw_multiview(Some(128), &ctx),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 7,
+            max_multiviews: 7,
+        })
+    );
+    let ctx = ctx_with_mesh_multiview(32, true);
+    assert_eq!(validate_mesh_draw_multiview(Some(1u32 << 31), &ctx), Ok(()));
+    let ctx = ctx_with_mesh_multiview(u32::MAX, true);
+    assert_eq!(validate_mesh_draw_multiview(Some(u32::MAX), &ctx), Ok(()));
+}
+
+#[test]
+fn mesh_draw_multiview_precedes_workgroup_limits() {
+    // Multiview is checked before the WorkgroupSizeCheck (upstream order).
+    // Feature off with a within-range mask: the multiview error wins over any
+    // workgroup overrun.
+    let mut ctx = mesh_ctx();
+    ctx.limits.max_mesh_multiview_view_count = 8;
+    assert_eq!(
+        validate_draw_mesh_tasks([5000, 1, 1], false, Some(1), &ctx),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 0,
+            max_multiviews: 8,
+        })
+    );
+
+    // With the feature enabled, the same mask is valid and the workgroup
+    // error is reported.
+    ctx.capabilities.experimental_mesh_shader_multiview = true;
+    assert_eq!(
+        validate_draw_mesh_tasks([5000, 1, 1], false, Some(1), &ctx),
+        Err(mesh_limit_exceeded([5000, 1, 1], 1024, 5000, 1024))
+    );
+    // An out-of-range view index still wins over the workgroup error.
+    assert_eq!(
+        validate_draw_mesh_tasks([5000, 1, 1], false, Some(256), &ctx),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 8,
+            max_multiviews: 8,
+        })
+    );
+    // No mask: only the workgroup limits apply.
+    assert_eq!(
+        validate_draw_mesh_tasks([5000, 1, 1], false, None, &ctx),
+        Err(mesh_limit_exceeded([5000, 1, 1], 1024, 5000, 1024))
+    );
+
+    // With the default (all-zero) limits a mask error still precedes the
+    // per-dimension failure.
+    assert_eq!(
+        validate_draw_mesh_tasks([1, 0, 0], false, Some(1), &CommandStateContext::default()),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 0,
+            max_multiviews: 0,
+        })
+    );
+}
+
+// ===========================================================================
+// Mesh/task indirect draws
+// ===========================================================================
+
+#[test]
+fn mesh_tasks_indirect_draw_accepts_exact_12_byte_fit() {
+    let ctx = mesh_indirect_ctx();
+
+    let info = validate_draw_mesh_tasks_indirect(&indirect_buf(12), 0, None, &ctx).unwrap();
+    assert_eq!(
+        info,
+        IndirectDrawInfo {
+            family: DrawCommandFamily::DrawMeshTasks,
+            count: 1,
+            stride: 12,
+            args_size: 12,
+            offset: 0,
+        }
+    );
+    assert_eq!(info.stride, DRAW_MESH_TASKS_INDIRECT_ARGS_SIZE);
+
+    // Offset 4 in a 16-byte buffer: 4 + 12 == 16, exact fit.
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&indirect_buf(16), 4, None, &ctx),
+        Ok(IndirectDrawInfo {
+            family: DrawCommandFamily::DrawMeshTasks,
+            count: 1,
+            stride: 12,
+            args_size: 12,
+            offset: 4,
+        })
+    );
+    // One byte short at offset 0.
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&indirect_buf(11), 0, None, &ctx),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 1,
+            offset: 0,
+            args_size: 12,
+            buffer_size: 11,
+        })
+    );
+    // Sixteen bytes at offset 4: 4 + 12 == 16, but the buffer has 15.
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&indirect_buf(15), 4, None, &ctx),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 1,
+            offset: 4,
+            args_size: 12,
+            buffer_size: 15,
+        })
+    );
+
+    // Precedence: downlevel → usage → alignment → bounds.
+    let no_downlevel = CommandStateContext::default();
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&vbuf(12), 2, None, &no_downlevel),
+        Err(CommandStateError::MissingDownlevelFlags(
+            DownlevelFlags::INDIRECT_EXECUTION
+        ))
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&vbuf(12), 2, None, &ctx),
+        Err(CommandStateError::MissingBufferUsage {
+            actual: BufferUsages::VERTEX,
+            expected: BufferUsages::INDIRECT,
+        })
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&indirect_buf(0), 2, None, &ctx),
+        Err(CommandStateError::UnalignedIndirectBufferOffset(2))
+    );
+    // Alignment is checked before bounds: buffer 0 at aligned offset 4 is an
+    // overrun, not an alignment error.
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&indirect_buf(0), 4, None, &ctx),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 1,
+            offset: 4,
+            args_size: 12,
+            buffer_size: 0,
+        })
+    );
+}
+
+#[test]
+fn mesh_tasks_indirect_multiview_precedes_common_checks() {
+    // A bad mask (or missing mesh multiview support) wins over downlevel,
+    // usage, alignment and bounds.
+    let mut ctx = mesh_indirect_ctx();
+    ctx.limits.max_mesh_multiview_view_count = 0;
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&vbuf(0), 2, Some(1), &ctx),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 0,
+            max_multiviews: 0,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(11), 0, 1, Some(1), &ctx),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 0,
+            max_multiviews: 0,
+        })
+    );
+
+    // Feature enabled and limit 8: masks 1..=255 pass the gate, and the
+    // common checks run. Mask 256 fails the gate before the 11-byte overrun.
+    ctx.capabilities.experimental_mesh_shader_multiview = true;
+    ctx.limits.max_mesh_multiview_view_count = 8;
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&indirect_buf(12), 0, Some(1), &ctx).unwrap(),
+        IndirectDrawInfo {
+            family: DrawCommandFamily::DrawMeshTasks,
+            count: 1,
+            stride: 12,
+            args_size: 12,
+            offset: 0,
+        }
+    );
+    assert_eq!(
+        validate_draw_mesh_tasks_indirect(&indirect_buf(12), 0, Some(256), &ctx),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 8,
+            max_multiviews: 8,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(11), 0, 1, Some(256), &ctx),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 8,
+            max_multiviews: 8,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(11), 0, 1, Some(1), &ctx),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 1,
+            offset: 0,
+            args_size: 12,
+            buffer_size: 11,
+        })
+    );
+}
+
+#[test]
+fn multi_draw_mesh_tasks_indirect_uses_12_byte_stride_and_bounds() {
+    let ctx = mesh_indirect_ctx();
+
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(24), 0, 2, None, &ctx),
+        Ok(IndirectDrawInfo {
+            family: DrawCommandFamily::DrawMeshTasks,
+            count: 2,
+            stride: 12,
+            args_size: 24,
+            offset: 0,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(28), 4, 2, None, &ctx),
+        Ok(IndirectDrawInfo {
+            family: DrawCommandFamily::DrawMeshTasks,
+            count: 2,
+            stride: 12,
+            args_size: 24,
+            offset: 4,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(23), 0, 2, None, &ctx),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 2,
+            offset: 0,
+            args_size: 24,
+            buffer_size: 23,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(24), 4, 2, None, &ctx),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 2,
+            offset: 4,
+            args_size: 24,
+            buffer_size: 24,
+        })
+    );
+
+    // count == 0 still checks downlevel, usage, alignment and offset bounds,
+    // and reports args_size 0 with the caller's count.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(0), 0, 0, None, &ctx),
+        Ok(IndirectDrawInfo {
+            family: DrawCommandFamily::DrawMeshTasks,
+            count: 0,
+            stride: 12,
+            args_size: 0,
+            offset: 0,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(0), 1, 0, None, &ctx),
+        Err(CommandStateError::UnalignedIndirectBufferOffset(1))
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(0), 4, 0, None, &ctx),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 0,
+            offset: 4,
+            args_size: 0,
+            buffer_size: 0,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(0), 0, 0, None, &mesh_ctx()),
+        Err(CommandStateError::MissingDownlevelFlags(
+            DownlevelFlags::INDIRECT_EXECUTION
+        ))
+    );
+
+    // 12 * u32::MAX fits in u64: 51539607540 bytes.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect(&indirect_buf(12), 0, u32::MAX, None, &ctx),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: u32::MAX,
+            offset: 0,
+            args_size: 51_539_607_540,
+            buffer_size: 12,
+        })
+    );
+}
+
+#[test]
+fn generic_indirect_core_accepts_mesh_tasks_family() {
+    let ctx = mesh_indirect_ctx();
+    assert!(!ctx
+        .capabilities
+        .allows(CommandCapability::ExperimentalMeshShaderMultiview));
+
+    // The family-generic core uses the 12-byte mesh-task stride.
+    let info = validate_indirect_draw(
+        DrawCommandFamily::DrawMeshTasks,
+        &indirect_buf(12),
+        0,
+        1,
+        &ctx,
+    )
+    .unwrap();
+    assert_eq!(info.family, DrawCommandFamily::DrawMeshTasks);
+    assert_eq!(info.stride, 12);
+    assert_eq!(info.args_size, 12);
+
+    // It performs no multiview check (it has no mask parameter); the mesh
+    // wrappers are what add the upstream-ordered gate.
+    let info = validate_multi_draw_mesh_tasks_indirect(&indirect_buf(48), 0, 4, None, &ctx)
+        .unwrap();
+    assert_eq!(info.args_size, 48);
+
+    // The count core likewise supports DrawMeshTasks with a 12-byte stride; a
+    // caller using it directly must have checked multiview already.
+    let mut count_ctx = ctx;
+    count_ctx.capabilities.multi_draw_indirect_count = true;
+    let info = validate_indirect_draw_count(
+        DrawCommandFamily::DrawMeshTasks,
+        &indirect_buf(12),
+        0,
+        &count_buf(4),
+        0,
+        1,
+        &count_ctx,
+    )
+    .unwrap();
+    assert_eq!(info.family, DrawCommandFamily::DrawMeshTasks);
+    assert_eq!(info.stride, 12);
+    assert_eq!(info.args_size, 12);
+    assert_eq!(info.count_bytes, 4);
+}
+
+#[test]
+fn multi_draw_mesh_tasks_indirect_count_accepts_and_bounds() {
+    let ctx = mesh_full_ctx();
+
+    let info = validate_multi_draw_mesh_tasks_indirect_count(
+        &indirect_buf(24),
+        0,
+        &count_buf(4),
+        0,
+        2,
+        None,
+        &ctx,
+    )
+    .unwrap();
+    assert_eq!(
+        info,
+        IndirectDrawCountInfo {
+            family: DrawCommandFamily::DrawMeshTasks,
+            max_count: 2,
+            stride: 12,
+            args_size: 24,
+            indirect_offset: 0,
+            count_buffer_offset: 0,
+            count_bytes: 4,
+        }
+    );
+
+    // No alignment requirement is imposed on `count_buffer_offset`: offset 1
+    // in an 8-byte count buffer is accepted.
+    let info = validate_multi_draw_mesh_tasks_indirect_count(
+        &indirect_buf(24),
+        0,
+        &count_buf(8),
+        1,
+        2,
+        None,
+        &ctx,
+    )
+    .unwrap();
+    assert_eq!(info.count_buffer_offset, 1);
+    assert_eq!(info.args_size, 24);
+
+    // Count buffer has exactly 4 bytes but the offset is 1: 4 - 4 < 1.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(24),
+            0,
+            &count_buf(4),
+            1,
+            2,
+            None,
+            &ctx,
+        ),
+        Err(CommandStateError::IndirectCountBufferOverrun {
+            begin_count_offset: 1,
+            count_bytes: 4,
+            count_buffer_size: 4,
+        })
+    );
+
+    // max_count == 0 still checks the 4-byte count buffer; the indirect
+    // argument buffer has args_size 0.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(0),
+            0,
+            &count_buf(4),
+            0,
+            0,
+            None,
+            &ctx,
+        ),
+        Ok(IndirectDrawCountInfo {
+            family: DrawCommandFamily::DrawMeshTasks,
+            max_count: 0,
+            stride: 12,
+            args_size: 0,
+            indirect_offset: 0,
+            count_buffer_offset: 0,
+            count_bytes: 4,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(0),
+            0,
+            &count_buf(3),
+            0,
+            0,
+            None,
+            &ctx,
+        ),
+        Err(CommandStateError::IndirectCountBufferOverrun {
+            begin_count_offset: 0,
+            count_bytes: 4,
+            count_buffer_size: 3,
+        })
+    );
+    // max_count == 0 with an unaligned offset fails before the count check.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(0),
+            2,
+            &count_buf(0),
+            0,
+            0,
+            None,
+            &ctx,
+        ),
+        Err(CommandStateError::UnalignedIndirectBufferOffset(2))
+    );
+
+    // The IndirectBufferOverrun payload hard-codes count: 1 even when
+    // max_count is 2, and this overrun is reported before count-buffer bounds.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(23),
+            0,
+            &count_buf(4),
+            0,
+            2,
+            None,
+            &ctx,
+        ),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 1,
+            offset: 0,
+            args_size: 24,
+            buffer_size: 23,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(23),
+            0,
+            &count_buf(0),
+            0,
+            2,
+            None,
+            &ctx,
+        ),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 1,
+            offset: 0,
+            args_size: 24,
+            buffer_size: 23,
+        })
+    );
+    // 24 bytes at offset 4 need 28.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(24),
+            4,
+            &count_buf(4),
+            0,
+            2,
+            None,
+            &ctx,
+        ),
+        Err(CommandStateError::IndirectBufferOverrun {
+            count: 1,
+            offset: 4,
+            args_size: 24,
+            buffer_size: 24,
+        })
+    );
+    // Offset alignment is checked before the argument bounds.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(0),
+            2,
+            &count_buf(0),
+            0,
+            2,
+            None,
+            &ctx,
+        ),
+        Err(CommandStateError::UnalignedIndirectBufferOffset(2))
+    );
+
+    // Usage checks: indirect buffer first, then count buffer.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &vbuf(24),
+            0,
+            &vbuf(4),
+            0,
+            2,
+            None,
+            &ctx,
+        ),
+        Err(CommandStateError::MissingBufferUsage {
+            actual: BufferUsages::VERTEX,
+            expected: BufferUsages::INDIRECT,
+        })
+    );
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(24),
+            0,
+            &vbuf(4),
+            0,
+            2,
+            None,
+            &ctx,
+        ),
+        Err(CommandStateError::MissingBufferUsage {
+            actual: BufferUsages::VERTEX,
+            expected: BufferUsages::INDIRECT,
+        })
+    );
+}
+
+#[test]
+fn multi_draw_mesh_tasks_indirect_count_check_order() {
+    let mut ctx = mesh_full_ctx();
+    ctx.limits.max_mesh_multiview_view_count = 8;
+
+    // 1. Multiview gate precedes the MULTI_DRAW_INDIRECT_COUNT capability:
+    //    bad mask (highest bit 31) with the capability off reports the
+    //    multiview error, not MissingCapability.
+    ctx.capabilities.multi_draw_indirect_count = false;
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &vbuf(0),
+            2,
+            &vbuf(0),
+            0,
+            1,
+            Some(u32::MAX),
+            &ctx,
+        ),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 31,
+            max_multiviews: 8,
+        })
+    );
+
+    // With a valid mask the capability is checked before downlevel/usages.
+    ctx.downlevel = DownlevelFlags::empty();
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &vbuf(0),
+            2,
+            &vbuf(0),
+            0,
+            1,
+            Some(1),
+            &ctx,
+        ),
+        Err(CommandStateError::MissingCapability(
+            CommandCapability::MultiDrawIndirectCount
+        ))
+    );
+
+    // 2. Capability enabled: downlevel comes next.
+    ctx.capabilities.multi_draw_indirect_count = true;
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &vbuf(0),
+            2,
+            &vbuf(0),
+            0,
+            1,
+            Some(1),
+            &ctx,
+        ),
+        Err(CommandStateError::MissingDownlevelFlags(
+            DownlevelFlags::INDIRECT_EXECUTION
+        ))
+    );
+
+    // 3. Downlevel present: indirect-buffer usage before count-buffer usage.
+    ctx.downlevel = DownlevelFlags::INDIRECT_EXECUTION;
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &vbuf(0),
+            2,
+            &vbuf(0),
+            0,
+            1,
+            Some(1),
+            &ctx,
+        ),
+        Err(CommandStateError::MissingBufferUsage {
+            actual: BufferUsages::VERTEX,
+            expected: BufferUsages::INDIRECT,
+        })
+    );
+
+    // 4. Both buffers have INDIRECT usage: alignment before bounds.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(0),
+            2,
+            &count_buf(0),
+            0,
+            1,
+            Some(1),
+            &ctx,
+        ),
+        Err(CommandStateError::UnalignedIndirectBufferOffset(2))
+    );
+
+    // 5. All earlier checks pass: the count-buffer bounds are reported.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(12),
+            0,
+            &count_buf(3),
+            0,
+            1,
+            Some(1),
+            &ctx,
+        ),
+        Err(CommandStateError::IndirectCountBufferOverrun {
+            begin_count_offset: 0,
+            count_bytes: 4,
+            count_buffer_size: 3,
+        })
+    );
+
+    // 6. An out-of-range mask wins over a count-buffer overrun as well.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(12),
+            0,
+            &count_buf(3),
+            0,
+            1,
+            Some(256),
+            &ctx,
+        ),
+        Err(CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 8,
+            max_multiviews: 8,
+        })
+    );
+
+    // 7. Valid mask and all bounds satisfied.
+    assert_eq!(
+        validate_multi_draw_mesh_tasks_indirect_count(
+            &indirect_buf(12),
+            0,
+            &count_buf(4),
+            0,
+            1,
+            Some(255),
+            &ctx,
+        )
+        .unwrap()
+        .args_size,
+        12
+    );
+}
+
+#[test]
+fn mesh_multiview_capability_and_error_names_are_stable() {
+    // Pin the new capability/error names so a refactor cannot silently change
+    // which upstream gate is reported.
+    assert_eq!(
+        format!("{:?}", CommandCapability::ExperimentalMeshShaderMultiview),
+        "ExperimentalMeshShaderMultiview"
+    );
+    let err = validate_mesh_draw_multiview(
+        Some(2),
+        &ctx_with_mesh_multiview(1, true),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index: 1,
+            max_multiviews: 1,
+        }
+    );
+    match err {
+        CommandStateError::MeshPipelineMultiviewLimitsViolated {
+            highest_view_index,
+            max_multiviews,
+        } => {
+            assert_eq!(highest_view_index, 1);
+            assert_eq!(max_multiviews, 1);
+        }
+        _ => panic!("expected MeshPipelineMultiviewLimitsViolated"),
+    }
 }
