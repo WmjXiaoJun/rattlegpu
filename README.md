@@ -4,7 +4,9 @@
 
 **[▶ Live demo](https://wmjxiaojun.github.io/rattlegpu/)** · **[GitHub](https://github.com/WmjXiaoJun/rattlegpu)** · `cargo run --example demo`
 
-[![RattleGPU Validation Lab](docs/screenshot.png)](https://wmjxiaojun.github.io/rattlegpu/)
+**简体中文：[README.zh-CN.md](README.zh-CN.md)** — 完整中文说明（项目是什么、19 个模块、968 个测试、Rattle `--proved` 证据、Demo、快速开始与边界）。
+
+[![RattleGPU — hero, live Render Lab and Validation Lab](docs/screenshot.png)](https://wmjxiaojun.github.io/rattlegpu/)
 
 **用 [Anthropic Rattle](https://github.com/anthropics/rattle) 重写开源
 [wgpu](https://github.com/gfx-rs/wgpu) 的第一阶段：把与 GPU 无关的 WebGPU
@@ -15,32 +17,36 @@
 > 以及一份可执行的后续移植路线图。完整说明见
 > [`docs/porting-roadmap.md`](docs/porting-roadmap.md)。
 
-**当前可执行状态（2026-12-19）：**
+**当前可执行状态（2026-12-20）：**
 
-- `cargo test --locked` 共 **619 个测试通过，0 失败**（另有 1 个 ignored
+- `cargo test --locked` 共 **968 个测试通过，0 失败**（另有 2 个 ignored
   doc-test）：格式/拷贝布局对 crates.io `wgpu-types` 31.0.1 的上百万次差分、
   独立 oracle 的黄金/边界/抽样测试，以及 texture view、vertex layout、
   bind-group counts/arrays/acceleration/external、copy commands、pipeline
-  state 等完整测试。
+  state，以及最新的 render-pass、bind-group resource 与 format feature
+  tables 测试。
 - **本机 arm64 macOS 上已经实际运行 Rattle**：[`scripts/rattle-arm64/`](scripts/rattle-arm64)
   使用 `punnerud/rattle` 的 `arm64-macos` stage 1 编译器原生编译了 `src/`
   （含 `--tests` bodies）与 smoke 程序；生成的 x86-64 Linux ELF 在 Alpine
   arm64 VM 的 `qemu-x86_64` 下退出码为 0。
 - **已经取得 Rattle 的 `--proved` verdict**：用官方预编译 Linux 版 full Rattle
   （`rattle-3237c1496`）对 `src/*.rs` + smoke main 组成的单 crate proof bundle
-  运行 `rattle-run --proved`。最终 batch 的最新一轮 **336 秒**成功，产出
-  **295 592 字节**的 proved ELF（SHA-256 `d6ce51c7…`），在 qemu 下退出码为 0；
-  smoke 已覆盖最新 bind-group/copy-command/pipeline 验证入口。
+  运行 `rattle-run --proved`。下一批的最新一轮 **292 秒**成功，产出
+  **360 896 字节**的 proved ELF（SHA-256 `6cdac30d…`），在 qemu 下退出码为 0；
+  smoke 已覆盖最新 bind-group/copy-command/pipeline 以及 pass、
+  bind-group-resource、format-features 验证入口。
   **这是 Rust 方言的内存安全 verdict**（测试源码不在 proof bundle 内），
   不是 AnTT 功能契约证明，也不是完整 wgpu 的证明。
-- **Demo**：[在线 Validation Lab](https://wmjxiaojun.github.io/rattlegpu/) 与
-  `cargo run --example demo`（16 个场景，8 accept / 8 reject），详见
+- **Demo**：[在线 Validation Lab + 3D Render Lab](https://wmjxiaojun.github.io/rattlegpu/)
+  与 `cargo run --example demo`（16 个场景，8 accept / 8 reject）。Render Lab
+  用 WebGPU（无则 WebGL2→Canvas 2D）实时渲染 24 切面晶体，详见
   [`docs/demo.md`](docs/demo.md)。页面由 GitHub Pages 从 `docs/` 发布。
 - 证据、SHA-256、命令与限制见
   [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)；独立复核见
   [`docs/phase1-review.md`](docs/phase1-review.md)、
-  [`docs/phase1-batch2-review.md`](docs/phase1-batch2-review.md) 与
-  [`docs/phase1-final-review.md`](docs/phase1-final-review.md)。
+  [`docs/phase1-batch2-review.md`](docs/phase1-batch2-review.md)、
+  [`docs/phase1-final-review.md`](docs/phase1-final-review.md) 与
+  [`docs/phase2-review.md`](docs/phase2-review.md)。
 
 ## 中文摘要
 
@@ -54,7 +60,9 @@
   种 `VertexFormat` 与 vertex-buffer layout 验证、bind-group layout entry
   与 dynamic-offset 验证；最终 batch 补齐 bind-group counts/arrays/
   acceleration/external、四条 copy command 的整体验证，以及 primitive/
-  multisample/color/depth-stencil 的 render-pipeline state 验证。
+  multisample/color/depth-stencil 的 render-pipeline state 验证；下一批
+  继续补齐 render-pass attachment 验证、bind-group resource entry 验证与
+  格式 `sample_type` / `guaranteed_format_features` 表。
 - **为什么是这一块**：Rattle 目前只支持 x86-64 Linux，没有已证明的 FFI，
   没有包管理器 / proc macro，标准库也不完整；wgpu 的 GPU 后端、naga 和
   async 设备状态机都不可能一次重写。验证层是进入 FFI 前的最后一道纯逻辑
@@ -65,8 +73,8 @@
   `wgpu_rattle_test` 目标。Cargo 仅作差分测试影子工程，Rattle 不依赖它。
 - **验证到了什么**：本机 arm64 macOS 上已用 `arm64-macos` fork 的 stage 1
   实际编译，并用官方 full Rattle 跑通 `rattle-run --proved`（Rust 方言
-  内存安全 verdict；最新 final-batch 一轮 336 秒、proved ELF 295 592 字节）；
-  Cargo 现有 619 个测试，包括对 `wgpu-types` 31.0.1 的差分和独立 oracle。
+  内存安全 verdict；最新一轮数字见本地工具链文档）；
+  Cargo 现有 968 个测试，包括对 `wgpu-types` 31.0.1 的差分和独立 oracle。
   所有证据、命令与限制见
   [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)。
 - **尚未做到**：AnTT 功能正确性契约证明（目前只有 Rust 方言的安全 verdict
@@ -93,6 +101,9 @@
 | [`src/bind_group.rs`](src/bind_group.rs) | `ShaderStages`, full `BindingType` (incl. acceleration/external), entry validation, count/array validator, ascending binding order, dynamic offsets |
 | [`src/copy_command.rs`](src/copy_command.rs) | full buffer↔buffer, buffer↔texture and texture↔texture copy-command validation incl. usages, alignment, depth-stencil, overlap |
 | [`src/pipeline.rs`](src/pipeline.rs) | primitive, multisample, color-target compatibility/blending and depth-stencil state validation |
+| [`src/pass.rs`](src/pass.rs) | render-pass attachment validation: formats, sample counts/extents, resolve targets, load/store, depth-stencil, multiview |
+| [`src/bind_group_resource.rs`](src/bind_group_resource.rs) | bind-group resource entries vs layout declarations, buffers/samplers/textures/arrays, dynamic binding data |
+| [`src/format_features.rs`](src/format_features.rs) | `sample_type` and `guaranteed_format_features` tables (port-local toggles for missing feature bits) |
 | [`src/tests.rs`](src/tests.rs) | oracle-free tests compiled by both Cargo and Rattle |
 | [`tests/`](tests) | Cargo differential oracle: exhaustive metadata/copy comparisons against `wgpu-types` 31.0.1 plus validation tests |
 | [`BUILD.bazel`](BUILD.bazel), [`MODULE.bazel`](MODULE.bazel), [`.bazelversion`](.bazelversion) | Rattle/Bazel integration |
@@ -109,7 +120,9 @@
 | [`docs/phase1-review.md`](docs/phase1-review.md) | independent phase-1 audit of limits ops, copy range, sampler + Rattle proof evidence |
 | [`docs/phase1-batch2-review.md`](docs/phase1-batch2-review.md) | independent batch-2 audit: texture view, vertex layout, bind-group/dynamic offsets, fresh proof evidence |
 | [`docs/phase1-final-review.md`](docs/phase1-final-review.md) | independent final-batch audit: bind counts/accel/external, copy commands, pipeline state, demo |
-| [`examples/demo.rs`](examples/demo.rs), [`docs/index.html`](docs/index.html), [`docs/demo.md`](docs/demo.md) | CLI + browser Validation Lab and demo guide |
+| [`docs/phase2-review.md`](docs/phase2-review.md) | independent review of the next validation batch, Render Lab and Chinese README |
+| [`examples/demo.rs`](examples/demo.rs), [`docs/index.html`](docs/index.html), [`docs/scene.js`](docs/scene.js), [`docs/demo.md`](docs/demo.md) | CLI + browser Validation Lab + live WebGPU/WebGL2 3D Render Lab and demo guide |
+| [`README.zh-CN.md`](README.zh-CN.md) | 完整中文说明（项目、验证、Demo、证据与边界） |
 
 ## Run the tests
 

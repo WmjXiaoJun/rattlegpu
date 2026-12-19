@@ -6,6 +6,11 @@
 > `tests/sampler_tests.rs`; see `docs/phase1-review.md`. The phase-0 gap notes
 > below for those APIs are superseded.
 >
+> **Next-batch addendum (2026-12-20):** render-pass, bind-group-resource and
+> format-feature tests live in `tests/pass_tests.rs`,
+> `tests/bind_group_resource_tests.rs` and `tests/format_features_tests.rs`;
+> the independent next-batch oracle is `tests/phase2_audit.rs` (if present).
+>
 > **Batch-2 addendum (2026-12-19):** texture-view, vertex-layout and
 > bind-group/dynamic-offset tests now live in `tests/view_tests.rs`,
 > `tests/vertex_tests.rs` and `tests/bind_group_tests.rs`; the independent

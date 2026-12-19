@@ -1,0 +1,427 @@
+# RattleGPU
+
+> **用 Rattle 重写 wgpu：从「解析器安全」的验证核心，到经过证明的可执行文件。**
+
+**[在线 Demo](https://wmjxiaojun.github.io/rattlegpu/)** · **[GitHub](https://github.com/WmjXiaoJun/rattlegpu)** · **[English README](README.md)** · `cargo run --example demo`
+
+[![RattleGPU 在线演示：Validation Lab、3D Render Lab、证明证据与架构](docs/screenshot.png)](https://wmjxiaojun.github.io/rattlegpu/)
+
+**v1.1** · 阶段一：验证核心（下一批 / next batch）· 2026-12-20 · 上一版：v1.0.0
+
+用 [Anthropic Rattle](https://github.com/anthropics/rattle) 重写开源 [wgpu](https://github.com/gfx-rs/wgpu) 的第一阶段：把与 GPU 无关的 WebGPU 验证核心移植到 Rattle。
+
+> **先说清楚：这不是 wgpu 的完整替代品。** 它没有设备、队列、WGSL 编译器、交换链，也没有任何 GPU 后端，更不是可以直接换掉 wgpu 的 drop-in API。它是一块能够独立验证、能够与上游做差分测试的纵向切片，外加一份诚实、可执行的后续移植路线图。完整分析见 [`docs/porting-roadmap.md`](docs/porting-roadmap.md)。
+
+## 目录
+
+- [项目是什么](#项目是什么) · [名字的含义](#名字的含义)
+- [在线 Demo](#在线-demo)
+- [为什么做](#为什么做)
+- [已实现范围](#已实现范围)
+- [验证与证据](#验证与证据)
+- [Demo](#demo)
+- [快速开始](#快速开始)
+- [仓库结构](#仓库结构)
+- [边界与未完成](#边界与未完成)
+- [许可证与来源](#许可证与来源)
+
+## 项目是什么
+
+**RattleGPU 是 wgpu 验证层的一次「纵向切片」式重写。** 它不包装 wgpu，也不调用 wgpu：`src/` 中的代码是与上游算法逐条对应、用 Rattle 的 Rust 方言写成的重新实现。输入是一个 WebGPU 描述符或拷贝请求，再加上一份**显式传入**的能力上下文（`Limits`、`Features`、`DownlevelFlags`、`TextureFormatFeatures`）；输出只有两种——`Ok(())`，或按上游检查顺序选出的那个具体错误。
+
+它覆盖的对象包括：纹理与缓冲区描述符、缓冲区绑定、采样器、纹理视图、顶点缓冲布局、bind-group layout（含 binding 计数与数组）与 bind-group 资源 entry、四条 copy command、texture copy range、render-pipeline 的固定功能状态、render-pass 描述符，以及这些规则所依赖的格式元数据（含 `sample_type` 与 `guaranteed_format_features` 表）、几何与 limits 运算。19 个模块的清单见[已实现范围](#已实现范围)。
+
+> **当前版本：v1.1（2026-12-20）。** 阶段一的下一批（next batch）：在 v1.0.0 的 16 个模块、619 个测试之上，加入 render-pass、bind-group resource 与 format feature 三个模块。现在共 **19 个验证模块**；`cargo test --locked` **968 passed / 0 failed / 2 ignored**；原生 arm64 stage 1 编译通过；官方 full Rattle `--proved` 用 **292 秒**产出了 **360,896 字节**的 proved ELF（SHA-256 `6cdac30d…`，qemu 下退出码 0）。**v1.0.0（16 模块 / 619 测试 / 336 s / 295,592 B）仍是此前的发布版本。** 这是 Rust 方言的**内存安全 verdict**，不是功能正确性证明——细节与限制见[验证与证据](#验证与证据)和[边界与未完成](#边界与未完成)。
+
+### 名字的含义
+
+**RattleGPU = Rattle + GPU。** Rattle 是 [Anthropic 开源的、面向验证的 Rust 方言与编译器](https://github.com/anthropics/rattle)；GPU 指向它服务的领域——[wgpu](https://github.com/gfx-rs/wgpu) 与 WebGPU。仓库里的 crate 名是 `wgpu_rattle`（Cargo 包名 `wgpu-rattle`），项目与 Demo 的品牌名是 **RattleGPU**，那句英文标语是 “**wgpu, rewritten in Rattle**”。
+
+这个名字一半是直白，一半是自嘲。直白的是组合：用 Rattle 写 wgpu 的验证层。自嘲的是 rattle 的本义——小孩手里的摇铃，咔哒作响，却不是一台轰鸣的图形引擎。这个项目目前也只拧紧了其中一颗螺丝：把最纯、最该被严格检查的那一层做扎实，并且诚实地写下自己没有做什么。
+
+## 在线 Demo
+
+**<https://wmjxiaojun.github.io/rattlegpu/>**
+
+页面直接从本仓库的 [`docs/`](docs) 目录由 GitHub Pages 发布：纯静态 HTML/CSS/JS，**没有构建步骤，没有外部字体、图片或脚本，也没有统计埋点**。一次加载只用到本地的 `demo.css`、`demo.js` 与 `scene.js`（外加 data-URI favicon）。
+
+打开页面后，有三块可以动手玩的内容：
+
+- **Render Lab（渲染实验室）**——浏览器 GPU 真正光栅化出来的 3D 场景（页面在 hero 之后先放这一节），详见 [Demo → 3D Render Lab](#3d-render-lab渲染实验室)。
+- **Validation Lab（验证实验室）**——三个页签：纹理描述符（按上游顺序的 13 步检查）、拷贝布局计算器（用 `BigInt` 模拟 checked-u64 算术）、61 字段 limits 检查器。改一个输入就立刻得到 accept / reject 与错误名；带预设、可分享的 URL hash 状态与键盘操作。
+- **证据与文档**——测试数、`--proved` 数据、架构图，以及通往源码和文档的链接。
+
+> **分清主次。** Validation Lab 里的 JavaScript 只是 Rust 规则的一个**独立小镜像**，用于教学和探索：它不参与证明，也不是 Rust 代码，更不是权威实现。权威始终是 [`src/`](src) 里的 Rust 验证器，以及 Rattle 对它的 verdict。3D Render Lab 则是独立的浏览器图形程序，同样**不属于** Rattle 验证核心，也不在证明包里。
+
+本地打开页面的方法见[快速开始](#快速开始)；更细的页面说明（每个预设、每步检查、可访问性）见 [`docs/demo.md`](docs/demo.md)。
+
+## 为什么做
+
+把整个 wgpu 一次搬进 Rattle，在今天行不通——原因不是不够努力，而是结构性的：
+
+- **目标与工具链不匹配。** Rattle 目前只生成 x86-64 Linux 代码，Metal、DX12、WebGPU 后端不在其列；它没有经过验证的 FFI 方案，而 wgpu 几乎每一层都在跨外部边界（Vulkan loader、驱动、窗口系统、浏览器 WebGPU）。Rattle 也没有包管理器与过程宏，标准库并不完整；而 wgpu 的运行时 crates 约有 900 个 Rust 文件、15 MB 源码、38 万行。
+- **但有一块恰好适合。** 纯 CPU、与宿主无关的验证层，是任何不受信任指针或驱动句柄出现之前的最后一道纯逻辑边界：描述符验证错了，就可能变成越界拷贝或驱动崩溃。它不需要 GPU、窗口系统、分配器或驱动；同一份输入在任何宿主上都应该得到同一个判定——这让差分测试真正有意义。WebGPU 规范与固定提交的上游源码还给出了精确的算法与检查顺序，可以逐条移植。
+- **它可以被增量采用。** 一个纯验证函数将来可以被宿主适配层包起来，或在特性开关后与上游并行对比；不必一次重写整个世界。
+
+所以这个仓库先做**验证核心**：类型与元数据全部对齐上游；每个规则都有错误分支和钉住顺序的测试；源码保持 Rattle Rust 方言可接受；文档逐条说明“证了什么、没证什么”。
+
+更完整的可行性与分阶段计划（phase 0–5、风险表）见 [`docs/porting-roadmap.md`](docs/porting-roadmap.md)。结论很直白：**这是一次「可验证核心」的起步，不是「wgpu 已经被重写完毕」。**
+
+## 已实现范围
+
+v1.1 的验证核心由 **19 个模块**组成：在 v1.0.0 的 16 个模块之上，新增了 `pass.rs`、`bind_group_resource.rs`、`format_features.rs`；`src/` 共 21 个 `.rs` 文件（19 个模块 + `lib.rs` + `tests.rs`），其中 `src/tests.rs` 是 14 个不依赖外部 oracle 的单元测试。它们覆盖从「描述符 / 命令进来」到「按上游顺序给出判定」的这条纵线：
+
+```text
+  描述符 / 拷贝请求
+        │
+        │  显式上下文：Limits · Features · DownlevelFlags · TextureFormatFeatures
+        ▼
+  validate_*（src/*.rs） ──►  Ok(())
+                         └─►  Err(按上游优先级选中的具体错误)
+```
+
+### 19 个模块分组表
+
+| 分组 | 模块 | 移植内容 |
+|---|---|---|
+| 基础数据与元数据（6） | [`src/units.rs`](src/units.rs) | 标量别名、`align_to` 与整除向上取整等辅助、`MAX_MIP_LEVELS` |
+| 基础数据与元数据（6） | [`src/extent.rs`](src/extent.rs) | `Extent3d`、`TextureDimension` / `TextureViewDimension`、`max_mips`、`mip_level_size`、`physical_size` |
+| 基础数据与元数据（6） | [`src/format.rs`](src/format.rs) | 全部 77 个 `TextureFormat` 变体（76 个非 ASTC + `Astc`，共 118 个取值）：块几何、aspect、sRGB、多平面、物理占用等元数据与 `required_features()` |
+| 基础数据与元数据（6） | [`src/limits.rs`](src/limits.rs) | 全部 61 个字段的 `Limits`、WebGPU 默认值，以及 `check_limits` / `check_limits_with_fail_fn`、`or_better_values_from` / `or_worse_values_from`、`using_*`、`zero_native_only` |
+| 基础数据与元数据（6） | [`src/flags.rs`](src/flags.rs) | 手写位标志：纹理/缓冲区用途、格式特性位、`Features` 与 `DownlevelFlags` 子集（不使用 `bitflags` 过程宏） |
+| 基础数据与元数据（6） | [`src/format_features.rs`](src/format_features.rs) | `TextureFormat::sample_type` 与 `guaranteed_format_features` / `guaranteed_format_features_checked`：全部 118 个格式 × aspect × 开关的 sample type 与 WebGPU 保证特性表；`FormatFeatureToggles` 补 `Features` 之外的 4 个格式门 |
+| 描述符验证（5） | [`src/texture.rs`](src/texture.rs) | `validate_texture_descriptor` / `validate_texture_dimension_size`：usage、尺寸、mip、MSAA、格式特性、`view_formats`、binding view dimension |
+| 描述符验证（5） | [`src/buffer.rs`](src/buffer.rs) | `validate_buffer_descriptor`（大小上限、映射用法、对齐等）与 `padded_buffer_size` |
+| 描述符验证（5） | [`src/binding.rs`](src/binding.rs) | `validate_buffer_binding`：用途、offset 对齐、范围解析、storage 大小对齐、`min_binding_size` |
+| 描述符验证（5） | [`src/sampler.rs`](src/sampler.rs) | `validate_sampler_descriptor`：地址模式/边界色特性门、LOD、各向异性、过滤模式规则；`effective_anisotropy_clamp` |
+| 描述符验证（5） | [`src/view.rs`](src/view.rs) | `validate_texture_view` 与默认值解析：aspect/格式重解释、层/立方体/mip/数组范围、可渲染性 |
+| 拷贝与几何（2） | [`src/origin.rs`](src/origin.rs) | `Origin2d` / `Origin3d`、拷贝 extent/base/selector 几何、`plane_size` |
+| 拷贝与几何（2） | [`src/copy.rs`](src/copy.rs) | WebGPU「validating linear texture data」算法、`validate_texture_copy_range`、方向相关的源/目标格式守卫 |
+| 顶点与绑定（3） | [`src/vertex.rs`](src/vertex.rs) | 46 个 `VertexFormat`、顶点属性与缓冲区布局：stride、对齐、offset、重复 location、64-bit 特征等 |
+| 顶点与绑定（3） | [`src/bind_group.rs`](src/bind_group.rs) | `ShaderStages`、完整 `BindingType`（含 acceleration structure / external texture）、entry 校验、binding 升序、dynamic offsets、`BindingTypeMaxCountValidator` 与 binding-array 约束 |
+| 顶点与绑定（3） | [`src/bind_group_resource.rs`](src/bind_group_resource.rs) | `validate_bind_group` / `validate_bind_group_entry`：entry 数量与 layout 声明查找；Buffer / Sampler / TextureView / AccelerationStructure / ExternalTexture 及数组；buffer 绑定/对齐/范围、sampler 过滤/比较、texture use、重复 binding、dynamic offsets、late-sized bindings |
+| 命令与管线（3） | [`src/copy_command.rs`](src/copy_command.rs) | 四条 copy command（buffer↔buffer、buffer→texture、texture→buffer、texture→texture）与 same-texture overlap 的完整验证 |
+| 命令与管线（3） | [`src/pipeline.rs`](src/pipeline.rs) | `validate_render_pipeline_state`：primitive、multisample、color target 兼容性/混合、bytes-per-sample、depth-stencil state |
+| 命令与管线（3） | [`src/pass.rs`](src/pass.rs) | `validate_render_pass`：两阶段 render-pass 校验——阶段 1 `fill_arc_desc` 的附件数量/load-store/transient/depth-stencil 通道，阶段 2 `RenderPassInfo::start` 的附件格式/采样数/范围、resolve target、bytes-per-sample、multiview mask 与维度 |
+
+表中的「分组」是五个层次：**基础数据 → 描述符验证 → 拷贝几何 → 顶点与绑定 → 命令与管线**。每个模块对应的上游文件、函数与行号，见 [`ARCHITECTURE.md`](ARCHITECTURE.md) 的模块映射表和 [`docs/upstream-semantics.md`](docs/upstream-semantics.md) 的规则级规格。
+
+**版本沿革。** v1.0.0（2026-12-20）是上一版：16 个模块、619 个测试、336 s / 295,592 B 的证明。v1.1 是其后落地的下一批（next batch）：+3 个模块、+349 个测试（343 个 owner 测试 + 6 个审计 probe），并重跑了 proof。**v1.0.0 仍是此前的发布版本**，本 README 描述 v1.1 的当前状态。
+
+### 验证入口速查
+
+| 想验证什么 | 入口 |
+|---|---|
+| 纹理描述符 | `validate_texture_descriptor`（内部调用 `validate_texture_dimension_size`） |
+| 格式 sample type / 保证特性 | `TextureFormat::sample_type`、`TextureFormat::guaranteed_format_features`（配 `guaranteed_format_features_checked`） |
+| 缓冲区描述符 / 分配大小 | `validate_buffer_descriptor` / `padded_buffer_size` |
+| 缓冲区绑定（offset、range、size） | `validate_buffer_binding` |
+| 缓冲↔纹理拷贝的线性布局 | `validate_texture_buffer_copy` + `validate_linear_texture_data` |
+| 纹理拷贝范围 | `validate_texture_copy_range`（配 `src/origin.rs` 的几何类型） |
+| 采样器 | `validate_sampler_descriptor` |
+| 纹理视图 | `validate_texture_view`（配 `resolve_texture_view_defaults`） |
+| 顶点缓冲布局 | `validate_vertex_buffers` / `validate_vertex_steps` |
+| bind-group layout / 动态偏移 | `validate_bind_group_layout_with_options` / `validate_dynamic_bindings` |
+| bind-group 资源 entry | `validate_bind_group` / `validate_bind_group_entry` |
+| 四条 copy command | `validate_buffer_to_buffer`、`validate_buffer_to_texture`、`validate_texture_to_buffer`、`validate_texture_to_texture`、`validate_copy_within_same_texture` |
+| render-pipeline 固定功能状态 | `validate_render_pipeline_state`（以及 `validate_primitive_state` 等分项） |
+| render pass 描述符 | `validate_render_pass` |
+
+### 几条设计约定
+
+- **能力输入显式化。** 所有依赖适配器的事实——`Limits`、`Features`、`DownlevelFlags`、`TextureFormatFeatures`——都由调用方放进上下文显式传入；验证函数不查询 GPU，也不持有设备状态。
+- **语义与顺序对齐上游。** 规则、错误变体名与检查优先级都对照固定提交的 wgpu 源码；拒绝路径必须有确定的上游错误类别。错误载荷则适配成这个 crate 自己的类型（不带 resource id、不逐字复制 `Display` 文本）。
+- **不碰 `unsafe`、FFI、线程与过程宏。** `#![forbid(unsafe_code)]`；`[dependencies]` 为空；源码是普通 `.rs`，可直接被 Rattle 的 Rust 方言接受。Cargo 只是供差分测试用的**影子工程**，`wgpu-types` 31.0.1 仅是 `[dev-dependencies]` 里的 oracle，Rattle 不依赖它。
+- **新 batch 沿用同一套显式边界。** `pass` 接收纯视图状态 `AttachmentView` 与 `PassValidationContext`；`bind_group_resource` 接收 `BufferResource` / `SamplerResource` / `TextureViewResource` 等元数据；`format_features` 用 `FormatFeatureToggles` 表达 32 位 `Features` 之外的 4 个格式特性门（`RG11B10UFLOAT_RENDERABLE`、`BGRA8UNORM_STORAGE`、`FLOAT32_FILTERABLE`、`FLOAT32_BLENDABLE`），并把「先检查 `required_features` 再取保证表」包装成 `guaranteed_format_features_checked`。
+- **与上游的刻意差异**（均有测试与文档）：省略 `label` 与设备/日志；`view_formats` 作为单独参数传入，使描述符不带生命周期；`Features` / `DownlevelFlags` 使用本地 bit 位（命名常量才是 API，整数字面量不保证稳定）；两个上游可达 panic 被全化成显式错误（`UnsupportedFormatAspect` / `InvalidFormatAspect`、`InvalidBlockDimensions`）；`subsampling_factors` 对非法 plane 返回 `(1,1)` 而不是 panic；`pass` 的 `bytes-per-sample` 对非颜色/压缩格式返回 `UnsupportedTargetFormat` 而不是 panic，`multiview_mask` 的 `Some(0)` 与 ≥32 层做了全化处理。完整清单见 [`ARCHITECTURE.md`](ARCHITECTURE.md) 与 [`docs/rattle-port-guide.md`](docs/rattle-port-guide.md)。
+
+## 验证与证据
+
+先看全貌——**三层证据回答三个不同的问题，不能互相替代**：
+
+| # | 实际执行的是什么 | 结果 | 它能说明什么 |
+|---|---|---|---|
+| 1 | `cargo test --locked`（Rust 1.88 影子套件） | **968 passed / 0 failed / 2 ignored** | 规则、检查顺序与错误载荷与固定上游一致（差分测试 + 独立 oracle） |
+| 2 | 原生 arm64 Rattle **stage 1** 编译 + smoke | 编译、链接通过；smoke ELF 668,352 B（`f986f3b2…`），qemu 下 exit 0 | 源码能被 Rattle 前端解析、类型检查并降级；这是一次实际运行，**不是证明** |
+| 3 | 官方 full Rattle **`--proved`**（x86-64 Linux，qemu 下） | **292 s**；proved ELF **360,896 B**，SHA-256 `6cdac30d…`，qemu 下 exit 0 | 对证明包（19 个模块 + smoke main，20 个文件）的 Rust 方言**内存安全 verdict** |
+
+表里的 qemu 指 arm64 Alpine Linux 虚拟机里的 `qemu-x86_64`。下面逐层展开。
+
+### 1. Cargo 影子套件：968 个测试
+
+`cargo test --locked` 在 Rust 1.88 上得到 **968 passed、0 failed、2 ignored**，无编译警告。两个被忽略的分别是 `src/view.rs` 中 `resolve_texture_view_defaults` 与 `src/pass.rs` 中 `validate_render_pass` 的上下文文档里的 `ignore` doc-test 示例，不是失败用例。
+
+| 类别 | 测试目标（数量） | 小计 |
+|---|---|---:|
+| 不依赖 oracle 的单元测试 | `unit`（`src/tests.rs`，Rattle 也能编译）14 | 14 |
+| 对 crates.io `wgpu-types` 31.0.1 的差分 | `format_oracle` 6、`extent_oracle` 7、`copy_oracle` 19、`limits_oracle` 15、`format_features_tests` 22（穷举） | 69 |
+| 规则 / 边界 / 黄金向量 | `validation_tests` 80、`view_tests` 82、`vertex_tests` 67、`bind_group_tests` 102、`copy_command_tests` 53、`pipeline_tests` 82、`sampler_tests` 21、`copy_range_oracle` 26、`pass_tests` 166、`bind_group_resource_tests` 155 | 834 |
+| 独立审计 oracle | `validation_oracle` 21、`phase1_audit` 10、`phase1_batch2_audit` 9、`phase1_final_audit` 5、`phase2_audit` 6 | 51 |
+| **合计** | 21 个测试目标 | **968** |
+
+这套测试的分量在后面三类：
+
+- **对上游的差分**：`format_oracle` 遍历全部 118 个格式取值与 6 种 aspect、`extent_oracle` 覆盖 118 个格式的 mip/物理尺寸、`copy_oracle` 把线性拷贝布局的每个字段与 `wgpu-types` 31.0.1 对比、`limits_oracle` 跑遍 61 个字段与三类默认值；`format_features_tests` 对 118 个格式 × 16 个 toggle mask × `TEXTURE_ATOMIC` 开/关做 3,776 次 `guaranteed_format_features` 对比，以及 118 × 7 个 aspect × 16 个 mask 的 13,216 次 `sample_type` 对比。对上游的差分合计达到百万次量级；上游只作为 **oracle（参照实现）**，不进入被移植的 crate。
+- **规则与顺序**：每个错误变体都有对应输入，多个规则同时被违反时断言的是上游**最先**触发的那一个。`copy_range_oracle` 没有 `wgpu-core` 依赖，用的是从上游实现与 WebGPU 规范逐条推导的黄金向量。
+- **独立 oracle**：`phase1_audit`、`phase1_batch2_audit`、`phase1_final_audit` 由不参与实现的审计者写成，用第二套实现做随机抽样核对（仅这几份就约 24.5 万个随机/抽样样本）；`phase2_audit` 是 6 个定向 probe，覆盖新模块的优先级与成功路径。它们**不调用**移植代码里的判定谓词，因此能发现「实现与自己的测试一起错」的情况。
+
+审计者同时指出：除 `format_features` 的穷举差分以外，这些 oracle 是**有代表性的抽样**，不是对全部 `2^32` 用法掩码的穷举；边界与优先级由黄金向量钉住。完整清单与每个测试的意图在 [`tests/`](tests) 与五份审计报告中。
+
+### 2. 原生 arm64 macOS：stage 1 真的编译了它
+
+上游 Rattle 假定 x86-64 Linux 主机（AVX2；bootstrap 需要 32 GiB 内存与 4–6 小时）。本仓库在 Apple M1 / arm64 macOS 上，用 `punnerud/rattle` 的 `arm64-macos` fork 预编译的 **stage 1** 编译器，把整条流程固化在 [`scripts/rattle-arm64/`](scripts/rattle-arm64)：
+
+```sh
+scripts/rattle-arm64/setup.sh      # 稀疏检出 arm64-macos fork + 固定 stage 1 release，逐项 SHA-256 校验
+scripts/rattle-arm64/build.sh      # 原生 arm64 stage 1：src/、--tests bodies、smoke → x86-64 Linux ELF
+scripts/rattle-arm64/run-linux.sh  # 在 arm64 Alpine Lima VM 的 qemu-x86_64 下运行 smoke ELF
+scripts/rattle-arm64/prove.sh      # 官方 full Rattle 的 --proved（见下一节）
+```
+
+实际结果（`src/` tree hash `1fdd16bd…`，smoke 源码 tree hash `b4667d04…`）：
+
+- stage 1 **解析、类型检查并降级**了 `src/`（19 个模块）、`--tests` 测试体与 smoke main；`interface`、`object --baseline`、`link` 全部退出 0。完整构建 46 s（lead 报告），改 smoke 后的增量重建 6 s。
+- 产出的 **smoke ELF** 为 668,352 字节的 x86-64 Linux static-pie，SHA-256 `f986f3b2…`、BuildID `0cdee80923bee73f`；在 arm64 Alpine 3.24.4 的 Lima VM 里用 `qemu-x86_64` 11.0.5 运行，**退出码 0**。扩展后的 smoke 还以合法输入调用了 `guaranteed_format_features`、`sample_type`、`validate_bind_group`、`validate_render_pass`（失败则返回退出码 103–105）。
+
+**这一层证不了什么，也要说清楚**：stage 1 编译器没有 verdict 步骤（它自己也是以未证明状态发布的），`--tests` 的测试体只是被编译、没有被执行；输出是 x86-64 Linux ELF，不能在 arm64 上原生运行，只能经 qemu 执行。所以「原生 arm64 stage 1 编译通过」证明的是 **Rattle 前端接受这份源码并成功降级/链接**，外加一次 smoke 实际运行；**内存安全 verdict 来自下一节的 full Rattle**。完整命令、校验和与目标限制见 [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)。
+
+### 3. 官方 full Rattle `--proved`：292 秒换来的一份内存安全判定
+
+官方发布的完整 Rattle（`rattle-3237c1496`，对应上游 commit `3237c1496…`）是 x86-64 Linux 程序。`prove.sh` 在同一个 arm64 Alpine VM 里用 qemu 运行 `rattle-run --proved --build-only --threads 2`，对象是一份**单 crate 证明包**：
+
+- 19 个 `src/*.rs` 模块（与 v1.1 的 `src/` **逐字节一致**）＋ 由 [`tools/rattle-smoke/src/main.rs`](tools/rattle-smoke/src/main.rs) 生成的 `main.rs`（18,825 B），共 **20 个 `.rs` 文件**，tree hash `3bc43ad2…`。
+- 证明包**不包含** `src/lib.rs` 与 `src/tests.rs`，也不包含 `tests/` 下的 Cargo 集成测试。
+
+本轮（2026-12-20）的结果：
+
+| 项目 | 值 |
+|---|---|
+| `rattle-run --proved --build-only --threads 2` | **exit 0，292 s**（实际耗时 4m52.338s） |
+| proved ELF | **360,896 字节**，x86-64 static-pie，BuildID `55ce830f0a9c4fa6` |
+| proved ELF SHA-256 | `6cdac30d61c751dd32e131f0742af5976f37565dd022b11af08d8614ef009123` |
+| qemu-x86_64 运行 | exit 0（lead 的脚本与独立审计者分别运行） |
+| 证明产物 | theorem 91,142,902 B（SHA-256 `ed80abea…`）；`proof/SHA256SUMS` 85/85 校验通过 |
+| 可达性 | proved ELF 含 **100 个 `proof_wgpu::` 符号**（v1.0.0 为 73）：新增 `pass`、`bind_group_resource`、`format_features` 的入口全部在 ELF 中，并被 smoke 以合法输入调用 |
+
+**它证明了什么。** Rattle 对这份 20 文件 Rust 方言 bundle 给出的是**内存安全 verdict**：在 Rattle 的检查模型下，bundle 中的算术、边界与借用是安全的。这是这个项目目前能拿到的最强机器检查结论，而且它覆盖的是整个证明包的全部路径，不只是测试跑到的那些。
+
+**它没有证明什么。** 它不是功能正确性证明，不是终止性或 panic-freedom 证明，也不是 AnTT 的 `requires` / `ensures` 契约证明——目前 `specs/` 与 `proofs/` 是空的，证明义务写在 [`docs/verification-plan.md`](docs/verification-plan.md)。968 个 Cargo 测试与 `src/tests.rs` 不在证明包里；smoke 只执行**合法输入**的路径，非法路径由 theorem 覆盖、而不是被 qemu 执行到；stage 1 编译本身没有 verdict；完整 Rattle 是跑在 qemu 下的 x86-64 程序，也不是原生 arm64 代码生成。
+
+**一次并不顺利的取证过程。** 本轮 `--proved` 不是一次成功：第一次尝试（17:16:32Z）因为 smoke 里内联的 `wgpu_rattle::pipeline::FormatFeaturesEntry` 路径，生成后的 `main.rs` 报 `error: nothing named wgpu_rattle is in scope`，1 秒即失败（改成 `use` 导入后修复）；第二次（17:16:49Z）在原来的 2 GiB Lima VM 上于 theorem 阶段被 OOM 杀死（exit 137，397 s）；把 VM 扩到 **4 vCPU / 6 GiB** 后，第三次（17:24:01Z）才得到 **292 s、exit 0** 的结果。前两次都不计入证据；上面的 ELF / SHA-256 / 292 s 全部来自第三次。注意：`prove.sh` 新建 VM 的默认内存仍是 2 GiB，从零复现前请先把 Lima VM 调到至少 6 GiB（见 [`docs/phase2-review.md`](docs/phase2-review.md) F11）。
+
+所有 SHA-256、日志、历史归档与逐条限制见 [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)；独立审计对这轮证据的逐项复核见 [`docs/phase2-review.md`](docs/phase2-review.md) 第 9 节。
+
+### 4. 独立审计：五份报告与 B2-1 顺序缺陷
+
+代码不能自己说了算。仓库保留了五份由**独立审计者**（不参与实现，只写报告与自己的审计测试：`tests/validation_oracle.rs`、`tests/phase1_*_audit.rs`、`tests/phase2_audit.rs`）完成的逐规则复核——phase 0 一份，phase 1 三轮（batch 1、batch 2、final）各一份，phase 2（next batch）一份：
+
+| 文档 | 审计对象 | 结论 |
+|---|---|---|
+| [`docs/conformance-review.md`](docs/conformance-review.md) | phase 0：extent、format、limits、flags、texture、buffer、binding、copy | 逐条规则对照上游；无功能缺陷；记录 Rattle 兼容性与覆盖缺口 |
+| [`docs/phase1-review.md`](docs/phase1-review.md) | phase 1：limits 运算、copy range、sampler | 无功能缺陷；独立 oracle 40,000 个 copy-range + 20,000 个 sampler 样本 0 不一致；复跑 `--proved` 并比对 ELF |
+| [`docs/phase1-batch2-review.md`](docs/phase1-batch2-review.md) | batch 2：texture view、vertex layout、bind-group layout、dynamic offsets | **发现 1 个真实缺陷 B2-1**；修复后复验；独立 oracle 0 不一致 |
+| [`docs/phase1-final-review.md`](docs/phase1-final-review.md) | final batch：bind 计数/数组/accel/external、四条 copy command、pipeline state、demo | 无 accept/reject 或错误载荷缺陷；复核 619 tests、336 s / 295,592 B 的证明与 demo（v1.0.0 快照）；遗留项均为 Low/Info |
+| [`docs/phase2-review.md`](docs/phase2-review.md) | phase 2（next batch）：render pass、bind-group resources、format features、Render Lab、中文 README | 无 accept/reject 或错误载荷缺陷；6 个独立 probe 测试全过；`format_features` 的穷举差分与 pinned 上游一致；复核 292 s / 360,896 B 证明；遗留项为已文档化的缺口与工具链注记 |
+
+**B2-1：整表校验的错误顺序曾与上游相反（已修复并复验）。** 上游 `create_bind_group_layout_impl` 先用 `EntryMap::from_entries` 在**切片顺序**做重复 binding 的预检，随后按键**升序**遍历 entry；而当时的 `validate_bind_group_layout` 直接按切片顺序验证 entry。结果是：accept / reject 完全相同，但当两个 entry 同时有错时，返回的是错误的那个错误。审计给出的反例（binding 5 的非法 visibility + binding 2 的 multisampled float-filterable 纹理）里，上游报告 binding 2 的 `SampleTypeFloatFilterableBindingMultisampled`，旧实现却报告 binding 5 的 `InvalidVisibility`。修复保留了切片顺序的重复预检，随后对索引做按 binding 的插入排序再逐项验证；两个旧测试改成升序版本，并由独立 oracle 用 20,000 个随机 layout 核对。B2-1 是这次审计最有价值的发现：它不影响「接不接受」，但会影响调用方看到的**第一错误**——而错误优先级正是上游兼容性的一部分。
+
+审计报告里其余发现（B2-2 起的缺口、final review 的 F4–F10、phase 2 的 F2–F11 等）没有被藏起来：它们作为已知缺口列在[边界与未完成](#边界与未完成)里。**final batch 与下一批都没有发现 accept/reject 或错误载荷层面的缺陷**；发现的真实缺陷只有 B2-1（错误优先级），已修复、补测并由审计者复验。phase 2 找到的主要是已文档化的遗漏（如 render-pass same-texture overlap 未移植）和工具链问题（首次 proof 的内联路径失败、2 GiB VM 的 OOM）。
+
+## Demo
+
+Demo 有两套前端：**Rust CLI（权威）** 与**浏览器页面**（教学、展示，外加一个 3D 渲染场景）。
+
+### CLI：16 个场景
+
+```sh
+cargo run --example demo             # 人类可读表格；16/16 时退出码 0
+cargo run --example demo -- --json   # 机器可读：schema rattlegpu.demo.report.v1
+cargo run --example demo -- --quiet  # 只打印失败场景与汇总
+cargo run --example demo -- --help
+```
+
+- 16 个场景、**8 accept / 8 reject**，覆盖 8 个领域，每个领域 1 个合法 + 1 个非法：纹理描述符、纹理视图、顶点布局、bind-group layout、dynamic offsets、copy range、sampler、limits。
+- 每个场景都调用 `src/` 里**真实的验证器**，把结果与硬编码的预期比较；拒绝场景还必须匹配**具体 Rust 错误变体名**——「拒绝对了但错误错了」同样算失败。
+- 退出码：0 表示全部符合，1 表示有场景不符，2 表示命令行参数错误。`--color=auto|always|never`、`--no-color` 控制 ANSI；`--json` 优先于 `--quiet`。
+- 上下文是显式构造的（`Limits::defaults()`、`BC | NV12` 特性、全部 downlevel flags、按格式的 usage/MSAA 表），与网页 Lab 声明的上下文一致。
+- 16 个场景的完整表格、`--json` 字段说明、每个假设的上下文，见 [`docs/demo.md`](docs/demo.md)。源码在 [`examples/demo.rs`](examples/demo.rs)。
+
+### 浏览器 Validation Lab
+
+在线地址：**<https://wmjxiaojun.github.io/rattlegpu/>**。Lab 是三个页签，全部离线、输入即算、无网络请求：
+
+| 页签 | 对应 Rust 实现 | 能力 |
+|---|---|---|
+| 纹理描述符 | `src/texture.rs::validate_texture_descriptor` | 10 种格式、D1/D2/D3、尺寸/层/mip/采样数/6 个 usage；按上游顺序展示 13 步检查 trace；带预设 |
+| 拷贝布局计算器 | `src/copy.rs` 的 `validate_texture_buffer_copy` + `validate_linear_texture_data` | `BigInt` 精确模拟 checked-u64；展示 `row_dense`、`row_stride`、`image_stride_bytes`、`bytes_in_copy`、`contiguous` 等；7 个预设 |
+| Limits 检查 | `src/limits.rs::Limits::check_limits` | 全部 61 个字段、4 个 profile（WebGPU 默认 / Downlevel GLES 3.1 / WebGL2 downlevel / Unlimited）、单字段覆盖；列出全部越界项并标出 Rust 会先报告的那个 |
+
+页面还带 URL hash 状态（可分享的 permalink）、预设、键盘可访问性与 `prefers-reduced-motion` 支持。开发时用临时 harness 对 JS 模型与 Rust 验证器交叉核对了 1,417 个生成用例（0 不一致），但这个 harness 没有入库；**权威仍是 Rust 的 `src/`、`cargo test` 与 CLI**。
+
+JS 镜像的边界也是明确的：只覆盖 texture descriptor / copy layout / limits 三块；不模拟 texture creation、方向相关的 copy format guard、`validate_texture_copy_range`、view formats、`STORAGE_ATOMIC` 等。详见 [`docs/demo.md`](docs/demo.md) 第 5、6 节。
+
+### 3D Render Lab（渲染实验室）
+
+页面上的 `#render-lab` 是 hero 之后的第一个区块（eyebrow：`01 · Render Lab · live GPU raster`），也是一个**真正的浏览器 GPU 渲染场景**：一颗 24 切面的 “RattleGPU 晶体”（六角冠、扭转的腰身与六角底；薄荷绿 / 青色 / 紫色的平面切面，主光 + 补光、高光与菲涅尔边缘光），叠加线框、三条倾斜轨道环、由 520 个加色四边形与 2 个光晕组成的星空，以及渐隐的地面网格，在 3D 中缓慢旋转。
+
+- **后端顺序**：优先 **WebGPU**（WGSL 顶点/片元着色器、4× MSAA、深度缓冲）；不可用时自动退回 **WebGL2**（GLSL ES 3.00、MSAA、深度缓冲）；两者都不可用时退回 **Canvas 2D** 的画家算法软渲染。实时徽标显示当前后端（WebGPU / WebGL2 / Canvas 2D）、FPS 与画布绘制缓冲分辨率。
+- **交互**：`Pause rotation` / `Resume rotation`、`Wireframe` 开关、质量下拉（Auto / High (2×) / Medium / Low，影响分辨率倍数与星场密度）、`Reset view`；在画布上拖拽即可环绕观察，也支持方向键旋转（`Shift` 加大步进，`Home` 或 `0` 重置，`prefers-reduced-motion` 下默认暂停）。
+- **调试钩子**：`?renderer=webgpu|webgl2|2d` 可优先尝试指定后端（失败仍按默认顺序回退）；`window.RattleRenderLab.state()` / `.probe()` 暴露实时状态与画布亮度采样。
+- **零外部资源**：场景逻辑全部在 [`docs/scene.js`](docs/scene.js) 里——几何、光照、矩阵与 WGSL/GLSL 着色器都在文件内生成，没有库、模型、贴图、字体或网络请求。
+- **已实测**：headless Chrome 159（Apple M1）下，WebGPU 自动路径在 1440 / 390 宽度分别得到 1158×622 / 356×267 的绘制缓冲与 60 fps；强制 WebGL2、强制 Canvas 2D、自动回退，以及模拟 WebGPU 配置失败后的画布切换全部通过，控制台与页面错误为 0。
+
+> **注意它的定位。** 浏览器 GPU 光栅化器画出的才是这段场景「真正的渲染输出」；RattleGPU 的 Rust/Rattle 验证器守的是 CPU 侧描述符这一关（格式、拷贝布局、顶点 stride、pipeline state）——RattleGPU 不编译 WGSL/GLSL，也不做任何光栅化；3D 场景本身**不是** Rattle 验证或证明的对象，Render Lab 也不在 `--proved` 的证明包里。它展示的是「GPU 真正画东西」与「把 GPU 之前的那层逻辑严格验证」之间的分工。
+
+### 本地运行网页 Demo
+
+```sh
+python3 -m http.server -d docs 8000
+# 打开 http://localhost:8000/
+```
+
+没有构建步骤，也不需要安装依赖。页面只加载 [`docs/index.html`](docs/index.html)、[`docs/demo.css`](docs/demo.css)、[`docs/demo.js`](docs/demo.js)、[`docs/scene.js`](docs/scene.js) 这几个本地文件；用 `file://` 直接打开 [`docs/index.html`](docs/index.html) 也能看，但 URL hash 状态与「复制永久链接」在 `http://localhost` 下最可靠；另外 **WebGPU 需要安全上下文**（`https://` 或 `http://localhost`），如果浏览器在 `file://` 下不暴露 WebGPU，Render Lab 会自动改用 WebGL2——仍然是真实的 GPU 渲染。页面是纯静态、无外部字体/图片/脚本、无分析；[`docs/screenshot.png`](docs/screenshot.png) 是它的当前截图。
+
+## 快速开始
+
+唯一硬性要求：**Rust 1.88+ 与 Cargo**（用于影子测试和 CLI）。Rattle 本身不需要安装。
+
+```sh
+git clone https://github.com/WmjXiaoJun/rattlegpu.git
+cd rattlegpu
+
+# 1) 968 个 Cargo 测试：差分 / oracle / 规则与顺序
+cargo test --locked
+
+# 2) 16 场景 CLI Demo
+cargo run --example demo
+cargo run --example demo -- --json
+cargo run --example demo -- --quiet
+
+# 3) 离线网页 Demo（含 Validation Lab 与 Render Lab）
+python3 -m http.server -d docs 8000
+# 浏览器打开 http://localhost:8000/
+```
+
+首次运行会由 Cargo 下载 dev-dependency `wgpu-types = "31.0.1"` 与锁文件里的依赖；crate 自身的 `[dependencies]` 为空，示例只用 `std` 与公开 API。CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 `ubuntu-latest` 上跑 `cargo test --locked`，并检查 Rattle 脚本的 bash 语法——**不跑 Rattle 证明**。
+
+### 在 arm64 macOS 上复现 Rattle 证据
+
+```sh
+scripts/rattle-arm64/setup.sh      # 稀疏检出 fork + 固定 stage 1 release，SHA-256 校验
+scripts/rattle-arm64/build.sh      # 原生 arm64 stage 1：编译 src、--tests bodies、smoke
+scripts/rattle-arm64/run-linux.sh  # 在 arm64 Alpine VM 的 qemu-x86_64 下运行 smoke ELF
+scripts/rattle-arm64/prove.sh      # 官方 full Rattle --proved（本轮 292 s）
+```
+
+- 只跑 `build.sh` 不需要虚拟机：要求 arm64 macOS 主机，加上 `git`、`curl`、`shasum`。
+- `run-linux.sh` 与 `prove.sh` 需要 Lima + arm64 Alpine 虚拟机 + `qemu-x86_64`；`prove.sh` 首次会下载并校验约 925 MB 的 full Rattle 发行包，然后在 qemu 下跑完整 `--proved`（本轮 292 s）。**内存**：从零创建 VM 时请给至少 6 GiB（本轮 4 vCPU / 6 GiB）；`prove.sh` 新建 VM 的默认值仍是 `--memory=2`，2 GiB 下 19 个模块的 proof 会在 theorem 阶段 OOM（见 [`docs/phase2-review.md`](docs/phase2-review.md) F11）。
+- 两条路径不能混：`build.sh` 用**原生 arm64 stage 1**，没有 verdict；`prove.sh` 用**官方 x86-64 full Rattle**，才有 `--proved`。前置条件、固定 SHA-256、逐条命令与限制都在 [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)。
+
+### 上游 x86-64 Linux / Bazel 路径（可选）
+
+在 x86-64 Linux 主机上，且 sibling 目录有 Rattle checkout（`../rattle`）并 bootstrap 好 `../rattle/rattle/build/rattle` 时：
+
+```sh
+./scripts/check-rattle.sh
+# 或按 docs/rattle-port-guide.md 配好环境后：
+bazel build //:wgpu_rattle
+bazel test //:wgpu_rattle_test
+```
+
+这是上游 Rattle 的路线：需要 x86-64 Linux + AVX2、bootstrap 要 32 GiB 内存与 4–6 小时，运行程序要 16 GiB 内存（见 [`docs/rattle-port-guide.md`](docs/rattle-port-guide.md)）。今天大多数读者不需要走这条路。
+
+## 仓库结构
+
+```text
+.
+├── src/                    19 个验证模块 + lib.rs（crate 根）+ tests.rs（14 个 oracle-free 单元测试）
+├── tests/                  20 个集成测试文件：Cargo 差分 / 规则 / 独立审计 oracle（共 21 个测试目标）
+├── examples/demo.rs        16 场景 CLI Demo
+├── docs/                   静态网页 Demo（index.html / demo.css / demo.js / scene.js / screenshot.png）
+│                           + 规格、审计、验证证据与路线图文档
+├── scripts/
+│   ├── check-rattle.sh     x86-64 Linux 上游 Rattle preflight / 测试入口
+│   └── rattle-arm64/       arm64 macOS 可复现的 setup / build / run-linux / prove 工作流
+├── tools/rattle-smoke/     被 Rattle 编译的 smoke 主程序（也是证明包里的 main）
+├── ARCHITECTURE.md         架构、模块→上游映射、验证流程、设计取舍
+├── BUILD.bazel / MODULE.bazel / .bazelrc / .bazelversion   Rattle / Bazel 集成
+├── Cargo.toml / Cargo.lock Cargo 影子工程（dev-dependency 只有 wgpu-types 31.0.1）
+├── .github/workflows/ci.yml
+├── LICENSE.MIT / LICENSE.APACHE / LICENSE.RATTLE / NOTICE.md
+└── build/rattle-arm64/     本机 Rattle 产物与证明证据（被 .gitignore 忽略，需自行生成）
+```
+
+| 路径 | 内容 |
+|---|---|
+| [`src/`](src) | v1.1 的 19 个验证模块 + `lib.rs` + `tests.rs`；`src/tests.rs` 是 Cargo 与 Rattle 都能编译的 oracle-free 单元测试 |
+| [`tests/`](tests) | 20 个集成测试文件（连同 `src/tests.rs` 单元测试共 21 个 Cargo 测试目标）：对 `wgpu-types` 31.0.1 的差分、黄金向量、规则/顺序测试，以及审计者写的独立 oracle |
+| [`examples/demo.rs`](examples/demo.rs) | 16 场景终端报告（`--json` / `--quiet` / `--color` / `--help`） |
+| [`docs/`](docs) | GitHub Pages 站点与全部文档（见下表） |
+| [`scripts/rattle-arm64/`](scripts/rattle-arm64) | 原生 arm64 stage 1 编译、qemu 运行与 full Rattle `--proved` 的可复现脚本 |
+| [`scripts/check-rattle.sh`](scripts/check-rattle.sh) | 上游 x86-64 Linux Bazel 路径的 preflight + 测试入口 |
+| [`tools/rattle-smoke/`](tools/rattle-smoke) | 被编译进证明包的 smoke 可执行程序（覆盖各验证入口的合法调用） |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 这个切片是什么、模块到上游的映射、验证流程与设计上的偏离 |
+| [`BUILD.bazel`](BUILD.bazel)、[`MODULE.bazel`](MODULE.bazel)、[`.bazelrc`](.bazelrc)、[`.bazelversion`](.bazelversion) | Rattle / Bazel 构建集成 |
+| [`Cargo.toml`](Cargo.toml)、[`Cargo.lock`](Cargo.lock) | Cargo 影子工程；`wgpu-types` 只在 `[dev-dependencies]` |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | GitHub Actions：Cargo 影子测试 + Rattle 脚本语法检查 |
+
+### 文档索引
+
+| 文档 | 读它了解什么 |
+|---|---|
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 切片的结构、验证流程细节、与上游的取舍 |
+| [`docs/porting-roadmap.md`](docs/porting-roadmap.md) | 为什么先做验证层、phase 0–5 路线、可行性与风险 |
+| [`docs/verification-plan.md`](docs/verification-plan.md) | 「安全」与「功能」的验证边界、形式模型与 AnTT 证明义务 |
+| [`docs/upstream-semantics.md`](docs/upstream-semantics.md) | 规则级上游规格，带固定提交的行号引用 |
+| [`docs/upstream-test-vectors.md`](docs/upstream-test-vectors.md) | 从上游测试提取/推导的字面向量 |
+| [`docs/rattle-port-guide.md`](docs/rattle-port-guide.md) | Rattle Rust 方言规则、构建步骤、限制与红旗 |
+| [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md) | arm64 Rattle 工具链、编译/证明结果、qemu 运行、SHA-256 与限制 |
+| [`docs/conformance-review.md`](docs/conformance-review.md) | phase 0 独立审计：逐规则矩阵与 Rattle 兼容性发现 |
+| [`docs/phase1-review.md`](docs/phase1-review.md) | phase 1 独立审计：limits 运算、copy range、sampler |
+| [`docs/phase1-batch2-review.md`](docs/phase1-batch2-review.md) | batch 2 独立审计：texture view、vertex layout、bind group（含 B2-1） |
+| [`docs/phase1-final-review.md`](docs/phase1-final-review.md) | final batch 独立审计：bind 计数/数组、copy command、pipeline、demo |
+| [`docs/phase2-review.md`](docs/phase2-review.md) | phase 2（next batch）独立审计：render pass、bind-group resource、format features、Render Lab、中文 README |
+| [`docs/demo.md`](docs/demo.md) | CLI、Render Lab、Validation Lab 的完整说明、预设与边界 |
+| [`NOTICE.md`](NOTICE.md) | 上游来源、许可与「非官方」声明 |
+
+## 边界与未完成
+
+v1.1 把「纯验证核心」这一层又向前推了一批，但离完整的 wgpu 还有几个数量级的距离。下面这张表是诚实的边界：
+
+| 能力 | v1.1 | 说明 |
+|---|---|---|
+| 19 个模块的纯验证逻辑 | ✅ | 见[已实现范围](#已实现范围) |
+| Cargo 差分 / oracle 测试 | ✅ 968 passed | `cargo test --locked`；另有 2 个 ignored doc-test |
+| 原生 arm64 Rattle stage 1 编译 | ✅ | 编译 + smoke 运行通过；**不是**证明，也没有 verdict |
+| full Rattle `--proved` | ✅ 内存安全 verdict | 292 s / 360,896 B / `6cdac30d…`；只针对 20 文件证明包 |
+| render-pass 描述符、bind-group 资源 entry、format feature 表（v1.1 新增） | ✅ | 但 same-texture overlap、compute pass、timestamp/occlusion query 未移植（见下） |
+| AnTT 功能契约证明 | ❌ | `specs/`、`proofs/` 为空；`docs/verification-plan.md` 记录证明义务 |
+| naga / WGSL 前端 | ❌ | phase 2 |
+| 完整命令编码与资源状态机 | ❌ | phase 3：已有单条 copy command、render-pass 描述符、bind-group 资源 entry，但仍不是完整 encoder / state machine |
+| GPU 后端 / FFI / device / queue / swapchain | ❌ | phase 4；今天的 Rattle 也到不了 Metal / DX12 / WebGPU |
+| 原生 arm64 代码生成 | ❌ | stage 1 只发 x86-64 代码 |
+| drop-in wgpu API | ❌ | 类型独立，不是兼容层 |
+
+### 明确不在里面的东西
+
+- **naga / WGSL。** 没有 WGSL 的词法/语法/类型检查/IR/任何后端，也没有 shader module 编译、shader 阶段接口与 inter-stage 匹配、pipeline layout 兼容性、pipeline 的 multiview mask。
+- **完整的命令编码状态机。** v1.1 已经做了：四条 copy command、render-pipeline 的固定功能状态（primitive / multisample / color / depth-stencil）、render-pass 描述符的两阶段校验、bind-group 资源 entry 校验。仍未做：**same-texture / subresource overlap**（`AttachmentView` 没有 texture identity，两个引用同一 texture/mip/layer 的附件会被接受；这是 pass 相对上游的 accept/reject 遗漏，F2。其余差异属于全化或 panic 替换）；**compute pass**（上游 `begin_compute_pass_inner` 除 timestamp writes 外没有别的描述符校验）与 **timestamp / occlusion query**（F3）；以及 command encoder 状态、query set、indirect draw、pipeline layout 兼容性、资源跟踪与初始化、提交顺序、error scope、device lost。
+- **GPU 后端与 FFI。** 没有 adapter 枚举、device 创建、queue 提交、资源分配、shader 编译、swapchain 或窗口系统；没有 Vulkan / Metal / DX12 / GLES / 浏览器 WebGPU 后端。Rattle 目前只面向 x86-64 Linux，也没有经过验证的 FFI 故事。
+- **AnTT 功能正确性证明。** 目前只有 Rust 方言的**内存安全 verdict** 与 Cargo 测试；没有 `requires` / `ensures` 契约，`specs/` 与 `proofs/` 为空。Rattle verdict 不包含 `src/tests.rs` 与 968 个测试，也不代表功能正确性、终止性或 panic-freedom。要补的证明义务列在 [`docs/verification-plan.md`](docs/verification-plan.md)。
+- **适配器事实是输入，不是已证事实。** `Limits`、`Features`、`DownlevelFlags`、`TextureFormatFeatures` 由调用方显式给出；移植代码不查询 GPU。调用方若给出与真实适配器不符的表，验证结论也只对那张表成立。
+- **已知的边角与适配。** `label` 与设备/日志被省略；`view_formats` 是单独参数；`Features` / `DownlevelFlags` 用本地 bit 位；错误 payload 有适配（不保证与上游 `Display` 文本逐字一致）；两个上游可达 panic 被全化成错误。v1.1 审计还列出：`bytes-per-sample` 对非颜色/压缩格式返回 `UnsupportedTargetFormat` 代替上游 panic（可能把后续非法格式的错误提前，F4）；multiview mask 的 `Some(0)` 与 ≥32 层做了全化（F5）；`strict_webgpu_compliance`、`selective_multiview`、`float32_filterable` 是调用方传入的布尔值（F6）；`TextureViewResource` 未设置的 mip / swizzle / binding-view-dimension 有默认值，可能掩盖真实 view 属性（F7）；pass 的格式前置检查与 `TextureViewFormatNotRenderable` / `MissingSelectiveMultiview` 等 payload 适配（F8）。此前批次留下的：storage texture 的 format `required_features` 门未建模（调用方需逐 entry 验证）、pipeline 的 7 个 capability 门由调用方传布尔值、smoke 只执行合法输入、独立审计的随机模型是抽样（`format_features` 的穷举差分除外）。
+- **Rattle Rust 方言的边界。** 单 crate、普通 `.rs`、无外部依赖、无 `unsafe`、无 FFI、无线程、无过程宏；没有包管理器。`src/tests.rs` 能被 Rattle 编译，但 `--proved` 证明包不含它。
+
+再往后是路线图里的 phase 2–4：naga/WGSL、wgpu-core 状态机与 GPU 后端；完整顺序与理由见 [`docs/porting-roadmap.md`](docs/porting-roadmap.md)。
+
+## 许可证与来源
+
+- **许可证**：**MIT OR Apache-2.0** 双许可（任选其一）。副本：[`LICENSE.MIT`](LICENSE.MIT)、[`LICENSE.APACHE`](LICENSE.APACHE)。Rattle 的 Apache-2.0 许可证副本在 [`LICENSE.RATTLE`](LICENSE.RATTLE)；本仓库不包含 Rattle 编译器代码。
+- **来源**：算法、常量、验证规则、类型与部分测试向量改写自 [`gfx-rs/wgpu`](https://github.com/gfx-rs/wgpu) 的固定提交 `cf742e1dc3c66830644fee5e7ce2b97712ecc64a`（trunk，2026-12-18）；Rattle 构建约定遵循 [`anthropics/rattle`](https://github.com/anthropics/rattle) 的提交 `3237c1496bb7566637d2bacf51c67d8c984d4e56`；`--proved` 使用官方发行版 `rattle-3237c1496`。原生 arm64 stage 1 来自 [`punnerud/rattle`](https://github.com/punnerud/rattle) 的 `arm64-macos` fork，release 资产逐项做 SHA-256 校验。
+- **声明**：这是一个**非官方**研究性移植，与 wgpu 维护者或 Anthropic 无关联，也未获其背书。详见 [`NOTICE.md`](NOTICE.md) 与 [`docs/upstream-semantics.md`](docs/upstream-semantics.md) 中带行号的来源标注。
+
+---
+
+**RattleGPU v1.1** · [在线 Demo](https://wmjxiaojun.github.io/rattlegpu/) · [GitHub](https://github.com/WmjXiaoJun/rattlegpu) · [English README](README.md) · [MIT OR Apache-2.0](LICENSE.MIT)
+
+它离完整的 wgpu 还很远；但它站得住，而且把「还差什么」写在了明面上。

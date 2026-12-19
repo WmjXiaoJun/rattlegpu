@@ -3,7 +3,7 @@
 # wgpu_rattle + the smoke main, using the official prebuilt *full* Rattle
 # distribution (x86-64 Linux) under qemu-x86_64 in the arm64 Alpine Lima VM.
 #
-#   scripts/rattle-arm64/prove.sh [--threads N] [--help]
+#   scripts/rattle-arm64/prove.sh [--threads N] [--preflight] [--help]
 #
 # This is a different, stronger result than build.sh's stage1 compile:
 #   * build.sh: native arm64 stage1 compiler, UNPROVED x86-64 objects/ELF
@@ -20,6 +20,10 @@
 # Preconditions:
 #   * arm64 macOS, Lima VM `rattle-alpine` running, with bash + coreutils +
 #     qemu-x86_64 installed in the VM (setup printed below if missing);
+#   * the VM has ~6 GiB RAM / 4 CPUs: the 19-module proof was OOM-killed on
+#     the default 2 GiB VM.  prove.sh reads guest MemTotal before the proof
+#     run and exits 2 with resize instructions if it is too small (it never
+#     auto-resizes); `--preflight` runs only the VM/tool/memory checks;
 #   * $RATTLE_DIR is visible at the same path inside the VM (the recorded VM
 #     mounts /Users/xiaojun/rattle and /Users/xiaojun/wgpu);
 #   * the full Rattle release is downloaded / verified / extracted into
@@ -46,7 +50,13 @@ Lima VM under qemu-x86_64.  Downloads/verifies/extracts the pinned full Rattle
 release if missing, copies the proved ELF + logs to build/rattle-arm64/proof/.
 
   --threads N   compiler threads (default: $RATTLE_PROOF_THREADS or 2)
+  --preflight   run the VM / guest-tool / memory preflight checks and exit
+                without generating the proof crate or starting a proof run
   -h, --help    show this help
+
+Preflight: the 19-module proof needs a 6 GiB guest (the default 2 GiB VM was
+OOM-killed during the theorem phase).  prove.sh reads the guest's MemTotal and
+exits 2 with resize instructions if it is too small; it never resizes the VM.
 
 This yields a Rattle memory-safety verdict for the Rust-dialect crate (not
 AnTT functional contracts; tests are excluded).  It is separate from build.sh's
@@ -55,6 +65,7 @@ EOF
 }
 
 THREADS="${RATTLE_PROOF_THREADS:-2}"
+PREFLIGHT_ONLY=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --threads)
@@ -63,6 +74,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --threads=*) THREADS=${1#*=} ;;
+    --preflight) PREFLIGHT_ONLY=1 ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
@@ -99,7 +111,12 @@ fi
 
 mkdir -p "$RATTLE_BUILD_DIR" "$OUT_PROOF" "$PROOF_DIR"
 PROOF_SUMMARY="$PROOF_DIR/proof-summary.txt"
-: > "$PROOF_SUMMARY"
+if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+  # --preflight must not clobber the recorded proof summary.
+  PROOF_SUMMARY=/dev/null
+else
+  : > "$PROOF_SUMMARY"
+fi
 say() {
   printf '%s\n' "$*"
   printf '%s\n' "$*" >> "$PROOF_SUMMARY"
@@ -117,13 +134,19 @@ Set up the VM once on this arm64 Mac (Lima 2.x; this session used Lima 2.3.1 at
 \$HOME/.local/lima/bin/limactl, template:alpine, Alpine 3.24.4 aarch64):
 
   export PATH="\$HOME/.local/lima/bin:\$PATH"
-  limactl create --name $VM --tty=false --cpus=2 --memory=2 --disk=8 \\
+  limactl create --name $VM --tty=false --cpus=4 --memory=6 --disk=8 \\
     --mount="$RATTLE_DIR:w" --mount="$RATTLE_WGPU_ROOT:w" template:alpine
   limactl start $VM --tty=false
   limactl shell $VM -- sudo apk add --no-cache bash coreutils qemu-x86_64
 
 prove.sh needs $RATTLE_DIR visible at the same path inside the VM (the recorded
-VM mounts it writable).  Then re-run: $0
+VM mounts it writable).  The 19-module proof needs 6 GiB: if your VM already
+exists with 2 GiB, resize it before the proof run (prove.sh checks this and
+exits 2 with these commands):
+
+  limactl stop $VM; limactl edit $VM --memory 6 --cpus 4; limactl start $VM
+
+Then re-run: $0
 EOF
 }
 
@@ -162,6 +185,55 @@ Install them once inside the VM:
   $LIMACTL shell $VM -- sudo apk add --no-cache bash coreutils qemu-x86_64
 EOF
   exit 2
+fi
+
+# ---------------------------------------------------------------------------
+# Memory preflight: the 19-module proof needs ~6 GiB of guest RAM.  The
+# default VM (2 GiB / 2 CPUs) was OOM-killed during the theorem phase (exit
+# 137 after 397 s).  Read the guest's MemTotal and refuse early with the exact
+# remediation; prove.sh never resizes the VM automatically.
+# A 6 GiB VM reports ~6,063,000 kB MemTotal after kernel reservations, so the
+# threshold is 5,500,000 kB (~5.25 GiB): 6 GiB passes, 2/4 GiB fail.
+# RATTLE_PROOF_MIN_MEM_KB is a test hook (override only to exercise the guard).
+# ---------------------------------------------------------------------------
+MIN_PROOF_MEM_KB="${RATTLE_PROOF_MIN_MEM_KB:-5500000}"
+case "$MIN_PROOF_MEM_KB" in
+  ''|*[!0-9]*) rattle_die "RATTLE_PROOF_MIN_MEM_KB must be a positive integer (got: $MIN_PROOF_MEM_KB)" ;;
+esac
+_guest_mem_kb=$("$LIMACTL" shell "$VM" -- awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null | tr -d '\r' | awk 'NF{print $1; exit}' || true)
+case "$_guest_mem_kb" in
+  ''|*[!0-9]*) _guest_mem_kb=0 ;;
+esac
+if [ "$_guest_mem_kb" -le 0 ]; then
+  rattle_warn "could not read guest MemTotal from VM '$VM' (awk '/^MemTotal:/' /proc/meminfo); refusing to start the proof run"
+  exit 2
+fi
+_guest_mem_gib=$(awk -v kb="$_guest_mem_kb" 'BEGIN { printf "%.2f", kb / 1048576 }')
+if [ "$_guest_mem_kb" -lt "$MIN_PROOF_MEM_KB" ]; then
+  rattle_warn "VM '$VM' has too little memory for the 19-module Rattle --proved run (guest MemTotal ${_guest_mem_kb} kB ≈ ${_guest_mem_gib} GiB; need ~6 GiB)"
+  cat >&2 <<EOF
+
+  The 19-module proof was OOM-killed on the default 2 GiB VM during the theorem
+  phase (exit 137 after 397 s).  prove.sh does NOT resize the VM automatically.
+
+  Resize the VM to 4 CPUs / 6 GiB and retry:
+
+    limactl stop $VM
+    limactl edit $VM --memory 6 --cpus 4
+    limactl start $VM
+
+  (If limactl is not on PATH, use $LIMACTL.  Keep the existing mounts; check with:
+   limactl shell $VM -- awk '/^MemTotal:/{print \$2}' /proc/meminfo)
+EOF
+  printf 'FAILED: VM memory preflight: guest MemTotal %s kB < %s kB (need ~6 GiB)\n' "$_guest_mem_kb" "$MIN_PROOF_MEM_KB" >> "$PROOF_SUMMARY" 2>/dev/null || true
+  exit 2
+fi
+say "  VM memory preflight: guest MemTotal ${_guest_mem_kb} kB (~${_guest_mem_gib} GiB) >= ${MIN_PROOF_MEM_KB} kB; OK"
+unset _guest_mem_kb _guest_mem_gib MIN_PROOF_MEM_KB
+
+if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+  printf 'preflight OK: VM %s running; guest memory guard passed; bash/coreutils/qemu-x86_64 present (no proof run)\n' "$VM"
+  exit 0
 fi
 
 # ---------------------------------------------------------------------------

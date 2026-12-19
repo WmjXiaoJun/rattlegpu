@@ -9,6 +9,13 @@
 > present. Remaining copy-command orchestration, texture-view validation and
 > bind-group entry/dynamic-offset work is still out of scope.
 >
+> **Next-batch addendum (2026-12-20):** render-pass attachment validation
+> (`src/pass.rs`), bind-group resource-entry validation
+> (`src/bind_group_resource.rs`), and format `sample_type` /
+> `guaranteed_format_features` tables (`src/format_features.rs`) are now
+> implemented; see `docs/phase2-review.md`. Full command encoding, resource
+> tracking, shader interface/naga and GPU backends remain out of scope.
+>
 > **Batch-2 addendum (2026-12-19):** texture-view validation (`src/view.rs`),
 > vertex formats/buffer layouts (`src/vertex.rs`), common bind-group layout
 > entries and dynamic-offset validation (`src/bind_group.rs`) are now

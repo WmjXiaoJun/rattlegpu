@@ -8,6 +8,10 @@ use wgpu_rattle::bind_group::{
     validate_bind_group_layout, validate_dynamic_bindings, BindGroupDynamicBindingData,
     BindGroupLayoutEntry, BindGroupLayoutValidationContext, BindingType, ShaderStages,
 };
+use wgpu_rattle::bind_group_resource::{
+    validate_bind_group, BindGroupEntry, BindGroupValidationContext, BindingResource,
+    BufferBinding, BufferResource,
+};
 use wgpu_rattle::binding::{
     validate_buffer_binding, BufferBindingType,
 };
@@ -22,13 +26,18 @@ use wgpu_rattle::copy_command::{
     validate_buffer_to_buffer, validate_buffer_to_texture, validate_copy_within_same_texture,
     validate_texture_to_buffer, validate_texture_to_texture, BufferInfo, CopyCommandContext,
 };
-use wgpu_rattle::extent::{Extent3d, TextureDimension};
+use wgpu_rattle::extent::{Extent3d, TextureDimension, TextureViewDimension};
 use wgpu_rattle::flags::{
     BufferUsages, DownlevelFlags, Features, TextureFormatFeatureFlags, TextureUsages,
 };
 use wgpu_rattle::format::{TextureAspect, TextureFormat, TextureFormatFeatures};
+use wgpu_rattle::format_features::FormatFeatureToggles;
 use wgpu_rattle::limits::Limits;
 use wgpu_rattle::origin::Origin3d;
+use wgpu_rattle::pass::{
+    validate_render_pass, AttachmentView, Color, LoadOp, PassValidationContext,
+    RenderPassColorAttachment, RenderPassDescriptor, StoreOp,
+};
 use wgpu_rattle::pipeline::{
     check_color_attachment_count, validate_multisample_state, validate_render_pipeline_state,
     ColorTargetState, FormatFeaturesEntry, MultisampleState, PipelineCapabilities,
@@ -45,7 +54,7 @@ use wgpu_rattle::vertex::{
     VertexValidationContext,
 };
 use wgpu_rattle::view::{
-    validate_texture_view, TextureViewDescriptor, TextureViewValidationContext,
+    validate_texture_view, FormatAspects, TextureViewDescriptor, TextureViewValidationContext,
 };
 
 fn main() -> u8 {
@@ -452,6 +461,91 @@ fn main() -> u8 {
     };
     if validate_render_pipeline_state(&pipeline_desc, &pipeline_ctx).is_err() {
         return 102;
+    }
+
+    // Next batch: format feature tables, bind-group resources, render pass.
+    let toggles = FormatFeatureToggles::NONE;
+    let _rgba_features =
+        TextureFormat::Rgba8Unorm.guaranteed_format_features(Features::empty(), toggles);
+    if TextureFormat::Rgba8Unorm.sample_type(None, toggles).is_none() {
+        return 103;
+    }
+
+    let bg_layout_entry = BindGroupLayoutEntry {
+        binding: 0,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: Some(16),
+        },
+        count: None,
+    };
+    let bg_entry = BindGroupEntry::new(
+        0,
+        BindingResource::Buffer(BufferBinding::new(
+            BufferResource::new(64, BufferUsages::UNIFORM),
+            0,
+            Some(16),
+        )),
+    );
+    let bg_resource_ctx = BindGroupValidationContext {
+        limits: Limits::defaults(),
+        features: Features::empty(),
+        downlevel: DownlevelFlags::empty(),
+        format_features: TextureFormatFeatures::default(),
+        float32_filterable: false,
+    };
+    if validate_bind_group(&[bg_layout_entry], &[bg_entry], &bg_resource_ctx).is_err() {
+        return 104;
+    }
+
+    let mut pass_format_features: Vec<FormatFeaturesEntry> = Vec::new();
+    pass_format_features.push(FormatFeaturesEntry {
+        format: TextureFormat::Rgba8Unorm,
+        features: TextureFormatFeatures {
+            allowed_usages: TextureUsages::RENDER_ATTACHMENT,
+            flags: TextureFormatFeatureFlags::KNOWN,
+        },
+    });
+    let pass_ctx = PassValidationContext {
+        limits: Limits::defaults(),
+        features: Features::empty(),
+        downlevel: DownlevelFlags::empty(),
+        selective_multiview: false,
+        strict_webgpu_compliance: false,
+        format_features: pass_format_features,
+    };
+    let pass_view = AttachmentView {
+        texture_format: TextureFormat::Rgba8Unorm,
+        format: TextureFormat::Rgba8Unorm,
+        sample_count: 1,
+        dimension: TextureViewDimension::D2,
+        usage: TextureUsages::RENDER_ATTACHMENT,
+        aspects: FormatAspects::from_format(TextureFormat::Rgba8Unorm),
+        render_extent: Ok(Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        }),
+        array_layer_count: 1,
+        mip_depth_or_array_layers: 1,
+    };
+    let mut pass_colors: Vec<Option<RenderPassColorAttachment>> = Vec::new();
+    pass_colors.push(Some(RenderPassColorAttachment {
+        view: pass_view,
+        depth_slice: None,
+        resolve_target: None,
+        load_op: LoadOp::Clear(Color::BLACK),
+        store_op: StoreOp::Store,
+    }));
+    let pass_desc = RenderPassDescriptor {
+        color_attachments: pass_colors,
+        depth_stencil_attachment: None,
+        multiview_mask: None,
+    };
+    if validate_render_pass(&pass_desc, &pass_ctx).is_err() {
+        return 105;
     }
 
     0

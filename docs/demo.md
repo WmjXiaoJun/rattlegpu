@@ -1,35 +1,41 @@
-# RattleGPU demo — CLI report and offline Validation Lab
+# RattleGPU demo — CLI report, Render Lab and offline Validation Lab
 
 RattleGPU has two small front ends:
 
 - **`examples/demo.rs`** — a 16-scenario terminal report that calls the real
   `wgpu_rattle` validators and exits non-zero on any mismatch. This is the
   authoritative demo.
-- **`docs/index.html` + `docs/demo.css` + `docs/demo.js`** — a self-contained,
-  offline showcase with a live Validation Lab (texture descriptor, copy layout,
-  limits). The lab is a deliberately small JavaScript **mirror** of the Rust
-  rules, not the implementation under proof.
+- **`docs/index.html` + `docs/demo.css` + `docs/demo.js` + `docs/scene.js`** —
+  a self-contained, offline showcase with a live **Render Lab** (a 3D crystal
+  drawn by the browser's GPU through WebGPU or WebGL2, with a Canvas 2D
+  fallback) and a live Validation Lab (texture descriptor, copy layout,
+  limits). The Validation Lab is a deliberately small JavaScript **mirror** of
+  the Rust rules, not the implementation under proof; the Render Lab is a real
+  browser render and a showcase, not part of the proof.
 
 Everything here works without Rattle installed and without any network
-resource. The only files the site loads are the three local assets next to
+resource. The only files the site loads are the four local assets next to
 `index.html` (plus a data-URI favicon).
 
 | Path | Role |
 |---|---|
 | [`examples/demo.rs`](../examples/demo.rs) | 16 validation scenarios, human report, `--json`, `--quiet`, colour control |
-| [`docs/index.html`](./index.html) | Showcase page: hero, Live Validation Lab, evidence, architecture, docs, provenance |
-| [`docs/demo.css`](./demo.css) | All page styles; dark technical theme, responsive, reduced-motion aware |
-| [`docs/demo.js`](./demo.js) | Browser model + UI wiring; also exports the pure model for Node |
+| [`docs/index.html`](./index.html) | Showcase page: hero, Render Lab, Live Validation Lab, evidence, architecture, docs, provenance |
+| [`docs/scene.js`](./scene.js) | Render Lab: geometry, matrices, WGSL + GLSL ES 3.00 shaders, WebGPU → WebGL2 → Canvas 2D fallback, controls and live badge |
+| [`docs/demo.css`](./demo.css) | All page styles, including the Render Lab stage/controls; dark technical theme, responsive, reduced-motion aware |
+| [`docs/demo.js`](./demo.js) | Validation Lab model + UI wiring; also exports the pure model for Node |
 | [`docs/demo.md`](./demo.md) | This guide |
+| [`docs/screenshot.png`](./screenshot.png) | 1440×2600 page capture: hero + live Render Lab (WebGPU, 60 fps) + start of the Validation Lab |
 
-Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages is enabled from `main` / `docs`; the site publishes when the docs commit lands on `main`).
+Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages enabled from `main` / `docs`; HTTP 200).
 
-> **Current final-batch evidence (2026-12-20):** 619 Cargo tests passing
-> (0 failed, 1 ignored doc-test); `src/` is 16 modules and the proof crate is
-> 17 files; a full Rattle `--proved` run exited 0 in 336 s with a 295,592 B
-> proved ELF (SHA-256 `d6ce51c7…`, BuildID `a129ffa1d200f3ea`). The final
-> smoke ELF is 523,744 B (`6a8beb4d…`, BuildID `94073e45…`). See
-> [`docs/phase1-final-review.md`](./phase1-final-review.md) and
+> **Current next-batch evidence (2026-12-20):** 968 Cargo tests passing
+> (0 failed, 2 ignored doc-tests); `src/` is 19 modules and the proof crate is
+> 20 files; a full Rattle `--proved` run exited 0 in 292 s with a 360,896 B
+> proved ELF (SHA-256 `6cdac30d…`, BuildID `55ce830f0a9c4fa6`); the VM was
+> resized to 6 GiB after an OOM attempt. The current smoke ELF is 668,352 B
+> (`f986f3b2…`, BuildID `0cdee809…`). See
+> [`docs/phase2-review.md`](./phase2-review.md) and
 > [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
 
 ---
@@ -129,7 +135,7 @@ the assumptions are visible rather than hidden in an adapter:
 
 This is the same context the JavaScript lab advertises (default limits, all
 downlevel flags, BC + NV12 features, per-format usage/MSAA table), so the same
-inputs should agree in both front ends. See [§5](#5-js-demo-vs-rustrattle-authority-and-scope)
+inputs should agree in both front ends. See [§6](#6-js-demo-vs-rustrattle-authority-and-scope)
 for the lab's narrower scope.
 
 ### `--json` output
@@ -230,11 +236,16 @@ cd docs && python3 -m http.server 8000
 ```
 
 Why a server? Opening `docs/index.html` directly with `file://` also works
-(`demo.css` and `demo.js` are relative, there are no modules or fetches), but
-some browsers restrict `navigator.clipboard` and `history.replaceState` on
-`file://`. The “Copy permalink” button and URL-hash state are most predictable
-over `http://localhost`. The `--json` CLI output is not embedded in the page:
-the lab computes live, and the site is never rebuilt from the Rust run.
+(`demo.css`, `demo.js` and `scene.js` are relative; there are no modules or
+fetches), but some browsers restrict `navigator.clipboard` and
+`history.replaceState` on `file://`, and **WebGPU requires a secure context**.
+`http://localhost` and `https://` always qualify (and current Chrome also
+allows `file://`; it rendered WebGPU there in testing). If a browser does not
+expose WebGPU on `file://`, the Render Lab automatically uses WebGL2 — still a
+real GPU render. The “Copy permalink” button and URL-hash state are most
+predictable over `http://localhost`. The `--json` CLI output is not embedded
+in the page: the lab computes live, and the site is never rebuilt from the
+Rust run.
 
 Requirements for the page: a modern evergreen browser. It uses CSS custom
 properties, grid/flex, `clamp()`, `backdrop-filter` (progressively enhanced; the
@@ -243,24 +254,114 @@ must be enabled for the lab; all other sections (hero stats, evidence,
 architecture, docs, footer) are regular HTML and readable with JS disabled.
 `<noscript>` tells a visitor where the CLI is.
 
-The site is responsive down to a 360 px viewport; the header stacks, tabs wrap,
-inputs become single column where needed, and the architecture output row
-rotates to a vertical flow. `prefers-reduced-motion` disables the small
-decorative animations.
+The Render Lab needs JavaScript plus WebGPU or WebGL2 for its 3D path; if
+neither API can be created it paints the same scene with the Canvas 2D API,
+and with JavaScript disabled the stage keeps its static gradient backdrop.
+`prefers-reduced-motion: reduce` starts the scene paused on a single still
+frame and disables the decorative CSS animations.
+
+The site is responsive down to a 320 px viewport (layout smoke-tested at 1440,
+1000, 900, 768, 760, 600, 480, 390, 360 and 320 px); the header stacks, tabs
+wrap, inputs become single column where needed, the architecture output row
+rotates to a vertical flow, and the Render Lab stage switches from 16:8.6 to
+4:3 on phones.
 
 ---
 
-## 3. GitHub Pages
+## 3. The Render Lab: a real browser-GPU preview
+
+The first section after the hero is a live 3D scene, not a mockup or an image:
+`docs/scene.js` builds a 24-facet “RattleGPU crystal”, three tilted orbit
+rings, an additive starfield and a fading ground grid, and draws it on a
+`<canvas>` with a real GPU rasteriser.
+
+| Order | Backend | What draws the frame | Notes |
+|---|---|---|---|
+| 1 | **WebGPU** | WGSL vertex/fragment shaders; 4× MSAA colour target; `depth24plus` depth buffer; additive blending for stars and grid | used when `navigator.gpu` returns an adapter + device in a secure context (`https://` or `http://localhost`) |
+| 2 | **WebGL2** | GLSL ES 3.00; browser MSAA + depth buffer; same scene math and additive passes | automatic fallback if WebGPU is missing, blocked, or a shader/pipeline/context step fails |
+| 3 | **Canvas 2D** | painter's-algorithm 2D fallback: projected, depth-sorted crystal facets, projected rings/stars/grid over a gradient | last resort when neither GPU API can be created |
+
+The canvas drawing buffer is measured from the stage's CSS box and
+`devicePixelRatio` through a `ResizeObserver` (and on window resize): `Auto`
+uses the device pixel ratio capped at 2×, `High (2×)` forces a 2× buffer,
+`Medium` 1.25×, `Low` 1×; a 3.6M-pixel cap stops oversized buffers on huge
+displays. With JavaScript disabled, the stage keeps its static gradient
+backdrop and the `<noscript>` note explains the lab needs JS.
+
+### Controls, badge and legend
+
+- **Pause rotation / Resume rotation** — freezes the crystal spin and bob, ring
+  drift, grid pulse and star twinkle. Pausing really stops the
+  `requestAnimationFrame` loop (the FPS chip reads `paused`); resuming
+  restarts it. `prefers-reduced-motion: reduce` starts paused on one still
+  frame.
+- **Wireframe** — switches the crystal to bright barycentric edge lines over a
+  dark fill (a shader-side effect, identical in WebGPU and WebGL2; the 2D
+  painter strokes the projected triangles). Orbit rings stay glowing.
+- **Quality** — `Auto` (device DPR up to 2×, 85% of the stars), `High (2×)`
+  (2× buffer, all stars), `Medium` (1.25×, 60% of stars), `Low` (1×, 35% of
+  stars). Star density is a shader discard threshold, so geometry is
+  unchanged.
+- **Reset view** — restores the default orbit camera (yaw 15°, pitch 7°).
+- **Drag to orbit** — pointer drags orbit the camera; the canvas is
+  keyboard-focusable and `ArrowLeft/Right/Up/Down` orbit it (`Shift` = larger
+  steps, `Home` or `0` resets). On touch screens horizontal drags orbit while
+  vertical page scrolling is kept (`touch-action: pan-y`).
+- **Live badge** — the chips at the top right show the active backend
+  (`WebGPU`, `WebGL2` or `Canvas 2D`), the measured FPS (500 ms window;
+  `paused` while paused) and the drawing-buffer resolution in device pixels.
+  The backend chip's tooltip carries the adapter or GL renderer string when
+  available (e.g. `apple · metal-3` for WebGPU; the ANGLE renderer for
+  WebGL2).
+- **Legend** — crystal / rings / starfield / grid swatches and the fallback
+  order, beneath the control bar.
+
+### What is real — and what is not
+
+- The pixels are the browser's own GPU output: `navigator.gpu.requestAdapter`
+  → `requestDevice` → compiled WGSL pipelines, or the WebGL2 equivalent, or
+  the Canvas 2D painter. No pre-rendered image, video, sprite sheet or remote
+  asset is involved; all geometry, matrices, lighting and shader source are
+  generated in `docs/scene.js`.
+- RattleGPU does **not** rasterise, compile WGSL, or run GLSL. The tie-in is
+  architectural, not a claim that this frame is validated: the Rust/Rattle
+  validators gate the CPU-side WebGPU descriptors (texture formats and format
+  features, copy layouts, vertex strides, render-pipeline state, render passes,
+  bind-group resources) — the layer a WebGPU implementation consumes before it
+  rasterises. WGSL/naga and shader compilation are explicitly outside the proof
+  slice (§6).
+- The scene is a deterministic toy showcase: 24 flat-shaded facets, three
+  tilted tori (72×6 segments each), 520 star quads plus two halo quads, a
+  projected ground grid, one key light + fill light + fresnel rim.
+
+### Forcing and inspecting a backend
+
+- `?renderer=webgl2` — try WebGL2 first (then WebGPU, then Canvas 2D).
+- `?renderer=2d` — try the Canvas 2D painter first.
+- `?renderer=webgpu` — try WebGPU first, then fall back normally.
+- `window.RattleRenderLab.state()` returns live state: `backend`,
+  `backendDetail`, `width`/`height` (drawing buffer), `cssWidth`/`cssHeight`,
+  `dpr`, `fps`, `frames`, `paused`, `wireframe`, `wireMix`, `quality`,
+  `starDensity`, `yaw`, `pitch`, `time`.
+- `await window.RattleRenderLab.probe()` draws the current canvas into a
+  64×36 probe canvas and returns luminance statistics (`meanLuminance`,
+  `stdLuminance`, `uniqueColorBuckets`, …). It is a convenience for smoke
+  checks; the screenshot analysis in §7 is the independent visual check.
+
+These hooks are read-only debugging helpers; visitors never need them.
+
+---
+
+## 4. GitHub Pages
 
 The site is served directly from `/docs` on `main`.
 
 URL: **<https://wmjxiaojun.github.io/rattlegpu/>**
 
-This repository's Pages site is already configured (checked 2026-12-20):
-build type `legacy`, source branch `main`, folder `/docs`, HTTPS enforced. The
-first build ran before the docs files were pushed and had no `index.html`, so
-the URL stays 404 until the docs commit lands on `main`; Pages rebuilds on the
-next push.
+This repository's Pages site is already configured and live (checked
+2026-12-20): build type `legacy`, source branch `main`, folder `/docs`, HTTPS
+enforced; the URL above returned HTTP 200. Pages rebuilds on every push to
+`main`.
 
 If Pages is ever disabled or you are setting up a fresh fork, use
 Settings → Pages:
@@ -282,27 +383,22 @@ Notes:
 - No build command, framework, `_config.yml`, or custom domain is required.
   `docs/index.html` is the entry point; `demo.css` and `demo.js` are loaded
   relatively.
-- `.nojekyll` is **not required**. GitHub Pages' classic build treats `*.md`
-  files as Markdown pages rather than raw files; that is why every link to a
-  repo Markdown file on the site points at
-  `https://github.com/WmjXiaoJun/rattlegpu/blob/main/...` instead of a relative
-  `.md` URL. `docs/demo.md` itself is readable on GitHub and from the local
-  server. If you prefer raw `.md` files under Pages, add an empty `.nojekyll`
-  at the repository root (or `docs/.nojekyll`) — neither is needed for the page
-  to work.
+- `docs/.nojekyll` is checked in, so Pages serves the static files directly
+  (including the raw `.md` files). Links to repo Markdown still point at
+  `https://github.com/WmjXiaoJun/rattlegpu/blob/main/...` so they open in
+  GitHub's Markdown view.
 - The page is entirely static. There are no secrets, no server, no analytics,
   and no external requests on load. The only external URLs are ordinary
   hyperlinks (GitHub, the live Pages URL in canonical/OG tags).
 - If a custom domain is added later, update `<link rel="canonical">` and the
   `og:url` meta tags near the top of `docs/index.html`.
 
-If the repository is viewed on GitHub before Pages is configured, the
-rendered README of the repo should link to the site; this file does not modify
-the README (out of the demo write scope).
+The repository README links the live demo and the screenshot below; README
+edits are outside this demo guide's maintenance scope.
 
 ---
 
-## 4. What the Live Validation Lab covers
+## 5. What the Live Validation Lab covers
 
 The lab is three tabs inside one panel. Everything is offline and updates as
 you type/select; no state leaves the page.
@@ -447,13 +543,19 @@ alignment minimums). The lab does not model `or_better_values_from`,
 
 ---
 
-## 5. JS demo vs Rust/Rattle: authority and scope
+## 6. JS demo vs Rust/Rattle: authority and scope
 
 **The Rust validators in `src/` — and Rattle's verdict over that source — are
 authoritative.** The JavaScript in `docs/demo.js` is an independent, smaller
 model for teaching and exploration. It is not called by the Rust code, is not
 part of the proof bundle, and is not evidence for the proof. Where the two
 disagree, the Rust implementation wins and the JS should be fixed.
+
+`docs/scene.js` (the Render Lab) is not a validator model at all. It is a real
+browser 3D render and a showcase: the WGSL/GLSL shaders, vertex buffers and
+pipeline objects it creates are plain browser objects, never consumed by
+`src/`, and not covered by any Rust test or the Rattle proof. Its shared
+geometry and camera math live in the same file as the three backends.
 
 What is the same:
 
@@ -501,6 +603,14 @@ What is intentionally different or missing:
 - **Proof status.** Neither front end is a proof. Rattle's `--proved` verdict
   is a Rust-dialect memory-safety verdict for the proof bundle, not functional
   correctness; Cargo tests and the JS model are separate.
+- **Render Lab.** The scene's 24-facet crystal, rings, starfield, grid and
+  shaders are a showcase of the browser rasterising — not a model of any
+  `src/` validator and not evidence for the proof. It uses the browser's
+  WebGPU/WebGL2 APIs directly; RattleGPU's `src/` has no device, queue,
+  swapchain or shader-compilation code. The tie-in is that the same class of
+  CPU-side descriptors (texture formats, copy layouts, vertex strides,
+  pipeline state) is what the Rust validators gate before a real WebGPU
+  implementation would consume them.
 
 During development the JS model was cross-checked against the Rust validators
 using a temporary harness: 1,417 generated cases (886 texture cases over all 10
@@ -552,10 +662,17 @@ their current values.
   backgrounds; `prefers-reduced-motion` disables animations.
 - Colour is never the only signal: verdict badges include text and icons,
   errors are written out, and PASS/FAIL is labelled.
+- Render Lab: the pause button swaps its own label (`Pause rotation` /
+  `Resume rotation`), `Wireframe` is a real `aria-pressed` toggle, the quality
+  `<select>` is labelled, and the canvas is focusable with an `aria-label`
+  that explains pointer and arrow-key orbit. A visually hidden
+  `role="status"` announces the active backend and control changes; the
+  rapidly changing FPS chip is `aria-hidden`. `prefers-reduced-motion:
+  reduce` starts the scene paused on a still frame.
 
 ---
 
-## 6. Verification performed (for this demo)
+## 7. Verification performed (for this demo)
 
 Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 
@@ -569,20 +686,31 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 | `cargo run --quiet --example demo -- --bogus` | exit 2 with usage error |
 | `cargo run --quiet --example demo -- --color=always` | ANSI present; stripping SGR sequences gives the same aligned table |
 | `node --check docs/demo.js` | syntax OK |
-| JS model vs Rust harness (temporary) | 1,417 cases, 0 mismatches (see §5) |
-| HTML static checks | no duplicate `id`s; all 37 `byId`/`getElementById` targets exist; only local CSS/JS referenced; no external fonts/scripts/images |
-| `python3 -m http.server -d docs 8000` + `curl` | `index.html`, `demo.css`, `demo.js` served 200; page loads |
-| Headless Chrome (1440 px and 390 px) | screenshots of hero, lab tabs, presets, trace, limits list, proof, architecture, docs/footer reviewed; no page exceptions |
+| `node --check docs/scene.js` | syntax OK (Node 24.22.3) |
+| JS model vs Rust harness (temporary) | 1,417 cases, 0 mismatches (see §6) |
+| HTML static checks | 75 unique `id`s, no duplicates; all `demo.js` + `scene.js` `getElementById` targets exist; only local CSS/JS referenced (`demo.css`, `demo.js`, `scene.js`); no external fonts/scripts/images |
+| `python3 -m http.server -d docs 8000` + `curl` | `index.html`, `demo.css`, `demo.js`, `scene.js` served 200; page loads |
+| Headless Chrome (1440 px and 390 px) | screenshots of hero, Render Lab, lab tabs, presets, trace, limits list, proof, architecture, docs/footer reviewed; no page exceptions; 0 console/page problems in every run |
+| Render Lab — WebGPU, 1440×1250 | backend `WebGPU` (`apple · metal-3`), 60 fps, drawing buffer 1158×622, `WGSL · 4× MSAA`, 0 errors; canvas pixel crop: mean luminance 38.6, σ 42.6, 386 quantized colours, 68.1% pixels above luminance 20 |
+| Render Lab — WebGL2, 1440×1250 | `?renderer=webgl2` → `WebGL2` (ANGLE Metal Renderer: Apple M1), 60 fps, 1158×622, 0 errors; mean 38.7, σ 43.0, 392 colours — matches the WebGPU frame (mean abs pixel diff ≈ 1.9/255 across captures 0.09 s apart) |
+| Render Lab — Canvas 2D, 1440×1250 | `?renderer=2d` → `Canvas 2D` painter, 60 fps, 1158×622, 0 errors; mean 34.0, σ 41.9, 357 colours |
+| Render Lab — 390×844 (all three backends) | 356×267 buffer at DPR 1 (712×534 at DPR 2 with Auto), 60 fps, 0 errors; pixel crops σ 48.2–48.7, 344–347 colours, 66.6–70.6% pixels above luminance 20; the 390×1500 section shot shows the full stage, controls and legend without clipping |
+| Render Lab — automatic fallbacks | removing `navigator.gpu` → WebGL2 chosen automatically (0 errors); making WebGPU + WebGL2 `getContext` return null → Canvas 2D (0 errors); forcing `webgpu` context `configure()` to throw after the canvas is claimed → clean-canvas swap → WebGL2 (0 errors) |
+| Render Lab — controls (headless) | Wireframe: `aria-pressed=true`, `wireMix` → 1, probe variance drops 1696→1052; Pause: time and frame counter frozen, fps chip `paused`, button `Resume rotation`, Resume restarts; drag orbit yaw 0.26→−0.46 / pitch 0.13→0.31; ArrowRight +0.08 rad; Reset view; Quality High → 2316×1244 @ DPR 2, Low → 1158×622 + 35% stars; ResizeObserver 1440→1000→390 updates the buffer 1158×622→950×511→356×267 |
+| Render Lab — reduced motion | `prefers-reduced-motion: reduce` → starts paused (`paused`, fps chip `paused`), time frozen at 1.35, one still frame rendered (probe mean 39.0, σ 39.9) |
+| Render Lab — layout | no horizontal page overflow at 1440, 1200, 1100, 1000, 900, 820, 800, 770, 768, 760, 700, 600, 480, 390, 360, 320 px; nav fits on one line at 768 px+; stage 1158×622 → 950×511 → 356×267 → 286×215 at 320 px |
 | Interactive checks | preset clicks flip verdicts; editing fields updates live; feature toggle flips `UnalignedBytesPerRow` → accepted; limits override defaults; keyboard tab roving; URL hash restores tab/controls/verdict and scrolls to the lab |
 | Link check | every `github.com/.../blob/main/...` path referenced by the page exists in the repo (at time of writing); `demo.md` is linked via GitHub because Pages may transform `.md` |
-| Final-batch audit (2026-12-20) | [`docs/phase1-final-review.md`](./phase1-final-review.md): `cargo test --locked` → 619 passed, 0 failed, 1 ignored; `--proved` exit 0 in 336 s with the 295,592 B ELF (`d6ce51c7…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers (the audit's F1). |
+| Next-batch audit (2026-12-20) | [`docs/phase2-review.md`](./phase2-review.md): `cargo test --locked` → 968 passed, 0 failed, 2 ignored; 6 new independent probes; `--proved` exit 0 in 292 s with the 360,896 B ELF (`6cdac30d…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers (the audit's F1). |
+| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU backend (`apple · metal-3`), 60 fps, drawing buffer 1158×622, 0 console/page errors; shows refreshed 968-test/292 s stats and the live Render Lab. |
 
-No screenshot or browser artifact is required to use the deliverables; the page
-is fully static.
+The page is fully static. The only browser artifact checked in is
+[`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab at
+60 fps + start of the Validation Lab), recaptured for the next batch.
 
 ---
 
-## 7. Maintenance notes and limitations
+## 8. Maintenance notes and limitations
 
 - **Keeping the mirror honest.** `docs/demo.js` is a model, not generated code.
   If `src/texture.rs`, `src/copy.rs` or `src/limits.rs` changes check order,
@@ -595,28 +723,47 @@ is fully static.
 - **What the demo is not.** It is not a GPU implementation, not a drop-in wgpu
   API, not an AnTT functional-contract proof, and not a substitute for
   `cargo test`. `--proved` means Rattle's memory-safety verdict for the Rust
-  dialect over the proof bundle; see
+  dialect over the proof bundle; the Render Lab is browser rasterising, not a
+  RattleGPU renderer. See
   [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md) for exactly what was
   and was not established.
 - **No network.** The page makes no fetches, loads no external fonts/scripts/
   images, and has no analytics. Links to GitHub are plain hyperlinks. Opening
-  DevTools' Network tab should show only `index.html`, `demo.css`, `demo.js`.
-- **Pages.** If GitHub Pages is not yet enabled, follow §3. If it is enabled and
+  DevTools' Network tab should show only `index.html`, `demo.css`, `demo.js`
+  and `scene.js`.
+- **Pages.** If GitHub Pages is not yet enabled, follow §4. If it is enabled and
   the URL 404s, check the Pages environment build and that the files are on
   `main` under `docs/`. A `.nojekyll` is only needed if you want raw `.md` files
   served; the page's documentation links go to GitHub so it is optional.
 - **Copying state.** The permalink is a URL fragment only (no server state).
   Very long overrides are still small (the full state is under ~1 KB); some
   chat clients may truncate long URLs.
-- **JavaScript off.** The lab is unavailable; the rest of the page is readable
-  and the `<noscript>` block points to the CLI. `cargo run --example demo` is
+- **JavaScript off.** The Validation Lab and Render Lab are unavailable; the
+  Render Lab stage keeps its static gradient, the rest of the page is readable
+  and the `<noscript>` blocks point to the CLI. `cargo run --example demo` is
   the complete non-browser demo.
 - **Browser support.** Modern Chrome, Safari, Firefox and Edge. CSS
   `backdrop-filter`, `mask-image` and `flex-grow` inline styles are used
-  decoratively. `:has()` is not used. `BigInt` requires a 2020+ browser.
+  decoratively. `:has()` is not used. `BigInt` requires a 2020+ browser. The
+  Render Lab needs WebGPU or WebGL2 for its 3D path; if neither can be
+  created, a Canvas 2D painter draws the same scene. WebGPU also needs a
+  secure context (`https://`, `http://localhost`, and — in current Chrome —
+  `file://`), otherwise the page falls back to WebGL2. The 2D painter needs
+  only Canvas 2D.
+- **Render Lab maintenance.** `docs/scene.js` is one self-contained file:
+  geometry/matrices/controller in JavaScript, one WGSL module and four GLSL
+  ES 3.00 programs kept in sync by hand. If you change a light, palette entry
+  or grid constant, change it in all three places (2D painter, GLSL, WGSL).
+  The scene counts in the legend and docs (24 facets, 3 rings, 520 stars) are
+  literal; update them if the geometry changes. After edits, check all three
+  paths in a browser: `index.html` (WebGPU), `index.html?renderer=webgl2` and
+  `index.html?renderer=2d`, plus the controls and a 390 px viewport. No build
+  step, asset pipeline or dependency is involved. `docs/screenshot.png` is a
+  fresh 1440×2600 capture of the page (WebGPU, 60 fps).
 - **Known bounded inputs.** `examples/demo.rs` uses `Limits::defaults()` and the
   per-format table shown above for every scenario; the CLI is not a general
-  fuzzer. The JS lab mirrors only the subset listed in §4/§5. Neither replaces
+  fuzzer. The JS lab mirrors only the subset listed in §5/§6. Neither replaces
   the Cargo differential suite or an audit (see
+  [`docs/phase2-review.md`](./phase2-review.md),
   [`docs/phase1-final-review.md`](./phase1-final-review.md) and
   [`docs/phase1-batch2-review.md`](./phase1-batch2-review.md)).

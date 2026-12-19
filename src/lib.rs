@@ -37,6 +37,7 @@
 #![allow(dead_code)]
 
 pub mod bind_group;
+pub mod bind_group_resource;
 pub mod binding;
 pub mod buffer;
 pub mod copy;
@@ -44,8 +45,10 @@ pub mod copy_command;
 pub mod extent;
 pub mod flags;
 pub mod format;
+pub mod format_features;
 pub mod limits;
 pub mod origin;
+pub mod pass;
 pub mod pipeline;
 pub mod sampler;
 pub mod texture;

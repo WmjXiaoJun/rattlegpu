@@ -57,6 +57,9 @@ memory safety of safe code.
 | `src/bind_group.rs` | `wgpu-core/src/device/resource.rs` (`create_bind_group_layout_impl`), `binding_model.rs` (`validate_dynamic_bindings`, `BindingTypeMaxCountValidator`), `wgpu-types/src/binding.rs` | full bind-group layout entry validation incl. counts/arrays/acceleration/external, ascending order, dynamic offsets |
 | `src/copy_command.rs` | `wgpu-core/src/command/transfer.rs` | buffer↔buffer, buffer↔texture, texture↔texture copy-command validation, usage/alignment/depth-stencil/overlap |
 | `src/pipeline.rs` | `wgpu-core/src/device/resource.rs` (`create_render_pipeline_or_error_inner`), `validation.rs` (`check_color_attachment_compatibility`) | primitive, multisample, color attachment and depth-stencil state validation |
+| `src/pass.rs` | `wgpu-core/src/command/render.rs` (`begin_render_pass_inner`, `RenderPassInfo::start`) | render-pass attachment format/sample/extent/resolve/load-store/depth-stencil/multiview validation |
+| `src/bind_group_resource.rs` | `wgpu-core/src/device/resource.rs` (`create_bind_group_inner`, binding helpers) | bind-group entries vs layout declarations, buffer/sampler/texture/array resources, dynamic binding data |
+| `src/format_features.rs` | `wgpu-types/src/texture/format.rs` (`sample_type`, `guaranteed_format_features`) | format sample types and guaranteed feature tables with port-local toggles |
 | `src/tests.rs` | — | oracle-free tests compiled by both Cargo and Rattle |
 
 `src/lib.rs` is the crate root. There is no dependency on an external crate in
@@ -237,13 +240,22 @@ binding size.
 * **Pipeline state** (`src/pipeline.rs`, final batch): primitive topology/
   strip/feature gates, multisample count, color attachment count/compatibility/
   blending/bytes-per-sample, depth-stencil state checks.
-* **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/demo.js`): a
-  16-scenario Rust CLI and an offline browser Validation Lab.
+* **Render pass** (`src/pass.rs`, next batch): attachment formats and
+  required features, sample counts/extents, resolve targets, load/store ops,
+  depth-stencil and multiview validation.
+* **Bind-group resources** (`src/bind_group_resource.rs`, next batch):
+  bind-group entries vs layout declarations, buffer/sampler/texture/array
+  compatibility, dynamic binding info and late-sized bindings.
+* **Format features** (`src/format_features.rs`, next batch): `sample_type`
+  and `guaranteed_format_features` for all 118 format values.
+* **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/scene.js`): a
+  16-scenario Rust CLI, an offline browser Validation Lab, and a live
+  WebGPU→WebGL2→Canvas2D Render Lab drawing a 3D crystal.
 
-`docs/phase1-review.md`, `docs/phase1-batch2-review.md`, and
-`docs/phase1-final-review.md` record the independent audits and remaining
-scope gaps (shader modules/interfaces, bind-group resource binding, naga,
-wgpu-core state machines, GPU backends, etc.).
+`docs/phase1-review.md`, `docs/phase1-batch2-review.md`,
+`docs/phase1-final-review.md`, and `docs/phase2-review.md` record the
+independent audits and remaining scope gaps (shader modules/interfaces,
+naga, full command encoding/resource tracking, GPU backends, etc.).
 
 ## Build systems
 
