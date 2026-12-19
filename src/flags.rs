@@ -280,6 +280,28 @@ impl Features {
     pub const ADDRESS_MODE_CLAMP_TO_BORDER: Self = Self(1 << 17);
     /// Sampling with `SamplerBorderColor::Zero` (see [`crate::sampler`]).
     pub const ADDRESS_MODE_CLAMP_TO_ZERO: Self = Self(1 << 18);
+    /// Non-identity component swizzle on a texture view.
+    pub const TEXTURE_COMPONENT_SWIZZLE: Self = Self(1 << 19);
+    /// Multiview render attachment on a texture view.
+    pub const MULTIVIEW: Self = Self(1 << 20);
+    /// 64-bit float vertex attributes.
+    pub const VERTEX_ATTRIBUTE_64BIT: Self = Self(1 << 21);
+    /// The buffer binding array feature for bind group layout entries.
+    pub const BUFFER_BINDING_ARRAY: Self = Self(1 << 22);
+    /// Storage resource binding arrays.
+    pub const STORAGE_RESOURCE_BINDING_ARRAY: Self = Self(1 << 23);
+    /// Texture/sampler binding arrays.
+    pub const TEXTURE_BINDING_ARRAY: Self = Self(1 << 24);
+    /// Atomic storage texture access.
+    pub const TEXTURE_ATOMIC: Self = Self(1 << 25);
+    /// Writable storage in vertex shaders.
+    pub const VERTEX_WRITABLE_STORAGE: Self = Self(1 << 26);
+    /// Partially bound binding arrays.
+    pub const PARTIALLY_BOUND_BINDING_ARRAY: Self = Self(1 << 27);
+    /// Experimental mesh shader pipelines. Required for bind-group layout
+    /// entries visible from [`crate::bind_group::ShaderStages::TASK`] or
+    /// [`crate::bind_group::ShaderStages::MESH`].
+    pub const EXPERIMENTAL_MESH_SHADER: Self = Self(1 << 28);
 
     /// The two features of which upstream's `require_acceleration_structures`
     /// needs at least one (`wgpu-core/src/device/ray_tracing.rs`).
@@ -336,6 +358,10 @@ impl DownlevelFlags {
     pub const INDIRECT_EXECUTION: Self = Self(1 << 4);
     /// Anisotropic filtering is supported by the adapter.
     pub const ANISOTROPIC_FILTERING: Self = Self(1 << 5);
+    /// Storage buffers accessible from vertex shaders.
+    pub const VERTEX_STORAGE: Self = Self(1 << 6);
+    /// Writable storage resources accessible from fragment shaders.
+    pub const FRAGMENT_WRITABLE_STORAGE: Self = Self(1 << 7);
 
     pub fn empty() -> Self {
         Self(0)

@@ -4,6 +4,10 @@
 //! It exercises one valid and one invalid path in each ported module and
 //! returns 0 only when every check matches the expected result.
 
+use wgpu_rattle::bind_group::{
+    validate_bind_group_layout, validate_dynamic_bindings, BindGroupDynamicBindingData,
+    BindGroupLayoutEntry, BindGroupLayoutValidationContext, BindingType, ShaderStages,
+};
 use wgpu_rattle::binding::{
     validate_buffer_binding, BufferBindingType,
 };
@@ -26,6 +30,13 @@ use wgpu_rattle::sampler::{
 };
 use wgpu_rattle::texture::{
     validate_texture_descriptor, TextureDescriptor, TextureValidationContext,
+};
+use wgpu_rattle::vertex::{
+    validate_vertex_buffers, VertexAttribute, VertexBufferLayout, VertexFormat, VertexStepMode,
+    VertexValidationContext,
+};
+use wgpu_rattle::view::{
+    validate_texture_view, TextureViewDescriptor, TextureViewValidationContext,
 };
 
 fn main() -> u8 {
@@ -219,6 +230,69 @@ fn main() -> u8 {
     bad_sampler.lod_min_clamp = -1.0;
     if validate_sampler_descriptor(&bad_sampler, &sampler_ctx).is_ok() {
         return 82;
+    }
+
+    // Batch 2: texture view validation. Use a fresh valid texture descriptor.
+    desc.mip_level_count = 1;
+    let view_ctx = TextureViewValidationContext {
+        features: Features::empty(),
+        format_features: ctx.format_features,
+    };
+    let view_desc = TextureViewDescriptor::default();
+    if validate_texture_view(&desc, &view_desc, &[], &view_ctx).is_err() {
+        return 91;
+    }
+
+    // Batch 2: vertex format and vertex-buffer layout validation.
+    let mut attrs: Vec<VertexAttribute> = Vec::new();
+    attrs.push(VertexAttribute {
+        format: VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    });
+    let vertex_layout = VertexBufferLayout {
+        array_stride: 12,
+        step_mode: VertexStepMode::Vertex,
+        attributes: attrs,
+    };
+    let vertex_ctx = VertexValidationContext {
+        limits: Limits::defaults(),
+        features: Features::empty(),
+    };
+    if validate_vertex_buffers(&[Some(vertex_layout)], &vertex_ctx).is_err() {
+        return 92;
+    }
+
+    // Batch 2: bind-group layout entry validation and dynamic offsets.
+    let entry = BindGroupLayoutEntry {
+        binding: 0,
+        visibility: ShaderStages::COMPUTE,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Uniform,
+            has_dynamic_offset: true,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let bg_ctx = BindGroupLayoutValidationContext {
+        limits: Limits::defaults(),
+        features: Features::empty(),
+        downlevel: DownlevelFlags::empty(),
+        format_features: ctx.format_features,
+    };
+    if validate_bind_group_layout(&[entry], &bg_ctx).is_err() {
+        return 93;
+    }
+    let dynamic_data = [BindGroupDynamicBindingData {
+        binding_idx: 0,
+        buffer_size: 1024,
+        binding_range_start: 0,
+        binding_range_end: 256,
+        maximum_dynamic_offset: 768,
+        binding_type: BufferBindingType::Uniform,
+    }];
+    if validate_dynamic_bindings(0, &[0u32], &dynamic_data, &Limits::defaults()).is_err() {
+        return 94;
     }
 
     0

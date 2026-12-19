@@ -36,6 +36,7 @@
 #![forbid(unsafe_code)]
 #![allow(dead_code)]
 
+pub mod bind_group;
 pub mod binding;
 pub mod buffer;
 pub mod copy;
@@ -47,6 +48,8 @@ pub mod origin;
 pub mod sampler;
 pub mod texture;
 pub mod units;
+pub mod vertex;
+pub mod view;
 
 #[cfg(test)]
 mod tests;

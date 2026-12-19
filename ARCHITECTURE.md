@@ -52,6 +52,9 @@ memory safety of safe code.
 | `src/copy.rs` | `wgpu-types/src/transfers.rs`, `wgpu-core/src/command/transfer.rs` | linear texture data layout, direction-specific format guards, phase-1 `validate_texture_copy_range` |
 | `src/origin.rs` | `wgpu-types/src/origin_extent.rs`, `wgpu-hal` copy base/selector | `Origin2d/3d`, copy extent/base/selector geometry, total `plane_size` |
 | `src/sampler.rs` | `wgpu-core/src/device/resource.rs` (`create_sampler_inner`), `wgpu-types/src/texture.rs` | sampler descriptor validation, filter/anisotropy/LOD rules, effective anisotropy clamp |
+| `src/view.rs` | `wgpu-core/src/resource.rs` (`create_view_inner`), `wgpu-types/src/texture.rs` | texture view descriptor defaults, aspect/format/layer/mip/renderability validation |
+| `src/vertex.rs` | `naga-types/src/lib.rs` (`VertexFormat`), `wgpu-types/src/vertex.rs`, `wgpu-core/src/device/resource.rs` | 46 vertex formats, vertex attributes/buffer layouts, layout validation |
+| `src/bind_group.rs` | `wgpu-core/src/device/resource.rs` (`create_bind_group_layout_impl`), `binding_model.rs` (`validate_dynamic_bindings`), `wgpu-types/src/binding.rs` | bind-group layout entry validation, duplicate/ascending-order handling, dynamic-offset validation |
 | `src/tests.rs` | — | oracle-free tests compiled by both Cargo and Rattle |
 
 `src/lib.rs` is the crate root. There is no dependency on an external crate in
@@ -207,10 +210,27 @@ binding size.
   upstream order, plus `effective_anisotropy_clamp`. `CompareFunction` is
   ported for the descriptor's `compare` field; the comparison-sampler downlevel
   check remains an upstream TODO and is not invented here.
+* **Texture view** (`src/view.rs`, batch 2): `TextureViewDescriptor`,
+  `ImageSubresourceRange`, `TextureComponentSwizzle`/`ComponentSwizzle`,
+  `FormatAspects`; `validate_texture_view` ports upstream defaults resolution,
+  usage subset/transient rules, format feature gates, aspect and
+  reinterpretation rules, multisample/dimension/layer/cube/mip/array checks,
+  and render-extent validation.
+* **Vertex layout** (`src/vertex.rs`, batch 2): all 46 `VertexFormat` variants
+  with `size()`, vertex step/attribute/buffer-layout types, and
+  `validate_vertex_buffers` / `validate_vertex_steps` preserving upstream's
+  stride, alignment, offset, feature, duplicate-location and count checks.
+* **Bind group and dynamic offsets** (`src/bind_group.rs`, batch 2):
+  `ShaderStages`, common `BindingType` variants, bind-group layout entry
+  validation, duplicate pre-pass plus ascending-binding per-entry order, and
+  `validate_dynamic_bindings` (count/alignment/bounds). The
+  `BindingTypeMaxCountValidator` and acceleration/external bindings remain
+  documented follow-ups.
 
-`docs/phase1-review.md` records the independent phase-1 audit and remaining
-scope gaps (`validate_copy_within_same_texture`, full command orchestration,
-texture-view creation, bind-group entries, dynamic offsets, etc.).
+`docs/phase1-review.md` and `docs/phase1-batch2-review.md` record the
+independent audits and remaining scope gaps (`BindingTypeMaxCountValidator`,
+`validate_copy_within_same_texture`, full command orchestration,
+acceleration/external bindings, etc.).
 
 ## Build systems
 

@@ -66,9 +66,10 @@ host; Rattle does not use Cargo and never depends on upstream wgpu.
 Status: implemented in Rust-dialect Rattle source, compiled natively on arm64
 macOS and checked by the full Rattle `--proved` pipeline (Rust-dialect memory
 safety verdict for the modules + smoke main). The Cargo differential/oracle
-suite has 219 passing tests. Functional contracts in AnTT are designed but not
-yet checked; see `docs/verification-plan.md` and
-`docs/local-rattle-arm64.md`.
+suite has 443 passing tests (plus 1 ignored doc-test); the latest extended-smoke
+batch-2 proof run took 259 s and produced a 247,768-byte proved ELF. Functional contracts in
+AnTT are designed but not yet checked; see `docs/verification-plan.md`,
+`docs/local-rattle-arm64.md`, and `docs/phase1-batch2-review.md`.
 
 Exit criteria:
 
@@ -82,10 +83,13 @@ Exit criteria:
 
 ### Phase 1 — complete the pure `wgpu-types` model
 
-Status: started. This repository now contains the first phase-1 slice:
-`Limits` comparison/clamping/default operations, `validate_texture_copy_range`
-(with `src/origin.rs` helpers), and `validate_sampler_descriptor`; see
-`docs/phase1-review.md`. Still to port below.
+Status: in progress. Batch 1 added `Limits` comparison/clamping/default
+operations, `validate_texture_copy_range` (with `src/origin.rs` helpers), and
+`validate_sampler_descriptor`. Batch 2 added texture-view validation
+(`src/view.rs`), 46 vertex formats and vertex-buffer layout validation
+(`src/vertex.rs`), bind-group layout entry validation and dynamic-offset
+validation (`src/bind_group.rs`). See `docs/phase1-review.md` and
+`docs/phase1-batch2-review.md`. Still to port below.
 
 Port the rest of the host-independent types, keeping the same error enums and
 ordering:

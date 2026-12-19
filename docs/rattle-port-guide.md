@@ -835,7 +835,8 @@ Proofs are about MIR…").
 Use this when reviewing new `src/*.rs` changes. "Current" describes the source
 at the time of writing (`src/lib.rs`, `extent.rs`, `format.rs`, `flags.rs`,
 `limits.rs`, `units.rs`, `copy.rs`, `origin.rs`, `texture.rs`, `buffer.rs`,
-`binding.rs`, `sampler.rs`, `tests.rs`, `src/tests.rs`).
+`binding.rs`, `sampler.rs`, `view.rs`, `vertex.rs`, `bind_group.rs`,
+`tests.rs`, `src/tests.rs`).
 
 ### Hard avoid (won't build, or needs proofs/trust we do not have)
 

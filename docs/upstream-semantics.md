@@ -8,6 +8,13 @@
 > gap” describe the phase-0 snapshot and are superseded for the APIs now
 > present. Remaining copy-command orchestration, texture-view validation and
 > bind-group entry/dynamic-offset work is still out of scope.
+>
+> **Batch-2 addendum (2026-12-19):** texture-view validation (`src/view.rs`),
+> vertex formats/buffer layouts (`src/vertex.rs`), common bind-group layout
+> entries and dynamic-offset validation (`src/bind_group.rs`) are now
+> implemented; see `docs/phase1-batch2-review.md`. Acceleration/external
+> binding types, `BindingTypeMaxCountValidator`, copy-command orchestration and
+> texture-view creation side effects remain out of scope.
 
 Pinned upstream revision: `cf742e1dc3c66830644fee5e7ce2b97712ecc64a`
 (gfx-rs/wgpu trunk, 2026-12-18). All references below are to the downloaded

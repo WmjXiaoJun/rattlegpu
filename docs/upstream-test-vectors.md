@@ -5,6 +5,11 @@
 > `tests/limits_oracle.rs`, `tests/copy_range_oracle.rs` and
 > `tests/sampler_tests.rs`; see `docs/phase1-review.md`. The phase-0 gap notes
 > below for those APIs are superseded.
+>
+> **Batch-2 addendum (2026-12-19):** texture-view, vertex-layout and
+> bind-group/dynamic-offset tests now live in `tests/view_tests.rs`,
+> `tests/vertex_tests.rs` and `tests/bind_group_tests.rs`; the independent
+> batch-2 oracle is `tests/phase1_batch2_audit.rs`.
 
 Literal, Rust-dialect vectors for the pinned wgpu validation slice
 (`cf742e1dc3c66830644fee5e7ce2b97712ecc64a`; source abbreviations in

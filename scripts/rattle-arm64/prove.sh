@@ -270,7 +270,7 @@ ensure_full_rattle() {
 # Generate the single-crate proof crate from src/ + the smoke main
 # ---------------------------------------------------------------------------
 generate_proof_crate() {
-  rattle_say "== proof crate: $PROOF_DIR =="
+  say "== proof crate: $PROOF_DIR =="
   mkdir -p "$PROOF_DIR/src"
   python3 - "$REPO_ROOT/src" "$REPO_ROOT/tools/rattle-smoke/src/main.rs" "$PROOF_DIR/src" <<'PY'
 import re
@@ -313,8 +313,8 @@ PY
   PROOF_SRC_HASH=$(rattle_tree_hash "$PROOF_DIR/src")
   REPO_SRC_HASH=$(rattle_tree_hash "$REPO_ROOT/src")
   SMOKE_SRC_HASH=$(rattle_tree_hash "$REPO_ROOT/tools/rattle-smoke/src")
-  rattle_say "  proof crate sources: $(ls "$PROOF_DIR/src" | wc -l | tr -d ' ') .rs files; tree hash $PROOF_SRC_HASH"
-  rattle_say "  from src/ $REPO_SRC_HASH and tools/rattle-smoke/src/ $SMOKE_SRC_HASH"
+  say "  proof crate: $(ls "$PROOF_DIR/src"/*.rs | wc -l | tr -d ' ') .rs files (modules + main.rs); tree hash $PROOF_SRC_HASH"
+  say "  from src/ $REPO_SRC_HASH and tools/rattle-smoke/src/ $SMOKE_SRC_HASH"
 }
 
 # ---------------------------------------------------------------------------
