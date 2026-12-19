@@ -1,4 +1,6 @@
-# wgpu-rattle
+# RattleGPU
+
+> **wgpu, rewritten in Rattle — from the parser-safe validation core to a proved executable.**
 
 **用 [Anthropic Rattle](https://github.com/anthropics/rattle) 重写开源
 [wgpu](https://github.com/gfx-rs/wgpu) 的第一阶段：把与 GPU 无关的 WebGPU
