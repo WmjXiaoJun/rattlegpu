@@ -63,9 +63,12 @@ host; Rattle does not use Cargo and never depends on upstream wgpu.
 
 ### Phase 0 — validation core (this repository)
 
-Status: implemented in Rust-dialect Rattle source, with a Cargo differential
-oracle. Functional contracts in AnTT are designed but not yet checked; see
-`docs/verification-plan.md`.
+Status: implemented in Rust-dialect Rattle source, compiled natively on arm64
+macOS and checked by the full Rattle `--proved` pipeline (Rust-dialect memory
+safety verdict for the modules + smoke main). The Cargo differential/oracle
+suite has 219 passing tests. Functional contracts in AnTT are designed but not
+yet checked; see `docs/verification-plan.md` and
+`docs/local-rattle-arm64.md`.
 
 Exit criteria:
 
@@ -78,6 +81,11 @@ Exit criteria:
 4. The docs state exactly what is and is not verified.
 
 ### Phase 1 — complete the pure `wgpu-types` model
+
+Status: started. This repository now contains the first phase-1 slice:
+`Limits` comparison/clamping/default operations, `validate_texture_copy_range`
+(with `src/origin.rs` helpers), and `validate_sampler_descriptor`; see
+`docs/phase1-review.md`. Still to port below.
 
 Port the rest of the host-independent types, keeping the same error enums and
 ordering:

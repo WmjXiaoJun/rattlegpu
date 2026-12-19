@@ -12,6 +12,11 @@
 //! * [`validate_texture_copy_src_format`] and
 //!   [`validate_texture_copy_dst_format`] — the depth/stencil format/aspect
 //!   restrictions that differ by copy direction.
+//! * [`validate_texture_copy_range`] — upstream's "validating texture copy
+//!   range" (aspect validity, mip range, plane/subsampling interpretation of
+//!   the origin and copy size, block alignment, depth-stencil/multisampled
+//!   exact-size rules, and the D1/D2/D3 layer mapping), returning a
+//!   [`CopyRange`].
 //!
 //! The arithmetic follows the upstream code operation for operation, including
 //! the order of the checks and the exact [`BufferTextureCopyInfoError`]
@@ -39,12 +44,21 @@
 //!
 //! No `unsafe` is used, and all checked arithmetic is written out explicitly.
 
-use crate::extent::Extent3d;
+use crate::extent::{Extent3d, TextureDimension};
 use crate::flags::Features;
 use crate::format::{TextureAspect, TextureFormat};
+use crate::texture::TextureDescriptor;
 use crate::units::{
     div_ceil_u64, is_multiple_of, BufferAddress, COPY_BUFFER_ALIGNMENT,
     COPY_BYTES_PER_ROW_ALIGNMENT,
+};
+
+// The origin/copy geometry and the error axis type are defined in `origin` and
+// re-exported here so that the whole `validate_texture_copy_range` API is
+// reachable from this module.
+pub use crate::origin::{
+    plane_size, CopyExtent, Origin2d, Origin3d, TextureCopyBase, TextureErrorDimension,
+    TextureSelector,
 };
 
 /// Layout of a texture in a buffer's memory.
@@ -61,6 +75,22 @@ pub struct TexelCopyBufferLayout {
     /// "Rows" that make up a single image, or `None` to use the densely packed
     /// image height.
     pub rows_per_image: Option<u32>,
+}
+
+/// View of a texture to be copied to or from.
+///
+/// Mirrors `wgpu_types::TexelCopyTextureInfo<T>` without the `texture` handle
+/// (the port validates descriptors, not resource objects). The copy range
+/// validation only inspects `mip_level`, `origin` and `aspect`; the texture
+/// descriptor is passed separately.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TexelCopyTextureInfo {
+    /// The target mip level of the texture.
+    pub mip_level: u32,
+    /// The base texel of the texture in the selected mip level.
+    pub origin: Origin3d,
+    /// The copy aspect.
+    pub aspect: TextureAspect,
 }
 
 /// Information about a copy between a buffer and a texture.
@@ -360,6 +390,72 @@ pub enum TransferError {
         /// The texture aspect of the copy.
         aspect: TextureAspect,
     },
+    /// The requested texture aspect is not a valid aspect of the format.
+    ///
+    /// Mirrors upstream's `hal::FormatAspects::new(format, aspect).is_empty()`
+    /// check. Note that `All` is valid for every format (including combined
+    /// depth/stencil and multi-planar formats).
+    InvalidTextureAspect {
+        /// The texture format of the copy.
+        format: TextureFormat,
+        /// The requested texture aspect.
+        aspect: TextureAspect,
+    },
+    /// The requested mip level is outside `0..mip_level_count`.
+    InvalidTextureMipLevel {
+        /// The requested mip level.
+        level: u32,
+        /// The descriptor's total mip level count.
+        total: u32,
+    },
+    /// The copy range on one texture dimension exceeds the texture extent.
+    TextureOverrun {
+        /// The requested start offset on the dimension.
+        start_offset: u32,
+        /// `start_offset + size`, wrapping at `u32::MAX` like upstream's
+        /// `wrapping_add` (the payload is diagnostic only; the comparison
+        /// itself is overflow-safe).
+        end_offset: u32,
+        /// The texture extent on the dimension, after mip-level reduction and
+        /// physical block rounding.
+        texture_size: u32,
+        /// The offending dimension.
+        dimension: TextureErrorDimension,
+        /// The side of the copy whose texture is too small.
+        side: CopySide,
+        /// The plane of a multi-planar copy, or `None`.
+        ///
+        /// This is upstream's `aspect.to_plane()`: it is `Some(0)`/`Some(1)`
+        /// for explicit plane aspects and `None` for `All` (even for an
+        /// all-plane multi-planar copy, whose extent is interpreted in plane 0
+        /// coordinates).
+        plane: Option<u32>,
+    },
+    /// A depth/stencil or multisampled texture only allows full-extent copies
+    /// on the X and Y dimensions.
+    ///
+    /// A subset of array layers or depth slices is always allowed (the Z
+    /// dimension never uses the exact-size rule).
+    UnsupportedPartialTransfer {
+        /// The texture format of the copy.
+        format: TextureFormat,
+        /// The sample count of the texture.
+        sample_count: u32,
+        /// The requested start offset on the dimension.
+        start_offset: u32,
+        /// `start_offset + size`, wrapping at `u32::MAX` like upstream.
+        end_offset: u32,
+        /// The texture extent on the dimension.
+        texture_size: u32,
+        /// The offending dimension.
+        dimension: TextureErrorDimension,
+        /// The side of the copy whose texture is restricted.
+        side: CopySide,
+    },
+    /// Copy origin's x component is not a multiple of the required block width.
+    UnalignedCopyOriginX,
+    /// Copy origin's y component is not a multiple of the required block height.
+    UnalignedCopyOriginY,
     /// Copy width is not a multiple of the required block-width alignment.
     UnalignedCopyWidth,
     /// Copy height is not a multiple of the required block-height alignment.
@@ -685,6 +781,332 @@ fn aspect_is_single(format: TextureFormat, aspect: TextureAspect) -> bool {
         TextureAspect::All => {
             !format.is_combined_depth_stencil_format() && !format.is_multi_planar_format()
         }
+        TextureAspect::DepthOnly => format.has_depth_aspect(),
+        TextureAspect::StencilOnly => format.has_stencil_aspect(),
+        TextureAspect::Plane0 | TextureAspect::Plane1 | TextureAspect::Plane2 => {
+            match (format.planes(), aspect.to_plane()) {
+                (Some(plane_count), Some(plane)) => plane < plane_count,
+                _ => false,
+            }
+        }
+    }
+}
+
+/// The validated result of [`validate_texture_copy_range`].
+///
+/// Mirrors upstream's `CopyRange`, with `hal::CopyExtent` and
+/// `hal::TextureCopyBase` replaced by the port's [`CopyExtent`] and
+/// [`TextureCopyBase`] from [`crate::origin`], and `hal::TextureSelector`
+/// replaced by [`TextureSelector`].
+///
+/// The D1/D2/D3 mapping is:
+///
+/// * D1: `copy_extent.depth = 1`, `array_layer_count = 1`,
+///   `base.origin.z = 0`, `base.array_layer = 0`, layer range `0..1`;
+/// * D2: `copy_extent.depth = 1`, `array_layer_count = copy depth`,
+///   `base.origin.z = 0`, `base.array_layer = view.origin.z`, layer range
+///   `origin.z..origin.z + copy depth`;
+/// * D3: `copy_extent.depth = copy depth`, `array_layer_count = 1`,
+///   `base.origin.z = view.origin.z`, `base.array_layer = 0`, layer range
+///   `0..1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyRange {
+    /// The copy extent for one layer or depth slice (upstream's
+    /// `hal::CopyExtent`).
+    pub copy_extent: CopyExtent,
+    /// Origin within a layer plus the selected array layer, mip level and
+    /// aspect (upstream's `hal::TextureCopyBase`).
+    pub base: TextureCopyBase,
+    /// Number of array layers copied (D2 only; `1` for D1 and D3).
+    pub array_layer_count: u32,
+    /// The selected mip level and array-layer range.
+    pub selector: TextureSelector,
+}
+
+/// Alias for [`CopyRange`], the validated result of
+/// [`validate_texture_copy_range`].
+pub type TextureCopyRange = CopyRange;
+
+/// Validate the aspect, mip level, extent, alignment and layer mapping of a
+/// texture copy range.
+///
+/// This is a port of upstream `wgpu-core`'s `validate_texture_copy_range`
+/// (`command/transfer.rs`), which implements the host-independent parts of
+/// WebGPU's "validating GPUTexelCopyTextureInfo" and "validating texture copy
+/// range" algorithms, plus wgpu's multi-planar extensions. It returns the
+/// validated [`CopyRange`].
+///
+/// The check order matches upstream:
+///
+/// 1. the aspect must name at least one aspect of `desc.format`
+///    (`InvalidTextureAspect`);
+/// 2. for an all-plane copy of a multi-planar format, the alignment block is
+///    `format.size_multiple_requirement()` (2x2 for NV12/P010); every other
+///    copy uses `format.block_dimensions()`;
+/// 3. the mip level must be below `desc.mip_level_count`
+///    (`InvalidTextureMipLevel`);
+/// 4. the logical extent is `plane_size(desc, mip_level, plane)` (plane texels
+///    for an explicit plane, plane 0/luma texels for an all-plane
+///    multi-planar copy, the whole mip level otherwise), rounded up to whole
+///    texel blocks by `physical_size`;
+/// 5. X, then Y, then Z are checked against that extent. Depth/stencil
+///    formats and multisampled textures require an exact full-extent copy on
+///    X and Y (`UnsupportedPartialTransfer`); Z (layers/depth slices) always
+///    allows a subset. Any other out-of-bounds range is `TextureOverrun`;
+///    `end_offset` is diagnostic and wraps like upstream's `wrapping_add`;
+/// 6. after the bounds checks: `origin.x`, `origin.y`, `copy_size.width`,
+///    `copy_size.height` are checked against the alignment block in that
+///    order (`UnalignedCopyOriginX`, `UnalignedCopyOriginY`,
+///    `UnalignedCopyWidth`, `UnalignedCopyHeight`);
+/// 7. the D1/D2/D3 layer mapping builds the [`CopyRange`] (D1/D3 select one
+///    layer; D2 selects `origin.z..origin.z + copy depth` layers).
+///
+/// Direction-specific non-copyable format/aspect checks
+/// ([`validate_texture_copy_src_format`], [`validate_texture_copy_dst_format`])
+/// and the linear-data/usage checks are performed elsewhere, exactly as
+/// upstream documents. In particular a format/aspect with no texel block copy
+/// size (for example `Depth24Plus`, or `Depth24PlusStencil8` with `DepthOnly`)
+/// still passes this range validation when the range itself is valid.
+///
+/// # Totalization
+///
+/// Upstream's `plane_size` panics for an out-of-range mip level or an invalid
+/// plane and its `check_dimension` relies on `start_offset`/`size` values
+/// that fit the texture extent. This port returns `Err` for every invalid
+/// input instead of panicking: the mip-level and aspect checks run before
+/// `plane_size`, and the overrun/layer-range arithmetic is checked (with
+/// `saturating_add` where the successful range check already guarantees no
+/// overflow).
+pub fn validate_texture_copy_range(
+    texture_copy_view: &TexelCopyTextureInfo,
+    desc: &TextureDescriptor,
+    texture_side: CopySide,
+    copy_size: &Extent3d,
+) -> Result<CopyRange, TransferError> {
+    let format = desc.format;
+    let aspect = texture_copy_view.aspect;
+
+    // 1. Upstream: `hal::FormatAspects::new(desc.format, aspect).is_empty()`.
+    if !aspect_is_valid_for_format(format, aspect) {
+        return Err(TransferError::InvalidTextureAspect { format, aspect });
+    }
+
+    // 2. Upstream: an all-planes copy is specified in luma (plane 0)
+    // coordinates, but must be aligned with the chroma subsampling.
+    let is_multi_planar_all = format.is_multi_planar_format() && aspect == TextureAspect::All;
+    let (block_width, block_height) = if is_multi_planar_all {
+        format.size_multiple_requirement()
+    } else {
+        format.block_dimensions()
+    };
+
+    // 3. Mip level range. Checked after the aspect (and the block-size
+    // selection) and before any extent calculation, as upstream.
+    let mip_level = texture_copy_view.mip_level;
+    if mip_level >= desc.mip_level_count {
+        return Err(TransferError::InvalidTextureMipLevel {
+            level: mip_level,
+            total: desc.mip_level_count,
+        });
+    }
+
+    // 4. Logical plane extent in plane texels, then the physical extent.
+    // `plane` is upstream's `aspect.to_plane()` and is also the value carried
+    // by `TextureOverrun` (so it stays `None` for an all-planes copy).
+    let plane = aspect.to_plane();
+    let extent_plane = if is_multi_planar_all { Some(0) } else { plane };
+    let extent_virtual = match plane_size(desc, mip_level, extent_plane) {
+        Some(extent) => extent,
+        None => {
+            // Unreachable: the aspect and mip-level checks above guarantee
+            // that `plane_size` accepts `extent_plane`. Keep the function
+            // total instead of panicking if this ever changes.
+            return Err(TransferError::InvalidTextureMipLevel {
+                level: mip_level,
+                total: desc.mip_level_count,
+            });
+        }
+    };
+    let extent = extent_virtual.physical_size(format);
+
+    // 5. Multisampled and depth-stencil formats do not support partial copies
+    // on the X and Y dimensions, but do support copying a subset of layers.
+    let requires_exact_size = format.is_depth_stencil_format() || desc.sample_count > 1;
+
+    check_texture_copy_dimension(
+        format,
+        desc.sample_count,
+        texture_side,
+        plane,
+        TextureErrorDimension::X,
+        texture_copy_view.origin.x,
+        copy_size.width,
+        extent.width,
+        requires_exact_size,
+    )?;
+    check_texture_copy_dimension(
+        format,
+        desc.sample_count,
+        texture_side,
+        plane,
+        TextureErrorDimension::Y,
+        texture_copy_view.origin.y,
+        copy_size.height,
+        extent.height,
+        requires_exact_size,
+    )?;
+    check_texture_copy_dimension(
+        format,
+        desc.sample_count,
+        texture_side,
+        plane,
+        TextureErrorDimension::Z,
+        texture_copy_view.origin.z,
+        copy_size.depth_or_array_layers,
+        extent.depth_or_array_layers,
+        false, // A partial copy is always allowed on the Z/layer dimension.
+    )?;
+
+    // 6. Alignment checks run after the bounds checks, as upstream.
+    let origin = texture_copy_view.origin;
+    if !is_multiple_of(u64::from(origin.x), u64::from(block_width)) {
+        return Err(TransferError::UnalignedCopyOriginX);
+    }
+    if !is_multiple_of(u64::from(origin.y), u64::from(block_height)) {
+        return Err(TransferError::UnalignedCopyOriginY);
+    }
+    if !is_multiple_of(u64::from(copy_size.width), u64::from(block_width)) {
+        return Err(TransferError::UnalignedCopyWidth);
+    }
+    if !is_multiple_of(u64::from(copy_size.height), u64::from(block_height)) {
+        return Err(TransferError::UnalignedCopyHeight);
+    }
+
+    // 7. Dimension-dependent layer mapping.
+    let (depth, array_layer_count) = match desc.dimension {
+        TextureDimension::D1 => (1, 1),
+        TextureDimension::D2 => (1, copy_size.depth_or_array_layers),
+        TextureDimension::D3 => (copy_size.depth_or_array_layers, 1),
+    };
+    let copy_extent = CopyExtent {
+        width: copy_size.width,
+        height: copy_size.height,
+        depth,
+    };
+
+    let (layer_start, layer_end, origin_z) = match desc.dimension {
+        TextureDimension::D1 => (0, 1, 0),
+        TextureDimension::D2 => {
+            // The Z check above guarantees origin.z + copy depth fits the
+            // texture's array-layer count, so the sum cannot overflow; the
+            // saturating add keeps the expression total regardless.
+            let start = origin.z;
+            let end = start.saturating_add(copy_size.depth_or_array_layers);
+            (start, end, 0)
+        }
+        TextureDimension::D3 => (0, 1, origin.z),
+    };
+
+    let base = TextureCopyBase {
+        origin: Origin3d {
+            x: origin.x,
+            y: origin.y,
+            z: origin_z,
+        },
+        array_layer: layer_start,
+        mip_level,
+        aspect,
+    };
+    let selector = TextureSelector {
+        mip_level,
+        layer_start,
+        layer_end,
+    };
+
+    Ok(CopyRange {
+        copy_extent,
+        base,
+        array_layer_count,
+        selector,
+    })
+}
+
+/// Checks one dimension of a texture copy range.
+///
+/// This is upstream's `check_dimension` closure from
+/// `validate_texture_copy_range`, written as a free function. `requires_exact_size`
+/// is passed as `false` for the Z dimension by the caller.
+fn check_texture_copy_dimension(
+    format: TextureFormat,
+    sample_count: u32,
+    texture_side: CopySide,
+    plane: Option<u32>,
+    dimension: TextureErrorDimension,
+    start_offset: u32,
+    size: u32,
+    texture_size: u32,
+    requires_exact_size: bool,
+) -> Result<(), TransferError> {
+    if requires_exact_size && (start_offset != 0 || size != texture_size) {
+        return Err(TransferError::UnsupportedPartialTransfer {
+            format,
+            sample_count,
+            start_offset,
+            end_offset: wrapping_add_u32(start_offset, size),
+            texture_size,
+            dimension,
+            side: texture_side,
+        });
+    }
+
+    // Avoid underflow in the subtraction by checking start_offset against
+    // texture_size first, exactly as upstream. The comparison itself is
+    // overflow-safe for every `u32` input.
+    let overruns = if start_offset > texture_size {
+        true
+    } else {
+        texture_size - start_offset < size
+    };
+    if overruns {
+        return Err(TransferError::TextureOverrun {
+            start_offset,
+            end_offset: wrapping_add_u32(start_offset, size),
+            texture_size,
+            dimension,
+            side: texture_side,
+            plane,
+        });
+    }
+
+    Ok(())
+}
+
+/// `a + b` modulo `2^32`, matching upstream's `u32::wrapping_add`.
+///
+/// Widening to `u64` cannot overflow; the narrowing cast keeps the low 32
+/// bits. This gives wrapping semantics without relying on a wrapping
+/// arithmetic method in Rattle's checked-arithmetic dialect.
+fn wrapping_add_u32(a: u32, b: u32) -> u32 {
+    (u64::from(a) + u64::from(b)) as u32
+}
+
+/// Returns whether `aspect` names at least one aspect of `format`.
+///
+/// This adapts upstream's `hal::FormatAspects::new(format, aspect).is_empty()`
+/// check:
+///
+/// * `All` is valid for every format: it selects the color aspect of a color
+///   format, the depth and/or stencil aspects of a depth/stencil format, or
+///   the planes of a multi-planar format;
+/// * `DepthOnly`/`StencilOnly` require that the format has that aspect;
+/// * `PlaneN` requires a multi-planar format with more than `N` planes.
+///
+/// Unlike [`aspect_is_single`], `All` is accepted for combined depth/stencil
+/// and multi-planar formats: copy-range validation permits it (for
+/// multi-planar formats it interprets the copy in plane-0/luma coordinates).
+fn aspect_is_valid_for_format(format: TextureFormat, aspect: TextureAspect) -> bool {
+    match aspect {
+        TextureAspect::All => true,
         TextureAspect::DepthOnly => format.has_depth_aspect(),
         TextureAspect::StencilOnly => format.has_stencil_aspect(),
         TextureAspect::Plane0 | TextureAspect::Plane1 | TextureAspect::Plane2 => {

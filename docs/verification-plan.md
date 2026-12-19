@@ -5,10 +5,11 @@
 | Claim | Status |
 |---|---|
 | The port has no `unsafe`, FFI, threads or host operating-system calls | **By construction / review** |
-| The Rust-dialect source is accepted by Rattle and receives its memory-safety verdict | **Designed for it; not yet run here** (upstream Rattle requires x86-64 Linux and a 4–6 hour bootstrap; this host is arm64 macOS) |
+| The Rust-dialect source is accepted by Rattle | **Yes — actually run.** Native arm64 stage 1 `interface`/`object` accepted `src/` and `--tests` bodies; full Rattle `rattle-run --proved` succeeded in 3m14s and produced a proved ELF (evidence: `docs/local-rattle-arm64.md`) |
+| The Rattle memory-safety verdict is obtained | **Yes — for the proved bundle.** A generated single crate of all `src/*.rs` modules + smoke main (excluding `src/tests.rs` and Cargo tests) passed `bodies`/`theorem`/`verdict` and its ELF exited 0 under qemu-x86_64 |
 | Format metadata and copy-layout arithmetic match `wgpu-types` 31.0.1 | **Differentially tested** by Cargo |
-| Descriptor/binding decisions match upstream rules and error ordering | **Golden-tested** from pinned upstream source; independent review pending |
-| Functional correctness is proved in AnTT | **Not yet.** Proof obligations are specified below |
+| Descriptor/binding and phase-1 decisions match upstream rules and error ordering | **Golden/oracle-tested** from pinned upstream source; independent phase-0 and phase-1 reviews recorded in `docs/conformance-review.md` and `docs/phase1-review.md` |
+| Functional correctness is proved in AnTT | **Not yet.** Proof obligations are specified below; the Rattle verdict is Rust-dialect memory safety, not `ensures` theorems |
 | End-to-end wgpu correctness, including GPU drivers | **No.** Out of scope; wgpu's backends are, and would remain, trusted |
 
 The important distinction is between *safety* and *functional correctness*.
@@ -19,10 +20,13 @@ when functions carry `requires`/`ensures` contracts and AnTT proves them.
 Those contracts are **not written yet** for this slice, so this repository
 must not be described as a verified implementation of WebGPU.
 
-## What the Rust-dialect Rattle build would establish
+## What the Rust-dialect Rattle verdict establishes
 
 `src/*.rs` is written as ordinary Rust source and selected by Rattle's `.rs`
-Rust-dialect rule. On success, Rattle's normal safety verdict applies:
+Rust-dialect rule. The verdict was actually obtained on 2026-12-19: the native
+arm64 stage-1 compilation and the full Rattle `rattle-run --proved` run are
+documented in [`local-rattle-arm64.md`](local-rattle-arm64.md). On success,
+Rattle's normal safety verdict applies:
 
 * no out-of-bounds access, use-after-free, invalid pointer arithmetic or data
   races;
@@ -55,8 +59,13 @@ valid calculation is numerically right. That is the functional obligation.
 
 These are *tests*, not proofs. They raise confidence and catch transcription
 mistakes; they cannot replace an exhaustive theorem. Cargo is only a
-development oracle: Rattle consumes the source through Bazel and does not
-depend on `wgpu-types`.
+development oracle: Rattle consumes the source through Bazel or the native
+`scripts/rattle-arm64/` workflow and does not depend on `wgpu-types`.
+
+The Rattle `--proved` bundle excludes `src/tests.rs` and all Cargo integration
+tests (Rattle's single-crate `rattle-run` wrapper does not run a test harness).
+The Rattle verdict therefore covers the library modules and the smoke `main`,
+not the test code or the functional contract obligations below.
 
 The tests do not prove that `wgpu-types` 31.0.1 is identical to the pinned
 trunk commit. The oracle crate is a released version close to the pinned

@@ -276,6 +276,10 @@ impl Features {
     /// Upstream `Features::EXPERIMENTAL_RAY_QUERY`.
     pub const EXPERIMENTAL_RAY_QUERY: Self = Self(1 << 15);
     pub const TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES: Self = Self(1 << 16);
+    /// Sampling with `AddressMode::ClampToBorder` (see [`crate::sampler`]).
+    pub const ADDRESS_MODE_CLAMP_TO_BORDER: Self = Self(1 << 17);
+    /// Sampling with `SamplerBorderColor::Zero` (see [`crate::sampler`]).
+    pub const ADDRESS_MODE_CLAMP_TO_ZERO: Self = Self(1 << 18);
 
     /// The two features of which upstream's `require_acceleration_structures`
     /// needs at least one (`wgpu-core/src/device/ray_tracing.rs`).
@@ -330,6 +334,8 @@ impl DownlevelFlags {
     pub const CUBE_ARRAY_TEXTURES: Self = Self(1 << 2);
     pub const UNRESTRICTED_INDEX_BUFFER: Self = Self(1 << 3);
     pub const INDIRECT_EXECUTION: Self = Self(1 << 4);
+    /// Anisotropic filtering is supported by the adapter.
+    pub const ANISOTROPIC_FILTERING: Self = Self(1 << 5);
 
     pub fn empty() -> Self {
         Self(0)

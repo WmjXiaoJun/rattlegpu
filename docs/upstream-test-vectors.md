@@ -1,5 +1,11 @@
 # Upstream test vectors — compact gap supplement
 
+> **Phase-1 addendum (2026-12-19):** phase-1 vectors for `Limits` operations,
+> `validate_texture_copy_range` and sampler validation now live in
+> `tests/limits_oracle.rs`, `tests/copy_range_oracle.rs` and
+> `tests/sampler_tests.rs`; see `docs/phase1-review.md`. The phase-0 gap notes
+> below for those APIs are superseded.
+
 Literal, Rust-dialect vectors for the pinned wgpu validation slice
 (`cf742e1dc3c66830644fee5e7ce2b97712ecc64a`; source abbreviations in
 `docs/upstream-semantics.md` §0).

@@ -9,21 +9,33 @@
 > 以及一份可执行的后续移植路线图。完整说明见
 > [`docs/porting-roadmap.md`](docs/porting-roadmap.md)。
 
-**当前可执行状态：** `cargo test --locked` 共 **147 个测试通过，0 失败**；
-其中 `tests/format_oracle.rs` 与 `tests/copy_oracle.rs` 对 crates.io
-`wgpu-types` 31.0.1 做了上百万次差分比较，`tests/validation_oracle.rs` 用独立
-oracle 对纹理/缓冲区/绑定规则做了黄金用例、边界与抽样矩阵测试，且独立审计
-[`docs/conformance-review.md`](docs/conformance-review.md) 未发现未解决的高危
-一致性缺陷。**Rattle 编译器尚未在本机实际运行**：它只支持 x86-64 Linux，且
-启动自举成本很高；因此以上只是 Cargo 可执行证据，不是 Rattle 判决。
+**当前可执行状态（2026-12-19）：**
+
+- `cargo test --locked` 共 **219 个测试通过，0 失败**：格式/拷贝布局对
+  crates.io `wgpu-types` 31.0.1 的上百万次差分、独立 oracle 的黄金/边界/抽样
+  测试，以及 phase 1 的 limits 运算、copy range、sampler 测试。
+- **本机 arm64 macOS 上已经实际运行 Rattle**：[`scripts/rattle-arm64/`](scripts/rattle-arm64)
+  使用 `punnerud/rattle` 的 `arm64-macos` stage 1 编译器原生编译了 `src/`
+  （含 `--tests` bodies）与 smoke 程序；生成的 x86-64 Linux ELF 在 Alpine
+  arm64 VM 的 `qemu-x86_64` 下退出码为 0。
+- **已经取得 Rattle 的 `--proved` verdict**：用官方预编译 Linux 版 full Rattle
+  （`rattle-3237c1496`）对 `src/*.rs` + smoke main 组成的单 crate proof bundle
+  运行 `rattle-run --proved`，3 分 14 秒后成功产出 225 KB 的 proved ELF；
+  该 ELF 在 qemu 下退出码为 0。**这是 Rust 方言的内存安全 verdict**（测试
+  源码不在 proof bundle 内），不是 AnTT 功能契约证明，也不是完整 wgpu 的证明。
+- 证据、SHA-256、命令与限制见
+  [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)；phase 1 的独立
+  复核见 [`docs/phase1-review.md`](docs/phase1-review.md)。
 
 ## 中文摘要
 
 - **移植了什么**：`wgpu-types` / `wgpu-core` 中纯 CPU、无驱动依赖的验证层：
   `Extent3d` 几何与 mip 规则、全部 118 个 `TextureFormat` 取值、
   真实 `Limits` 的 61 个字段及 WebGPU 默认值、纹理描述符验证、
-  缓冲区描述符验证、uniform/storage buffer binding 验证、以及
-  buffer↔texture 拷贝的 WebGPU “validating linear texture data” 算法。
+  缓冲区描述符验证、uniform/storage buffer binding 验证、
+  buffer↔texture 拷贝的 WebGPU “validating linear texture data” 算法；
+  phase 1 又加入了 `Limits` 比较/裁剪运算、`validate_texture_copy_range`
+  与 sampler 描述符验证。
 - **为什么是这一块**：Rattle 目前只支持 x86-64 Linux，没有已证明的 FFI，
   没有包管理器 / proc macro，标准库也不完整；wgpu 的 GPU 后端、naga 和
   async 设备状态机都不可能一次重写。验证层是进入 FFI 前的最后一道纯逻辑
@@ -32,13 +44,15 @@ oracle 对纹理/缓冲区/绑定规则做了黄金用例、边界与抽样矩�
   Rust dialect），由 Rattle 的借用检查 / MIR 安全判定覆盖内存安全；源码不含
   `unsafe`、FFI、线程或 proc macro。`BUILD.bazel` 提供 `wgpu_rattle` 与
   `wgpu_rattle_test` 目标。Cargo 仅作差分测试影子工程，Rattle 不依赖它。
-- **验证到了什么**：本机是 macOS arm64，而上游 Rattle 只支持 x86-64 Linux，
-  启动自举需 4–6 小时 / 32 GiB 内存，因此**本轮没有实际运行 Rattle 编译器**。
-  可执行验证由 Cargo 完成：用 crates.io `wgpu-types` 31.0.1 对格式元数据和
-  拷贝布局做穷举/矩阵差分，并对纹理、缓冲区、绑定规则做黄金用例与边界测试。
-- **尚未做到**：AnTT 功能正确性证明（证明义务见
-  [`docs/verification-plan.md`](docs/verification-plan.md)）、Rattle 编译器
-  实跑、完整 `wgpu-types` / `naga` / `wgpu-core` / `wgpu-hal` / GPU 后端。
+- **验证到了什么**：本机 arm64 macOS 上已用 `arm64-macos` fork 的 stage 1
+  实际编译，并用官方 full Rattle 跑通 `rattle-run --proved`（3 分 14 秒，
+  Rust 方言内存安全 verdict）；Cargo 另有 219 个测试，包括对
+  `wgpu-types` 31.0.1 的差分和独立 oracle。所有证据、命令与限制见
+  [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)。
+- **尚未做到**：AnTT 功能正确性契约证明（目前只有 Rust 方言的安全 verdict
+  和 Cargo 测试；证明义务见
+  [`docs/verification-plan.md`](docs/verification-plan.md)）、完整
+  `wgpu-types` / `naga` / `wgpu-core` / `wgpu-hal` / GPU 后端。
 
 ## What is in this repo
 
@@ -46,22 +60,28 @@ oracle 对纹理/缓冲区/绑定规则做了黄金用例、边界与抽样矩�
 |---|---|
 | [`src/extent.rs`](src/extent.rs) | `Extent3d`, `TextureDimension`, `TextureViewDimension`; `max_mips`, `mip_level_size`, `physical_size` |
 | [`src/format.rs`](src/format.rs) | `TextureFormat` (76 non-ASTC variants + 42 ASTC combinations), `TextureAspect`, block/aspect/sRGB/footprint metadata, `required_features()` |
-| [`src/limits.rs`](src/limits.rs) | all 61 `Limits` fields and `Limits::defaults()` matching WebGPU / `wgpu-types` |
+| [`src/limits.rs`](src/limits.rs) | all 61 `Limits` fields, WebGPU defaults, phase-1 defaults/clamp/compare/zero operations |
 | [`src/flags.rs`](src/flags.rs) | manual bitflags for texture/buffer usages, format feature flags, feature and downlevel subsets |
 | [`src/texture.rs`](src/texture.rs) | `validate_texture_descriptor`, `validate_texture_dimension_size`, texture error types |
 | [`src/buffer.rs`](src/buffer.rs) | `validate_buffer_descriptor`, `padded_buffer_size`, buffer error types |
 | [`src/binding.rs`](src/binding.rs) | `validate_buffer_binding`, offset/range/size/alignment checks |
-| [`src/copy.rs`](src/copy.rs) | `get_buffer_texture_copy_info`, `validate_linear_texture_data`, copy source/destination format guards |
+| [`src/copy.rs`](src/copy.rs) | copy layout/linear-data validation, copy format guards, phase-1 `validate_texture_copy_range` |
+| [`src/origin.rs`](src/origin.rs) | `Origin2d/3d`, copy extent/base/selector geometry, total `plane_size` |
+| [`src/sampler.rs`](src/sampler.rs) | sampler descriptor validation and effective anisotropy clamp |
 | [`src/tests.rs`](src/tests.rs) | oracle-free tests compiled by both Cargo and Rattle |
 | [`tests/`](tests) | Cargo differential oracle: exhaustive metadata/copy comparisons against `wgpu-types` 31.0.1 plus validation tests |
 | [`BUILD.bazel`](BUILD.bazel), [`MODULE.bazel`](MODULE.bazel), [`.bazelversion`](.bazelversion) | Rattle/Bazel integration |
 | [`scripts/check-rattle.sh`](scripts/check-rattle.sh) | preflight + Rattle test entry point for an x86-64 Linux host |
+| [`scripts/rattle-arm64/`](scripts/rattle-arm64) | reproducible **native arm64 macOS** Rattle setup/compile/prove/run-linux workflow |
+| [`tools/rattle-smoke/`](tools/rattle-smoke) | Rattle-compiled smoke executable over the validation core |
 | [`docs/upstream-semantics.md`](docs/upstream-semantics.md) | rule-by-rule upstream specification with pinned source line references |
 | [`docs/upstream-test-vectors.md`](docs/upstream-test-vectors.md) | literal vectors extracted/derived from upstream tests |
 | [`docs/rattle-port-guide.md`](docs/rattle-port-guide.md) | Rattle Rust-dialect rules, build procedure, limitations and red flags |
 | [`docs/verification-plan.md`](docs/verification-plan.md) | safety vs. functional verification boundary, formal model and AnTT proof obligations |
 | [`docs/porting-roadmap.md`](docs/porting-roadmap.md) | honest feasibility analysis and phased plan for the rest of wgpu |
-| [`docs/conformance-review.md`](docs/conformance-review.md) | independent rule-by-rule audit and Rattle compatibility findings |
+| [`docs/conformance-review.md`](docs/conformance-review.md) | independent phase-0 rule-by-rule audit and Rattle compatibility findings |
+| [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md) | local arm64 Rattle toolchain: provenance, compile/prove results, qemu run, limits |
+| [`docs/phase1-review.md`](docs/phase1-review.md) | independent phase-1 audit of limits ops, copy range, sampler + Rattle proof evidence |
 
 ## Run the tests
 
@@ -75,9 +95,36 @@ cargo test
 The integration suite downloads `wgpu-types = "31.0.1"` as a dev-dependency
 and uses it as an oracle. The crate's own `[dependencies]` is empty.
 
-To build/verify with Rattle, follow [`docs/rattle-port-guide.md`](docs/rattle-port-guide.md).
-In short, on an x86-64 Linux host with a sibling Rattle checkout at `../rattle`
-and a bootstrapped `../rattle/rattle/build/rattle`:
+### 本机 arm64 macOS：Rattle 编译与 `--proved` 验证（已执行）
+
+无需等 Linux 主机；本仓库的 [`scripts/rattle-arm64/`](scripts/rattle-arm64)
+已把原生 arm64 Rattle 工作流固化下来：
+
+```sh
+scripts/rattle-arm64/setup.sh      # sparse fork checkout + pinned stage1 release + SHA-256
+scripts/rattle-arm64/build.sh      # native arm64 stage1 compiles src, tests bodies, smoke ELF
+scripts/rattle-arm64/run-linux.sh  # run the x86-64 smoke ELF via qemu in an arm64 Alpine VM
+scripts/rattle-arm64/prove.sh      # full Rattle --proved verdict + proved ELF
+```
+
+完整步骤、SHA-256、耗时和“证明了什么/没证明什么”见
+[`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)。
+其中已实际验证：
+
+* native arm64 **stage 1** 编译 `src/`（包括 `--tests` bodies）成功；
+* native stage 1 生成并链接的 smoke ELF 在 Alpine arm64 VM 的
+  `qemu-x86_64` 下退出码为 0；
+* 官方 full Rattle（`rattle-3237c1496`，x86-64 Linux）在 qemu 下对由
+  `src/*.rs` + smoke main 组成的单 crate proof bundle 运行
+  `rattle-run --proved` 成功，3 分 14 秒后产出 proved ELF，并在 qemu 下
+  退出码为 0。
+
+### Upstream x86-64 Linux Bazel path
+
+For the full upstream build/proof test path, follow
+[`docs/rattle-port-guide.md`](docs/rattle-port-guide.md). On an x86-64 Linux
+host with a sibling Rattle checkout at `../rattle` and a bootstrapped
+`../rattle/rattle/build/rattle`:
 
 ```sh
 ./scripts/check-rattle.sh
@@ -96,9 +143,12 @@ own README before starting.
 
 * The core validation source is Rust-dialect Rattle: one crate, `.rs` root,
   no contracts, no `unsafe`, no FFI, no threads, no proc macros.
-* Under Rattle, the crate would receive the dialect's memory-safety verdict:
-  checked arithmetic, bounds and borrows are enforced by the compiler and its
-  MIR program logic. The Rust-dialect rules and source-level caveats are in
+* **Rattle has actually compiled it here, and the full `--proved` pipeline has
+  returned a verdict for the Rust-dialect proof bundle.** Checked arithmetic,
+  bounds and borrows are enforced by Rattle's front end and MIR program logic.
+  The native arm64 compile/run evidence and the full Rattle verdict are
+  documented in [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md); the
+  Rust-dialect rules and source-level caveats are in
   [`docs/rattle-port-guide.md`](docs/rattle-port-guide.md).
 * The algorithms, constants, error categories and check order are ported from
   pinned upstream source (`cf742e1dc3c66830644fee5e7ce2b97712ecc64a`) and
@@ -106,15 +156,16 @@ own README before starting.
 
 **It does not mean:**
 
-* **It is not yet checked by the Rattle compiler in this workspace.** The
-  available host is arm64 macOS; upstream Rattle requires x86-64 Linux and a
-  long bootstrap. Everything reported as passing below was run with Cargo/rustc
-  against the same source. No Rattle verdict is claimed.
-* **No AnTT functional proofs are checked.** The port uses the Rust dialect,
-  which gives memory safety but not `ensures` theorems. The formal model and
-  proof obligations are written down in
-  [`docs/verification-plan.md`](docs/verification-plan.md); proof files are not
-  included because they could not be machine-checked here.
+* **The Rattle verdict is memory safety only, not functional correctness.**
+  The proof bundle is a generated single-crate copy of `src/*.rs` plus the
+  smoke main; it does not include `src/tests.rs` or the Cargo integration tests.
+  There are no AnTT `requires`/`ensures` contracts for these functions yet.
+  The formal model and proof obligations are written down in
+  [`docs/verification-plan.md`](docs/verification-plan.md).
+* **The compiled ELF is x86-64 Linux, not native arm64.** The native arm64
+  stage 1 compiler currently has only the x86-64 baseline code generator; it
+  runs on this Mac, and its output is executed under qemu in an arm64 Alpine
+  Linux VM. Full native arm64 code generation is fork work package P3.10 / M3.
 * **It is not a complete wgpu.** See the roadmap for what remains: `naga`,
   command/pipeline validation, resource tracking, async device/queue, and the
   GPU backends/FFI. A full rewrite is a multi-phase program, and today's Rattle

@@ -1,5 +1,15 @@
 # Independent conformance and Rattle-compatibility review
 
+> **Later addendum (2026-12-19, after this phase-0 audit):** the statements
+> below that “no Rattle run/verdict was obtained” describe the phase-0 review
+> snapshot only. A native arm64 workflow has since compiled the crate and a
+> full Rattle `--proved` run produced a verdict for the Rust-dialect proof
+> bundle; see [`local-rattle-arm64.md`](local-rattle-arm64.md). Phase-1 modules
+> (limits operations, `validate_texture_copy_range`, sampler validation) were
+> added later and independently audited in
+> [`phase1-review.md`](phase1-review.md). This report remains the phase-0
+> conformance record.
+
 Reviewer: `auditor` (independent of the port authors).
 Repository: `/Users/xiaojun/wgpu`.
 Upstream pin: wgpu commit `cf742e1dc3c66830644fee5e7ce2b97712ecc64a`, excerpts in

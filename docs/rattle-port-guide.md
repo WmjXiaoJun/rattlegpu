@@ -2,10 +2,14 @@
 
 This guide explains how this repository is meant to be built and verified with
 [Rattle](https://github.com/anthropics/rattle), what Rattle's Rust dialect does
-to our source, and what its verdict does and does not mean. It is written for
-the x86-64 Linux machine that can actually run Rattle; **nothing in the Rattle
-build has been run on the macOS/arm64 development host** that produced this
-port. See [Status](#status-what-has-and-has-not-been-run).
+to our source, and what its verdict does and does not mean. It is written
+primarily for the upstream x86-64 Linux Bazel path. **Update (2026-12-19):**
+a native arm64 macOS workflow was subsequently set up and run; stage 1
+compiled the crate and the full Rattle `rattle-run --proved` pipeline produced
+a verdict for the Rust-dialect proof bundle. See
+[`local-rattle-arm64.md`](local-rattle-arm64.md) and
+[Status](#status-what-has-and-has-not-been-run) below. The Linux Bazel path
+described here was still not run.
 
 The port is a Rattle crate named **`wgpu_rattle`** whose source is ordinary
 `.rs` files in **Rattle's Rust dialect**. There are no `requires`/`ensures`
@@ -34,11 +38,12 @@ the end links every file and section cited here.
 | Contracts / proofs | None yet. `.rs` files may not contain contracts, ghost code or `#![dialect(..)]`; `specs/` and `proofs/` are empty |
 | Build target | `//:wgpu_rattle` (`rattle_library`), in `BUILD.bazel` |
 | Test target | `//:wgpu_rattle_test` (`rattle_test`, `crate = ":wgpu_rattle"`) |
-| Rattle-run tests | `#[test]` items under `src/`, included by `#[cfg(test)] mod tests;` → `src/tests.rs` (currently 11 tests, oracle-free) |
+| Rattle-run tests | `#[test]` items under `src/`, included by `#[cfg(test)] mod tests;` → `src/tests.rs` (currently 14 tests, oracle-free) |
 | Cargo-only tests | `tests/*.rs`: differential oracle against crates.io `wgpu-types` 31.0.1. **Rattle cannot compile these** (no package manager / external crates). `cargo test` runs them; the Rattle build does not |
 | Build command (Linux) | `bazel build //:wgpu_rattle`, then `bazel test //:wgpu_rattle_test` |
 | Or | `scripts/check-rattle.sh` (preflight + both, or `--build`, `--test`, `--preflight`, `--unproved`) |
-| This host | macOS/arm64: Rattle **cannot run**. `scripts/check-rattle.sh` refuses with a clear message; `cargo test` is the only local runner |
+| This host | macOS/arm64: upstream Bazel path cannot run. The native arm64 workflow in `scripts/rattle-arm64/` does run: stage 1 compile + full Rattle `--proved` verdict under qemu; see `local-rattle-arm64.md` |
+| Local arm64 commands | `scripts/rattle-arm64/setup.sh`, `build.sh`, `prove.sh`, `run-linux.sh` |
 | What a green Rattle build means | Rust-dialect functions and the test harness have Rattle's memory-safety verdict for x86-64 Linux. It does **not** prove functional correctness, termination or panic-freedom |
 | Without proofs | `bazel build --output_groups=code //:wgpu_rattle` or `rattle build --unproved`: no verdict, no guarantees, even for safe code |
 
@@ -527,7 +532,7 @@ What it covers (per `docs/verification-plan.md`):
 * upstream-derived golden vectors for `Extent3d`, copy alignment, bounds and
   contiguity;
 * descriptor/buffer/binding validation rules and their precedence;
-* invariants and the 11 oracle-free tests in `src/tests.rs`.
+* invariants and the 14 oracle-free tests in `src/tests.rs`.
 
 What it is not: a proof. A `cargo test` pass says nothing about Rattle
 accepting the source (rustc accepts things Rattle rejects), nothing about
@@ -805,16 +810,23 @@ Proofs are about MIR…").
   The script's Linux path was exercised only with a stub `bazel`/`uname` to
   check its logic and command lines; the real path was not run.
 * **Not run here**: `bazel build //:wgpu_rattle`, `bazel test
-  //:wgpu_rattle_test`, `./bootstrap.sh`, `rattle build --unproved`. This host
-  is macOS/arm64 and Rattle supports only x86-64 Linux. **No Rattle verdict has
-  been obtained for this repository yet.**
+  //:wgpu_rattle_test`, `./bootstrap.sh`, `rattle build --unproved` on the
+  upstream Linux Bazel route. This host is macOS/arm64 and that route requires
+  x86-64 Linux.
+* **Actually run here (2026-12-19)**: the `punnerud/rattle` `arm64-macos`
+  stage-1 compiler natively accepted `src/` (including `--tests` bodies), and
+  the official full Rattle distribution (`rattle-3237c1496`, x86-64 Linux)
+  ran `rattle-run --proved` under qemu in an arm64 Alpine VM, producing a
+  proved ELF. Evidence, exact commands, SHA-256 and the scope of that verdict
+  (all `src/*.rs` modules + smoke main; not `src/tests.rs` or Cargo tests; no
+  AnTT functional contracts) are in [`local-rattle-arm64.md`](local-rattle-arm64.md).
 * **Runnable here**: `cargo test` (shadow suite), subject to the crates.io
-  network dependency. It is the functional signal on this host, not a Rattle
-  proof. See `docs/verification-plan.md` §"Status at a glance".
-* Do not describe this port as a "verified implementation of WebGPU" until the
-  Linux Rattle build is green and (for functional claims) the AnTT contracts
-  exist and check. Today it is a Rattle-targeted validation core with
-  differential tests.
+  network dependency. It remains the functional signal from tests, not a
+  proof of functional correctness. See `docs/verification-plan.md` §"Status
+  at a glance".
+* Do not describe this port as a "verified implementation of WebGPU": the
+  Rattle verdict is memory safety for the Rust-dialect bundle; functional
+  correctness still rests on tests and the planned AnTT contracts.
 
 ---
 
@@ -822,8 +834,8 @@ Proofs are about MIR…").
 
 Use this when reviewing new `src/*.rs` changes. "Current" describes the source
 at the time of writing (`src/lib.rs`, `extent.rs`, `format.rs`, `flags.rs`,
-`limits.rs`, `units.rs`, `copy.rs`, `texture.rs`, `buffer.rs`, `binding.rs`,
-`tests.rs`, `src/tests.rs`).
+`limits.rs`, `units.rs`, `copy.rs`, `origin.rs`, `texture.rs`, `buffer.rs`,
+`binding.rs`, `sampler.rs`, `tests.rs`, `src/tests.rs`).
 
 ### Hard avoid (won't build, or needs proofs/trust we do not have)
 
@@ -900,7 +912,7 @@ at the time of writing (`src/lib.rs`, `extent.rs`, `format.rs`, `flags.rs`,
 - [ ] **`#[cfg(test)]` file(s)**: `mod tests;` must resolve (`src/tests.rs`),
       and the file must be Rattle-compatible (it is compiled by Rattle's
       `.tests` build) as well as by rustc (it is a Cargo unit test module).
-      Currently 11 oracle-free tests; `tests/*.rs` stay Cargo-only.
+      Currently 14 oracle-free tests; `tests/*.rs` stay Cargo-only.
 - [ ] **`#[derive]` list / `#[must_use]` / `#[allow]`**: built-in derives only;
       `must_use` is accepted-but-unread; `allow`/`deny`/`forbid` are erased.
       All fine today; do not add a custom derive.

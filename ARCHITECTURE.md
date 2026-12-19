@@ -43,13 +43,15 @@ memory safety of safe code.
 |---|---|---|
 | `src/units.rs` | `wgpu-types/src/lib.rs` constants | scalar aliases, align/div-ceil helpers, `MAX_MIP_LEVELS` |
 | `src/extent.rs` | `wgpu-types/src/origin_extent.rs`, `texture.rs` helpers | `TextureDimension`, `TextureViewDimension`, `Extent3d`, max mips, logical/physical extents |
-| `src/limits.rs` | `wgpu-types/src/limits.rs` | 61-field `Limits` shape and `defaults()` |
+| `src/limits.rs` | `wgpu-types/src/limits.rs` | 61-field `Limits` shape, defaults, and phase-1 clamp/compare/zero operations |
 | `src/flags.rs` | `wgpu-types/src/texture.rs`, `buffer.rs`, `features.rs`, `wgpu-core/src` | manual bitflags: texture/buffer usages, format feature flags, feature and downlevel subsets |
 | `src/format.rs` | `wgpu-types/src/texture/format.rs`, `texture.rs` | all 77 `TextureFormat` enum variants (76 non-ASTC + `Astc`), 118 values, metadata and aspect helpers |
 | `src/texture.rs` | `wgpu-core/src/conv.rs` (`check_texture_dimension_size`), `device/resource.rs` (`validate_texture_descriptor_inner`) | texture descriptor validation |
 | `src/buffer.rs` | `wgpu-core/src/device/resource.rs` (`create_buffer_inner` descriptor checks) | buffer descriptor validation and padded allocation size |
 | `src/binding.rs` | `wgpu-core/src/device/resource.rs` (`create_buffer_binding`), `binding_model.rs` (`buffer_binding_type_alignment`) | uniform/storage buffer binding validation |
-| `src/copy.rs` | `wgpu-types/src/transfers.rs`, `wgpu-core/src/command/transfer.rs` | linear texture data layout and direction-specific format guards |
+| `src/copy.rs` | `wgpu-types/src/transfers.rs`, `wgpu-core/src/command/transfer.rs` | linear texture data layout, direction-specific format guards, phase-1 `validate_texture_copy_range` |
+| `src/origin.rs` | `wgpu-types/src/origin_extent.rs`, `wgpu-hal` copy base/selector | `Origin2d/3d`, copy extent/base/selector geometry, total `plane_size` |
+| `src/sampler.rs` | `wgpu-core/src/device/resource.rs` (`create_sampler_inner`), `wgpu-types/src/texture.rs` | sampler descriptor validation, filter/anisotropy/LOD rules, effective anisotropy clamp |
 | `src/tests.rs` | — | oracle-free tests compiled by both Cargo and Rattle |
 
 `src/lib.rs` is the crate root. There is no dependency on an external crate in
@@ -188,15 +190,46 @@ offset-equals-size and offset-too-large errors), storage size alignment,
 per-kind maximum and `min_binding_size`. It returns the resolved effective
 binding size.
 
+### Phase-1 additions
+
+* **Limits operations** (`src/limits.rs`): `downlevel_defaults`,
+  `downlevel_webgl2_defaults`, `unlimited`, the `using_*` helpers,
+  `check_limits`, `check_limits_with_fail_fn`, `or_better_values_from`,
+  `or_worse_values_from`, and `zero_native_only`, with the 61-field order
+  metadata written explicitly instead of via macros.
+* **Copy range** (`src/copy.rs`, `src/origin.rs`): `validate_texture_copy_range`
+  ports the per-axis bounds/exactness checks, origin/size block alignment,
+  multi-planar plane-subsampling coordinates, mip/layer selection and
+  D1/D2/D3 layer mapping. `plane_size` is totalized to `None` for invalid
+  plane/mip instead of panicking.
+* **Sampler** (`src/sampler.rs`): `validate_sampler_descriptor` ports the
+  clamp-to-border/zero feature gates, LOD, anisotropy and filter-mode rules in
+  upstream order, plus `effective_anisotropy_clamp`. `CompareFunction` is
+  ported for the descriptor's `compare` field; the comparison-sampler downlevel
+  check remains an upstream TODO and is not invented here.
+
+`docs/phase1-review.md` records the independent phase-1 audit and remaining
+scope gaps (`validate_copy_within_same_texture`, full command orchestration,
+texture-view creation, bind-group entries, dynamic offsets, etc.).
+
 ## Build systems
 
 * **Rattle / Bazel** is the intended verification build. `BUILD.bazel` defines
   the `wgpu_rattle` library and `wgpu_rattle_test` test target. The sibling
   Rattle checkout supplies the compiler and standard library; see
   `docs/rattle-port-guide.md`.
+* **Native arm64 macOS** (`scripts/rattle-arm64/`): the `punnerud/rattle`
+  `arm64-macos` stage-1 compiler runs natively on this Mac, compiles `src/` and
+  its test bodies, and links a smoke ELF. The full upstream Rattle distribution
+  (`rattle-3237c1496`, x86-64 Linux) is run under `qemu-x86_64` in an Alpine
+  arm64 VM for the actual `rattle-run --proved` verdict. See
+  `docs/local-rattle-arm64.md` for provenance, checksums, evidence and limits.
 * **Cargo** is a convenience for differential tests on any host. It shares the
   exact `src/*.rs` files and adds `wgpu-types` only under `[dev-dependencies]`.
   Cargo does not prove memory safety and does not run Rattle.
 
 The two builds differ in one test-related detail: `tests/*.rs` are Cargo-only
 oracles; `src/tests.rs` is the oracle-free subset Rattle can compile and run.
+The Rattle `--proved` verdict was obtained for a generated single-crate bundle
+containing all `src/*.rs` modules and the smoke main, **not** for
+`src/tests.rs` or the Cargo integration tests.

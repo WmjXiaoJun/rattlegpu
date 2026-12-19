@@ -43,6 +43,8 @@ pub mod extent;
 pub mod flags;
 pub mod format;
 pub mod limits;
+pub mod origin;
+pub mod sampler;
 pub mod texture;
 pub mod units;
 

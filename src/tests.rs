@@ -14,8 +14,9 @@ use crate::buffer::{
 };
 use crate::copy::{
     validate_linear_texture_data, validate_texture_copy_dst_format,
-    validate_texture_copy_src_format, BufferTextureCopyInfoError, CopySide,
-    TexelCopyBufferLayout, TransferError,
+    validate_texture_copy_range, validate_texture_copy_src_format,
+    BufferTextureCopyInfoError, CopySide, TexelCopyBufferLayout, TexelCopyTextureInfo,
+    TransferError,
 };
 use crate::extent::{Extent3d, TextureDimension, TextureViewDimension};
 use crate::flags::{
@@ -23,6 +24,11 @@ use crate::flags::{
 };
 use crate::format::{TextureAspect, TextureFormat, TextureFormatFeatures};
 use crate::limits::Limits;
+use crate::origin::Origin3d;
+use crate::sampler::{
+    validate_sampler_descriptor, CreateSamplerError, SamplerDescriptor,
+    SamplerFilterErrorType, SamplerValidationContext,
+};
 use crate::texture::{
     validate_texture_descriptor, validate_texture_dimension_size, CreateTextureError,
     TextureBindingViewDimensionError, TextureDescriptor, TextureDimensionError,
@@ -779,6 +785,96 @@ fn buffer_binding_validation_rules() {
         Err(CreateBindGroupError::BindingSizeTooSmall {
             actual: 64,
             min: 128,
+        })
+    );
+}
+
+#[test]
+fn limits_phase_one_operations_work() {
+    let defaults = Limits::defaults();
+    assert!(defaults.check_limits(&Limits::defaults()));
+    assert!(Limits::downlevel_defaults().check_limits(&defaults));
+    let better = Limits::downlevel_defaults().or_better_values_from(&defaults);
+    assert!(better.check_limits(&defaults));
+    let mut native_zeroed = Limits::defaults();
+    native_zeroed.zero_native_only();
+    assert_eq!(native_zeroed.max_texture_dimension_1d, 8192);
+    assert_eq!(native_zeroed.max_texture_dimension_2d, 8192);
+}
+
+#[test]
+fn copy_range_phase_one_accepts_valid_range() {
+    let desc = TextureDescriptor {
+        size: Extent3d {
+            width: 8,
+            height: 8,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 2,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
+    };
+    let view = TexelCopyTextureInfo {
+        mip_level: 1,
+        origin: Origin3d::ZERO,
+        aspect: TextureAspect::All,
+    };
+    let size = Extent3d {
+        width: 4,
+        height: 4,
+        depth_or_array_layers: 1,
+    };
+    let range = validate_texture_copy_range(&view, &desc, CopySide::Src, &size);
+    match range {
+        Ok(range) => {
+            assert_eq!(range.copy_extent.width, 4);
+            assert_eq!(range.copy_extent.height, 4);
+            assert_eq!(range.array_layer_count, 1);
+        }
+        Err(_) => assert!(false),
+    }
+
+    let bad_view = TexelCopyTextureInfo {
+        mip_level: 2,
+        origin: Origin3d::ZERO,
+        aspect: TextureAspect::All,
+    };
+    assert_eq!(
+        validate_texture_copy_range(&bad_view, &desc, CopySide::Src, &size),
+        Err(TransferError::InvalidTextureMipLevel {
+            level: 2,
+            total: 2,
+        })
+    );
+}
+
+#[test]
+fn sampler_phase_one_validation_works() {
+    let ctx = SamplerValidationContext {
+        features: Features::empty(),
+        downlevel: DownlevelFlags::empty(),
+    };
+    let good = SamplerDescriptor::default();
+    assert_eq!(validate_sampler_descriptor(&good, &ctx), Ok(()));
+
+    let mut bad = SamplerDescriptor::default();
+    bad.lod_min_clamp = -1.0;
+    assert_eq!(
+        validate_sampler_descriptor(&bad, &ctx),
+        Err(CreateSamplerError::InvalidLodMinClamp(-1.0))
+    );
+
+    let mut anisotropic = SamplerDescriptor::default();
+    anisotropic.anisotropy_clamp = 2;
+    assert_eq!(
+        validate_sampler_descriptor(&anisotropic, &ctx),
+        Err(CreateSamplerError::InvalidFilterModeWithAnisotropy {
+            filter_type: SamplerFilterErrorType::MinFilter,
+            filter_mode: crate::sampler::FilterMode::Nearest,
+            anisotropic_clamp: 2,
         })
     );
 }

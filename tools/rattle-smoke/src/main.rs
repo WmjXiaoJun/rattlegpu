@@ -1,0 +1,225 @@
+//! Small executable used to check that the native arm64 Rattle stage-1
+//! compiler can compile and link the `wgpu_rattle` library crate.
+//!
+//! It exercises one valid and one invalid path in each ported module and
+//! returns 0 only when every check matches the expected result.
+
+use wgpu_rattle::binding::{
+    validate_buffer_binding, BufferBindingType,
+};
+use wgpu_rattle::buffer::{
+    validate_buffer_descriptor, BufferDescriptor, BufferValidationContext,
+};
+use wgpu_rattle::copy::{
+    validate_linear_texture_data, validate_texture_copy_range, CopySide, TexelCopyBufferLayout,
+    TexelCopyTextureInfo,
+};
+use wgpu_rattle::extent::{Extent3d, TextureDimension};
+use wgpu_rattle::flags::{
+    BufferUsages, DownlevelFlags, Features, TextureFormatFeatureFlags, TextureUsages,
+};
+use wgpu_rattle::format::{TextureAspect, TextureFormat, TextureFormatFeatures};
+use wgpu_rattle::limits::Limits;
+use wgpu_rattle::origin::Origin3d;
+use wgpu_rattle::sampler::{
+    validate_sampler_descriptor, SamplerDescriptor, SamplerValidationContext,
+};
+use wgpu_rattle::texture::{
+    validate_texture_descriptor, TextureDescriptor, TextureValidationContext,
+};
+
+fn main() -> u8 {
+    let e = Extent3d {
+        width: 100,
+        height: 60,
+        depth_or_array_layers: 1,
+    };
+    if e.max_mips(TextureDimension::D2) != 7 {
+        return 11;
+    }
+
+    if TextureFormat::all_formats().len() != 118 {
+        return 12;
+    }
+    if TextureFormat::Bc1RgbaUnorm.block_copy_size(None) != Some(8) {
+        return 13;
+    }
+
+    let ctx = TextureValidationContext {
+        limits: Limits::defaults(),
+        features: Features::empty(),
+        downlevel: DownlevelFlags::empty(),
+        format_features: TextureFormatFeatures {
+            allowed_usages: TextureUsages::COPY_DST
+                .union(TextureUsages::TEXTURE_BINDING)
+                .union(TextureUsages::RENDER_ATTACHMENT),
+            flags: TextureFormatFeatureFlags::MULTISAMPLE_X4,
+        },
+    };
+    let mut desc = TextureDescriptor {
+        size: Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::COPY_DST
+            .union(TextureUsages::TEXTURE_BINDING)
+            .union(TextureUsages::RENDER_ATTACHMENT),
+        texture_binding_view_dimension: None,
+    };
+    if validate_texture_descriptor(&desc, &[], &ctx).is_err() {
+        return 21;
+    }
+    desc.mip_level_count = 4;
+    if validate_texture_descriptor(&desc, &[], &ctx).is_ok() {
+        return 22;
+    }
+
+    let bctx = BufferValidationContext {
+        limits: Limits::defaults(),
+        features: Features::empty(),
+        downlevel: DownlevelFlags::empty(),
+    };
+    if validate_buffer_descriptor(
+        &BufferDescriptor {
+            size: 16,
+            usage: BufferUsages::UNIFORM.union(BufferUsages::COPY_DST),
+            mapped_at_creation: false,
+        },
+        &bctx,
+    )
+    .is_err()
+    {
+        return 31;
+    }
+    if validate_buffer_descriptor(
+        &BufferDescriptor {
+            size: 5,
+            usage: BufferUsages::COPY_DST,
+            mapped_at_creation: true,
+        },
+        &bctx,
+    )
+    .is_ok()
+    {
+        return 32;
+    }
+
+    let limits = Limits::defaults();
+    if validate_buffer_binding(
+        1024,
+        BufferUsages::UNIFORM,
+        0,
+        Some(64),
+        BufferBindingType::Uniform,
+        None,
+        &limits,
+        0,
+    ) != Ok(64)
+    {
+        return 41;
+    }
+    if validate_buffer_binding(
+        1024,
+        BufferUsages::UNIFORM,
+        128,
+        Some(64),
+        BufferBindingType::Uniform,
+        None,
+        &limits,
+        0,
+    )
+    .is_ok()
+    {
+        return 42;
+    }
+
+    let layout = TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(28),
+        rows_per_image: Some(12),
+    };
+    let size = Extent3d {
+        width: 7,
+        height: 12,
+        depth_or_array_layers: 1,
+    };
+    if validate_linear_texture_data(
+        &layout,
+        TextureFormat::Rgba8Unorm,
+        TextureAspect::All,
+        336,
+        CopySide::Src,
+        &size,
+    ) != Ok((336, 336, true))
+    {
+        return 51;
+    }
+
+    let copy_view = TexelCopyTextureInfo {
+        mip_level: 0,
+        origin: Origin3d::ZERO,
+        aspect: TextureAspect::All,
+    };
+    let texture_desc = TextureDescriptor {
+        size: Extent3d {
+            width: 7,
+            height: 12,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::COPY_SRC,
+        texture_binding_view_dimension: None,
+    };
+    let copy_range = validate_texture_copy_range(&copy_view, &texture_desc, CopySide::Src, &size);
+    match copy_range {
+        Ok(range) => {
+            if range.copy_extent.width != 7
+                || range.copy_extent.height != 12
+                || range.array_layer_count != 1
+            {
+                return 61;
+            }
+        }
+        Err(_) => return 62,
+    }
+
+    // Limits operations ported in phase 1.
+    let defaults = Limits::defaults();
+    if !defaults.check_limits(&Limits::defaults()) {
+        return 71;
+    }
+    let mut native_zeroed = Limits::defaults();
+    native_zeroed.zero_native_only();
+    if native_zeroed.max_texture_dimension_1d != 8192 {
+        return 72;
+    }
+    let better = Limits::defaults().or_better_values_from(&Limits::downlevel_defaults());
+    if !better.check_limits(&Limits::defaults()) {
+        return 73;
+    }
+
+    // Sampler validation ported in phase 1.
+    let sampler_ctx = SamplerValidationContext {
+        features: Features::empty(),
+        downlevel: DownlevelFlags::empty(),
+    };
+    let sampler = SamplerDescriptor::default();
+    if validate_sampler_descriptor(&sampler, &sampler_ctx).is_err() {
+        return 81;
+    }
+    let mut bad_sampler = SamplerDescriptor::default();
+    bad_sampler.lod_min_clamp = -1.0;
+    if validate_sampler_descriptor(&bad_sampler, &sampler_ctx).is_ok() {
+        return 82;
+    }
+
+    0
+}

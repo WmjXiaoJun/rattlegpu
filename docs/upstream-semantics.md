@@ -1,5 +1,14 @@
 # Upstream semantics for the host-independent wgpu validation slice
 
+> **Phase-1 addendum (2026-12-19):** this document was written for the phase-0
+> slice. The phase-1 port now also implements `Limits` comparison/clamping
+> operations, `validate_texture_copy_range` (with `src/origin.rs` helpers), and
+> `validate_sampler_descriptor`; see `docs/phase1-review.md` and the module
+> headers. Statements below that those items are “not ported” or “phase-1
+> gap” describe the phase-0 snapshot and are superseded for the APIs now
+> present. Remaining copy-command orchestration, texture-view validation and
+> bind-group entry/dynamic-offset work is still out of scope.
+
 Pinned upstream revision: `cf742e1dc3c66830644fee5e7ce2b97712ecc64a`
 (gfx-rs/wgpu trunk, 2026-12-18). All references below are to the downloaded
 snapshot under `/tmp/wgpu-src/`. Line numbers are 1-based and refer to the
