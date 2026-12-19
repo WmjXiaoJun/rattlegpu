@@ -72,8 +72,11 @@ use wgpu_rattle::vertex::{
 use wgpu_rattle::view::{
     validate_texture_view, FormatAspects, TextureViewDescriptor, TextureViewValidationContext,
 };
+use wgpu_rattle::wgsl_const_eval::evaluate_module_constants;
+use wgpu_rattle::wgsl_interface::{validate_shader_interface, InterfaceValidationContext};
 use wgpu_rattle::wgsl_lexer::lex;
 use wgpu_rattle::wgsl_parser::parse_module;
+use wgpu_rattle::wgsl_semantics::check_module;
 
 fn main() -> u8 {
     let e = Extent3d {
@@ -616,8 +619,23 @@ fn main() -> u8 {
             if module.items.is_empty() {
                 return 115;
             }
+            if check_module(&module).is_err() {
+                return 116;
+            }
+            if evaluate_module_constants(&module).is_err() {
+                return 117;
+            }
         }
         Err(_) => return 115,
+    }
+    let interface_source = "@vertex fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }\n@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
+    match parse_module(interface_source) {
+        Ok(module) => {
+            if validate_shader_interface(&module, &InterfaceValidationContext::default()).is_err() {
+                return 118;
+            }
+        }
+        Err(_) => return 118,
     }
     let mut pass_query_state = PassQueryState::new_compute(QueryFeatureToggles::NONE);
     if pass_query_state.finish().is_err() {

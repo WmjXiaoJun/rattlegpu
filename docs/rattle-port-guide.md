@@ -836,7 +836,7 @@ Use this when reviewing new `src/*.rs` changes. "Current" describes the source
 at the time of writing (`src/lib.rs`, `extent.rs`, `format.rs`, `flags.rs`,
 `limits.rs`, `units.rs`, `copy.rs`, `origin.rs`, `texture.rs`, `buffer.rs`,
 `binding.rs`, `sampler.rs`, `view.rs`, `vertex.rs`, `bind_group.rs`,
-`copy_command.rs`, `pipeline.rs`, `pass.rs`, `bind_group_resource.rs`, `format_features.rs`, `pipeline_layout.rs`, `query.rs`, `command.rs`, `attachment_overlap.rs`, `pass_query.rs`, `pipeline_limits.rs`, `wgsl_lexer.rs`, `wgsl_parser.rs`, `tests.rs`, `src/tests.rs`).
+`copy_command.rs`, `pipeline.rs`, `pass.rs`, `bind_group_resource.rs`, `format_features.rs`, `pipeline_layout.rs`, `query.rs`, `command.rs`, `attachment_overlap.rs`, `pass_query.rs`, `pipeline_limits.rs`, `wgsl_lexer.rs`, `wgsl_parser.rs`, `wgsl_const_eval.rs`, `wgsl_semantics.rs`, `wgsl_interface.rs`, `tests.rs`, `src/tests.rs`).
 
 ### Hard avoid (won't build, or needs proofs/trust we do not have)
 

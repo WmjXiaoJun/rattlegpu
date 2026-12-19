@@ -61,6 +61,9 @@ pub mod vertex;
 pub mod view;
 pub mod wgsl_lexer;
 pub mod wgsl_parser;
+pub mod wgsl_semantics;
+pub mod wgsl_interface;
+pub mod wgsl_const_eval;
 pub mod pass_query;
 pub mod pipeline_limits;
 

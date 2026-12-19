@@ -2745,6 +2745,10 @@ strong {
 .mix-wgsl-lexer { background: #86c7ff; }
 .mix-wgsl-parser { background: #c9b6ff; }
 .mix-doctests { background: #d9e2ef; }
+.mix-wgsl-semantics { background: #7fd6a8; }
+.mix-wgsl-interface { background: #ffad7a; }
+.mix-wgsl-const-eval { background: #68c9e8; }
+.mix-phase5-audit { background: #ffb3d1; }
 
 .mix-legend {
   display: flex;

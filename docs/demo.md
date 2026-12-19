@@ -29,14 +29,14 @@ resource. The only files the site loads are the four local assets next to
 
 Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages enabled from `main` / `docs`; HTTP 200).
 
-> **Current v0.4 (phase-4 WGSL batch) evidence (2026-12-20):** 1420 Cargo
-> tests passing (1416 unit/integration + 4 passing doc-tests; 0 failed; 4
-> ignored doc-tests; 31 test targets); `src/` is 27 modules and the proof crate
-> is 28 files; a full Rattle `--proved` run exited 0 in 524 s on the 8 GiB VM
-> with a 635,912 B proved ELF (SHA-256 `2cf62fe4…`, BuildID
-> `f3ce270d33e3b5bd`). The smoke ELF is 1,197,512 B (`d8213451…`, BuildID
-> `73387214…`), from a 66 s stage-1 full rebuild (60 s wgpu_rattle + 2 s
-> smoke). See [`docs/phase4-review.md`](./phase4-review.md) and
+> **Current v0.5.0 (phase-5 WGSL semantics batch) evidence (2026-12-20):**
+> 1678 Cargo tests passing (1671 unit/integration + 7 passing doc-tests; 0
+> failed; 4 ignored doc-tests; 35 test targets); `src/` is 30 modules and the
+> proof crate is 31 files; a full Rattle `--proved` run exited 0 in 792 s on
+> the 12 GiB VM with a 1,332,712 B proved ELF (SHA-256 `1562b593…`, BuildID
+> `50236b590d90c284`). The smoke ELF is 2,869,808 B (`22360033…`, BuildID
+> `c9592d72…`), from a 100 s stage-1 full rebuild (93 s wgpu_rattle + 3 s
+> smoke). See [`docs/phase5-review.md`](./phase5-review.md) and
 > [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
 
 ---
@@ -324,16 +324,18 @@ backdrop and the `<noscript>` note explains the lab needs JS.
   the Canvas 2D painter. No pre-rendered image, video, sprite sheet or remote
   asset is involved; all geometry, matrices, lighting and shader source are
   generated in `docs/scene.js`.
-- RattleGPU does **not** rasterise, compile WGSL, or run GLSL. The tie-in is
-  architectural, not a claim that this frame is validated: the Rust/Rattle
-  validators gate the CPU-side WebGPU descriptors (texture formats and format
-  features, copy layouts, vertex strides, render-pipeline state, render passes,
-  bind-group resources, pipeline layouts, queries, command state and
-  attachment-overlap identities) — the layer a WebGPU implementation consumes
-  before it rasterises. The WGSL lexer/parser in `src/` is a syntax-only
-  front-end start for that validation core; it is not used by the Render Lab
-  and does not compile or execute this scene's WGSL. WGSL/naga and shader
-  compilation remain explicitly outside the proof slice (§6).
+- RattleGPU does **not** rasterise, compile WGSL to GPU code, or run GLSL. The
+  tie-in is architectural, not a claim that this frame is validated: the
+  Rust/Rattle validators gate the CPU-side WebGPU descriptors (texture formats
+  and format features, copy layouts, vertex strides, render-pipeline state,
+  render passes, bind-group resources, pipeline layouts, queries, command state
+  and attachment-overlap identities) — the layer a WebGPU implementation
+  consumes before it rasterises. The WGSL front end in `src/` (lexer, parser,
+  name resolution / type checking / layout, entry-point interface checks and
+  constant evaluator) is a spec-based analysis layer; it is not used by the
+  Render Lab and does not compile or execute this scene's WGSL. naga IR/code
+  generation and shader compilation remain explicitly outside the proof slice
+  (§6).
 - The scene is a deterministic toy showcase: 24 flat-shaded facets, three
   tilted tori (72×6 segments each), 520 star quads plus two halo quads, a
   projected ground grid, one key light + fill light + fresnel rim.
@@ -705,12 +707,12 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 | Render Lab — layout | no horizontal page overflow at 1440, 1200, 1100, 1000, 900, 820, 800, 770, 768, 760, 700, 600, 480, 390, 360, 320 px; nav fits on one line at 768 px+; stage 1158×622 → 950×511 → 356×267 → 286×215 at 320 px |
 | Interactive checks | preset clicks flip verdicts; editing fields updates live; feature toggle flips `UnalignedBytesPerRow` → accepted; limits override defaults; keyboard tab roving; URL hash restores tab/controls/verdict and scrolls to the lab |
 | Link check | every `github.com/.../blob/main/...` path referenced by the page exists in the repo (at time of writing); `demo.md` is linked via GitHub because Pages may transform `.md` |
-| Phase-4 audit (2026-12-20) | [`docs/phase4-review.md`](./phase4-review.md): `cargo test --locked` → 1420 passed (1416 unit/integration + 4 doc-tests), 0 failed, 4 ignored, 31 targets; 10 new independent probes; `--proved` exit 0 in 524 s with the 635,912 B ELF (`2cf62fe4…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers (the audit's F1). |
-| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU backend (`apple · metal-3`), 60 fps, drawing buffer 1158×622, 0 console/page errors; shows refreshed 1420-test/524 s stats and the live Render Lab. |
+| Phase-5 audit (2026-12-20) | [`docs/phase5-review.md`](./phase5-review.md): `cargo test --locked` → 1678 passed (1671 unit/integration + 7 doc-tests), 0 failed, 4 ignored, 35 targets; 18 new independent probes; it found and the owner fixed two real defects (const-eval operator typing and `@must_use` enforcement), both re-audited to resolution; `--proved` exit 0 in 792 s with the 1,332,712 B ELF (`1562b593…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers. |
+| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU backend (`apple · metal-3`), 60 fps, drawing buffer 1158×622, 0 console/page errors; shows refreshed 1678-test/792 s stats and the live Render Lab. |
 
 The page is fully static. The only browser artifact checked in is
 [`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab at
-60 fps + start of the Validation Lab), recaptured for phase 4 (v0.4).
+60 fps + start of the Validation Lab), recaptured for phase 5 (v0.5.0).
 
 ---
 
@@ -768,6 +770,7 @@ The page is fully static. The only browser artifact checked in is
   per-format table shown above for every scenario; the CLI is not a general
   fuzzer. The JS lab mirrors only the subset listed in §5/§6. Neither replaces
   the Cargo differential suite or an audit (see
+  [`docs/phase5-review.md`](./phase5-review.md),
   [`docs/phase4-review.md`](./phase4-review.md),
   [`docs/phase3-review.md`](./phase3-review.md),
   [`docs/phase2-review.md`](./phase2-review.md),

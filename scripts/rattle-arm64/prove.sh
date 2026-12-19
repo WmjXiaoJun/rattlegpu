@@ -20,10 +20,10 @@
 # Preconditions:
 #   * arm64 macOS, Lima VM `rattle-alpine` running, with bash + coreutils +
 #     qemu-x86_64 installed in the VM (setup printed below if missing);
-#   * the VM has ~8 GiB RAM / 4 CPUs: the current 27-module proof needs an
-#     8 GiB guest (a 6 GiB VM was enough for the earlier 23-module proof but
-#     is no longer proven sufficient; the 19-module next-batch proof was
-#     OOM-killed on the default 2 GiB VM).  prove.sh reads guest MemTotal
+#   * the VM has ~12 GiB RAM / 4 CPUs: the current 30-module proof needs a
+#     12 GiB guest (an 8 GiB VM was enough for the 27-module phase-4 proof
+#     but is no longer proven sufficient; the 19-module next-batch proof was
+#     OOM-killed on the 2 GiB default VM).  prove.sh reads guest MemTotal
 #     before the proof run and exits 2 with resize instructions if it is too
 #     small (it never auto-resizes); `--preflight` runs only the
 #     VM/tool/memory checks;
@@ -57,10 +57,10 @@ release if missing, copies the proved ELF + logs to build/rattle-arm64/proof/.
                 without generating the proof crate or starting a proof run
   -h, --help    show this help
 
-Preflight: the current 27-module proof needs an 8 GiB guest (a 6 GiB VM is no
+Preflight: the current 30-module proof needs a 12 GiB guest (an 8 GiB VM is no
 longer proven sufficient; the 2 GiB default VM was OOM-killed during the theorem
 phase).  prove.sh reads the guest's MemTotal and exits 2 with resize instructions
-if it is below 7,500,000 kB; it never resizes the VM.
+if it is below 11,000,000 kB; it never resizes the VM.
 
 This yields a Rattle memory-safety verdict for the Rust-dialect crate (not
 AnTT functional contracts; tests are excluded).  It is separate from build.sh's
@@ -138,17 +138,17 @@ Set up the VM once on this arm64 Mac (Lima 2.x; this session used Lima 2.3.1 at
 \$HOME/.local/lima/bin/limactl, template:alpine, Alpine 3.24.4 aarch64):
 
   export PATH="\$HOME/.local/lima/bin:\$PATH"
-  limactl create --name $VM --tty=false --cpus=4 --memory=8 --disk=8 \\
+  limactl create --name $VM --tty=false --cpus=4 --memory=12 --disk=8 \\
     --mount="$RATTLE_DIR:w" --mount="$RATTLE_WGPU_ROOT:w" template:alpine
   limactl start $VM --tty=false
   limactl shell $VM -- sudo apk add --no-cache bash coreutils qemu-x86_64
 
 prove.sh needs $RATTLE_DIR visible at the same path inside the VM (the recorded
-VM mounts it writable).  The current 27-module proof needs 8 GiB: if your VM
-already exists with less (e.g. 6 GiB), resize it before the proof run (prove.sh
+VM mounts it writable).  The current 30-module proof needs 12 GiB: if your VM
+already exists with less (e.g. 8 GiB), resize it before the proof run (prove.sh
 checks this and exits 2 with these commands):
 
-  limactl stop $VM; limactl edit $VM --memory 8 --cpus 4; limactl start $VM
+  limactl stop $VM; limactl edit $VM --memory 12 --cpus 4; limactl start $VM
 
 Then re-run: $0
 EOF
@@ -192,17 +192,17 @@ EOF
 fi
 
 # ---------------------------------------------------------------------------
-# Memory preflight: the current 27-module proof needs ~8 GiB of guest RAM.
-# A 6 GiB VM was enough for the earlier 23-module phase-3 proof, but is no
-# longer proven sufficient; the 19-module next-batch proof was OOM-killed on
-# the default 2 GiB VM during the theorem phase (exit 137 after 397 s).  Read
-# the guest's MemTotal and refuse early with the exact remediation; prove.sh
+# Memory preflight: the current 30-module proof needs ~12 GiB of guest RAM.
+# An 8 GiB VM was enough for the 27-module phase-4 proof, but is no longer
+# proven sufficient; the 19-module next-batch proof was OOM-killed on the
+# default 2 GiB VM during the theorem phase (exit 137 after 397 s).  Read the
+# guest's MemTotal and refuse early with the exact remediation; prove.sh
 # never resizes the VM automatically.
-# An 8 GiB VM reports 8,123,708 kB MemTotal after kernel reservations here, so
-# the threshold is 7,500,000 kB (~7.15 GiB): 8 GiB passes, 6 GiB and below fail.
+# A 12 GiB VM reports 12,231,984 kB MemTotal after kernel reservations here, so
+# the threshold is 11,000,000 kB (~10.5 GiB): 12 GiB passes, 8 GiB and below fail.
 # RATTLE_PROOF_MIN_MEM_KB is a test hook (override only to exercise the guard).
 # ---------------------------------------------------------------------------
-MIN_PROOF_MEM_KB="${RATTLE_PROOF_MIN_MEM_KB:-7500000}"
+MIN_PROOF_MEM_KB="${RATTLE_PROOF_MIN_MEM_KB:-11000000}"
 case "$MIN_PROOF_MEM_KB" in
   ''|*[!0-9]*) rattle_die "RATTLE_PROOF_MIN_MEM_KB must be a positive integer (got: $MIN_PROOF_MEM_KB)" ;;
 esac
@@ -216,24 +216,24 @@ if [ "$_guest_mem_kb" -le 0 ]; then
 fi
 _guest_mem_gib=$(awk -v kb="$_guest_mem_kb" 'BEGIN { printf "%.2f", kb / 1048576 }')
 if [ "$_guest_mem_kb" -lt "$MIN_PROOF_MEM_KB" ]; then
-  rattle_warn "VM '$VM' has too little memory for the 27-module Rattle --proved run (guest MemTotal ${_guest_mem_kb} kB ≈ ${_guest_mem_gib} GiB; need ~8 GiB)"
+  rattle_warn "VM '$VM' has too little memory for the 30-module Rattle --proved run (guest MemTotal ${_guest_mem_kb} kB ≈ ${_guest_mem_gib} GiB; need ~12 GiB)"
   cat >&2 <<EOF
 
-  The current 27-module proof needs an 8 GiB guest.  A 6 GiB VM is no longer
+  The current 30-module proof needs a 12 GiB guest.  An 8 GiB VM is no longer
   proven sufficient for it; the 19-module next-batch proof was OOM-killed on
   the default 2 GiB VM during the theorem phase (exit 137 after 397 s).
   prove.sh does NOT resize the VM automatically.
 
-  Resize the VM to 4 CPUs / 8 GiB and retry:
+  Resize the VM to 4 CPUs / 12 GiB and retry:
 
     limactl stop $VM
-    limactl edit $VM --memory 8 --cpus 4
+    limactl edit $VM --memory 12 --cpus 4
     limactl start $VM
 
   (If limactl is not on PATH, use $LIMACTL.  Keep the existing mounts; check with:
    limactl shell $VM -- awk '/^MemTotal:/{print \$2}' /proc/meminfo)
 EOF
-  printf 'FAILED: VM memory preflight: guest MemTotal %s kB < %s kB (need ~8 GiB)\n' "$_guest_mem_kb" "$MIN_PROOF_MEM_KB" >> "$PROOF_SUMMARY" 2>/dev/null || true
+  printf 'FAILED: VM memory preflight: guest MemTotal %s kB < %s kB (need ~12 GiB)\n' "$_guest_mem_kb" "$MIN_PROOF_MEM_KB" >> "$PROOF_SUMMARY" 2>/dev/null || true
   exit 2
 fi
 say "  VM memory preflight: guest MemTotal ${_guest_mem_kb} kB (~${_guest_mem_gib} GiB) >= ${MIN_PROOF_MEM_KB} kB; OK"

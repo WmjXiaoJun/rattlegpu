@@ -9,6 +9,14 @@
 > present. Remaining copy-command orchestration, texture-view validation and
 > bind-group entry/dynamic-offset work is still out of scope.
 >
+> **Phase-5 addendum (2026-12-20):** WGSL semantic validation — type model,
+> layout, name resolution and type checking (`src/wgsl_semantics.rs`),
+> constant evaluation (`src/wgsl_const_eval.rs`), and entry-point interface /
+> binding / inter-stage validation (`src/wgsl_interface.rs`) — is now
+> implemented; see `docs/phase5-review.md`. Full WGSL semantic conformance,
+> uniformity analysis, naga IR/validation and code generation remain out of
+> scope.
+>
 > **Phase-4 addendum (2026-12-20):** mesh/task draws and pipeline resource
 > limits, pass-level query/timestamp state (`src/pass_query.rs`), and the
 > phase-2 start — WGSL lexer + numeric literal parsing (`src/wgsl_lexer.rs`)

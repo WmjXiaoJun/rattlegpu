@@ -66,7 +66,7 @@ host; Rattle does not use Cargo and never depends on upstream wgpu.
 Status: implemented in Rust-dialect Rattle source, compiled natively on arm64
 macOS and checked by the full Rattle `--proved` pipeline (Rust-dialect memory
 safety verdict for the modules + smoke main). The Cargo differential/oracle
-suite has 1420 passing tests (plus 4 ignored doc-tests); the latest phase-4 proof
+suite has 1678 passing tests (plus 4 ignored doc-tests); the latest phase-5 proof
 run is recorded in docs/local-rattle-arm64.md. Functional contracts in
 AnTT are designed but not yet checked; see `docs/verification-plan.md`,
 `docs/local-rattle-arm64.md`, and `docs/phase1-batch2-review.md`.
@@ -106,7 +106,12 @@ phase 2 with a full WGSL lexer (`src/wgsl_lexer.rs`) and a syntax-only
 recursive-descent parser/AST (`src/wgsl_parser.rs`), and finishes the
 phase-3 loose ends: mesh/task draws, pass-level query/timestamp state
 (`src/pass_query.rs`), and pipeline resource limits
-(`src/pipeline_limits.rs`). See `docs/phase4-review.md`. Still to port below.
+(`src/pipeline_limits.rs`). See `docs/phase4-review.md`. The next batch
+(v0.5) adds WGSL semantic validation: a type system/layout + name resolution
++ type checker (`src/wgsl_semantics.rs`), constant evaluation
+(`src/wgsl_const_eval.rs`), and entry-point interface/binding/inter-stage
+validation (`src/wgsl_interface.rs`); see `docs/phase5-review.md`. Still to
+port below.
 
 Port the rest of the host-independent types, keeping the same error enums and
 ordering:

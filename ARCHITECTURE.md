@@ -67,7 +67,10 @@ memory safety of safe code.
 | `src/pass_query.rs` | `wgpu-core/src/command/render.rs`, `command/compute.rs`, `command/pass.rs` | per-pass query state: active occlusion/pipeline-statistics queries, used-query tracking, timestamps |
 | `src/pipeline_limits.rs` | `wgpu-core/src/device/resource.rs` (`create_render_pipeline_or_error_inner` ~5274-5306) | bind-groups-plus-vertex-buffers and per-stage buffer/acceleration resource limits |
 | `src/wgsl_lexer.rs` | `naga/src/front/wgsl/parse/lexer.rs`, `number.rs` | full WGSL tokenizer, spans, keywords/reserved words, numeric literal parsing (f16/f32/f64/i32/u32/i64/u64) |
-| `src/wgsl_parser.rs` | `naga/src/front/wgsl/parse/{ast,mod,conv}.rs` | recursive-descent WGSL parser + AST for the supported syntax subset (syntax only; no type checking/naga IR) |
+| `src/wgsl_parser.rs` | `naga/src/front/wgsl/parse/{ast,mod,conv}.rs` | recursive-descent WGSL parser + AST for the supported syntax subset |
+| `src/wgsl_const_eval.rs` | WGSL constant-expression rules / naga const-eval | constant evaluation for const/override expressions, array lengths, workgroup sizes and value-returning pure builtins |
+| `src/wgsl_semantics.rs` | naga semantic validation / WGSL spec | WGSL type model, type resolution, layout, name resolution and type checking for the supported subset |
+| `src/wgsl_interface.rs` | WGSL §13 entry-point interface rules / naga validation | entry-point stage IO, builtins, locations, interpolation, inter-stage matching, workgroup sizes, resource bindings and limits |
 | `src/tests.rs` | — | oracle-free tests compiled by both Cargo and Rattle |
 
 `src/lib.rs` is the crate root. There is no dependency on an external crate in
@@ -266,7 +269,13 @@ binding size.
 * **Phase-2 start**: a full WGSL lexer with numeric literal parsing
   (`src/wgsl_lexer.rs`) and a syntax-only recursive-descent WGSL parser with
   spans and AST (`src/wgsl_parser.rs`) for real vertex/fragment/compute
-  shaders; type checking, the naga IR and backends remain future work.
+  shaders.
+* **WGSL semantic validation (v0.5)**: a type system, layout calculation,
+  name resolution and type checker (`src/wgsl_semantics.rs`), a constant
+  evaluator for const/override expressions, array sizes and workgroup sizes
+  (`src/wgsl_const_eval.rs`), and entry-point interface / builtin / binding /
+  inter-stage validation (`src/wgsl_interface.rs`). naga IR, full WGSL
+  validation and backends remain future work.
 * **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/scene.js`): a
   16-scenario Rust CLI, an offline browser Validation Lab, and a live
   WebGPU→WebGL2→Canvas2D Render Lab drawing a 3D crystal.

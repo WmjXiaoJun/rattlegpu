@@ -6,6 +6,10 @@
 > `tests/sampler_tests.rs`; see `docs/phase1-review.md`. The phase-0 gap notes
 > below for those APIs are superseded.
 >
+> **Phase-5 addendum (2026-12-20):** WGSL semantics, interface and const-eval
+> tests live in `tests/wgsl_semantics_tests.rs`, `tests/wgsl_interface_tests.rs`
+> and `tests/wgsl_const_eval_tests.rs`.
+>
 > **Phase-4 addendum (2026-12-20):** WGSL lexer/parser and pass-query/pipeline
 > limit tests live in `tests/wgsl_lexer_tests.rs`, `tests/wgsl_parser_tests.rs`,
 > `tests/pass_query_tests.rs`, `tests/pipeline_limits_tests.rs`, extended
