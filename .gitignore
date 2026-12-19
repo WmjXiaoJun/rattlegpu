@@ -1,0 +1,7 @@
+/target/
+/build/
+/bazel-*
+.DS_Store
+*.swp
+*.swo
+/MODULE.bazel.lock

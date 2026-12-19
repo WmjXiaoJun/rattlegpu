@@ -1,0 +1,21 @@
+name: cargo-shadow-tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.88.0"
+      - name: Run the Cargo shadow suite
+        run: cargo test --locked
+      - name: Check the Rattle preflight script syntax
+        run: bash -n scripts/check-rattle.sh

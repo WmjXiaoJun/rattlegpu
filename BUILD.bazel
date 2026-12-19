@@ -1,0 +1,76 @@
+# Copyright the wgpu_rattle authors.
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Rattle build for the wgpu validation-core port.
+#
+# This crate lives in its own Bazel module (MODULE.bazel) and depends on a
+# sibling Rattle checkout. Therefore the rules and the standard library are
+# addressed as `@rattle//...`, exactly as Rattle's own `tests/outside` example
+# does.
+#
+# What the rules derive for us (upstream: rattle/bazel/rules.bzl):
+#
+#   * `rattle_library(name = "wgpu_rattle")` takes `src/lib.rs` and every file
+#     under `src/` as the crate. The crate's identifier in Rattle (and in
+#     generated AnTT names such as Rattle.wgpu_rattle...) is the *target name*,
+#     not the Cargo package name `wgpu-rattle` (Cargo.toml is only used by the
+#     `cargo test` shadow suite and is invisible to Rattle).
+#   * `deps = ["@rattle//library/std"]`: a `.rs` crate root that depends on
+#     `std` makes the names `core` and `alloc` resolve to `std` too. The
+#     `rattle_library` macro adds `@rattle//library/core` by default
+#     (`uses_core = True`), so passing std is enough.
+#   * No `axioms`, `processor`, `logic`, `const_eval`, `crate_edition`,
+#     `crate_features`, `test_deps` or `unproved*` attributes are needed:
+#       - the crate has no `.rt`/AnTT specs or proofs yet (`specs/` and
+#         `proofs/` are empty; a `.rs` file may not contain contracts);
+#       - it calls no foreign code and runs no `asm fn`;
+#       - `.rs` files default to edition 2024 and use no `cfg` features;
+#       - its constants are simple scalar/own-type expressions (no library
+#         `const fn` calls, no `thread_local!`), so `const_eval` is not needed.
+#     Add the matching attributes if that changes; in particular, if the crate
+#     later sets `axioms` or `processor`, the `rattle_test` rule has to state
+#     the same values (rules.bzl's rattle_test docstring: "It needs the
+#     crate's `processor` and `axioms` too").
+#
+# What the targets do:
+#
+#   bazel build //:wgpu_rattle
+#       Compiles and *proves* the crate and its dependencies: Rattle's Rust
+#       dialect gives the memory-safety verdict. Building this library also
+#       builds and proves the generated `wgpu_rattle.tests` library, which
+#       contains the `#[test]` items reachable from `src/lib.rs` (via
+#       `#[cfg(test)] mod tests;`).
+#
+#   bazel test //:wgpu_rattle_test
+#       Runs those in-crate `#[test]` functions, one process each, through
+#       Rattle's harness (rattle/bazel/run_tests.sh). It builds the crate and
+#       the harness and proves them first.
+#
+#   bazel build --output_groups=code //:wgpu_rattle
+#       Code only: no proof is checked and Rattle makes no guarantee about the
+#       result (rules.bzl header; docs/GUIDE.md "Skipping proofs").
+#
+# The Cargo integration tests under `tests/*.rs` are deliberately not built
+# here. They use the crates.io `wgpu-types` 31.0.1 dev-dependency as a
+# differential oracle, and Rattle has no package manager and cannot import
+# crates.io crates. `src/tests.rs` is the self-contained subset that Rattle
+# runs; see docs/rattle-port-guide.md.
+
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The Rattle library crate: target name = Rattle crate identifier,
+# root = src/lib.rs (the default `_root("src/lib", ...)` lookup).
+rattle_library(
+    name = "wgpu_rattle",
+    deps = ["@rattle//library/std"],
+)
+
+# Runs the crate's `#[test]` items `#[cfg(test)] mod tests;` pulls in from
+# `src/tests.rs`. `size` and the target name follow upstream's examples
+# (`tests/runner/stack/BUILD.bazel`: crate `stack` -> test `stack_test`).
+rattle_test(
+    name = "wgpu_rattle_test",
+    size = "small",
+    crate = ":wgpu_rattle",
+)

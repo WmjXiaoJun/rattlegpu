@@ -1,0 +1,27 @@
+# Copyright the wgpu_rattle authors.
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Bazel options for the `wgpu_rattle` module (the Rattle build).
+#
+# Bazel reads only the root module's .bazelrc, so Rattle's own
+# ../rattle/rattle/.bazelrc does not apply here. The options below are the
+# ones that matter for a plain crate; Rattle's rust-toolchain options are for
+# building the compiler and its AnTT dependencies, which a port crate does not
+# need (the compiler is the prebuilt ../rattle/rattle/build/rattle).
+#
+# Rattle is a local-path Bazel module (see MODULE.bazel). A checkout in a
+# non-default place can be selected without editing MODULE.bazel through
+# scripts/check-rattle.sh, or locally with a line such as
+#   build --override_module=rattle=/abs/path/to/rattle/rattle
+# in user.bazelrc (below).
+
+build --incompatible_strict_action_env
+build --sandbox_default_allow_network=false
+build --keep_going
+
+test --test_output=errors
+test --test_timeout=600,1800,10800,10800
+
+# Machine-specific options. Missing file is ignored (try-import).
+try-import %workspace%/user.bazelrc

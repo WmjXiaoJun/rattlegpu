@@ -1,0 +1,42 @@
+# Copyright the wgpu_rattle authors.
+#
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Bazel module for `wgpu_rattle`, the Rattle port of the host-independent
+# validation core of wgpu.
+#
+# This file is for the Rattle build only. The Cargo manifest (`Cargo.toml`) is
+# a development convenience for the differential shadow suite and is not read
+# by Rattle: Rattle has no package manager and takes a crate's name and its
+# dependencies from its Bazel rule (see BUILD.bazel).
+
+module(
+    name = "wgpu_rattle",
+    version = "0.1.0",
+)
+
+# Rattle is not published to any Bazel registry (its README lists "no package
+# registry" among the open questions), so use a local checkout, exactly as
+# Rattle's own `tests/outside/MODULE.bazel` does. `bazel_dep` needs no version
+# because `local_path_override` supplies the module.
+bazel_dep(name = "rattle")
+
+# The path is Rattle's *Bazel module root*: the directory that contains
+# Rattle's MODULE.bazel, bazel/rules.bzl, library/, bazel/, and build/rattle.
+#
+# In a full clone of https://github.com/anthropics/rattle at ../rattle (the
+# layout the Rattle README's bootstrap instructions expect: the repo root has
+# `rattle/`, `antt/` and `x86-model/` side by side), that module root is
+# ../rattle/rattle. `scripts/check-rattle.sh` detects both that layout and a
+# checkout whose module root is ../rattle itself, and passes
+# --override_module=rattle=<abs path> to Bazel.
+#
+# To point at a Rattle checkout somewhere else, either
+#   * run through scripts/check-rattle.sh with RATTLE_DIR=/abs/path/to/rattle
+#     (it passes --override_module=rattle=/abs/path/to/rattle/rattle), or
+#   * edit the path below, or
+#   * create a symlink so that ../rattle/rattle resolves to the module root.
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

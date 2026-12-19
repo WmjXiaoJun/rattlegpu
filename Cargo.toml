@@ -1,0 +1,15 @@
+[package]
+name = "wgpu-rattle"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A Rattle rewrite of the host-independent validation core of wgpu"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dev-dependencies]
+# Upstream is used only as a differential-test oracle; the Rattle port does not depend on it.
+wgpu-types = "31.0.1"
