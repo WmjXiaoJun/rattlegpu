@@ -30,17 +30,17 @@ Reviewed snapshot (phase-4 batch; `src/` changed only by the parser landing — 
 | `tests/command_tests.rs` (extended) | 144840 | 4387 | `e9956c08242e7f4b` |
 | `tests/phase4_audit.rs` (new, auditor) | 88530 | 2343 | `d89db70a9accd640` |
 | `tests/wgsl_parser_tests.rs` (new) | 103780 | 2768 | `d753713473dd42f0` |
-| `README.md` (v1.3 refresh) | 73183 | 467 | `3ce75e70917047bf` |
-| `README.zh-CN.md` (v1.3 refresh) | 66370 | 465 | `ee9b29febd0ffa0e` |
-| `docs/index.html` (v1.3 refresh) | 77624 | 1015 | `003ef6eaa870ccf3` |
-| `docs/screenshot.png` (v1.3 refresh) | 958429 | — | `37db0f39a9313314` |
-| `docs/local-rattle-arm64.md` (v1.3 refresh) | 96496 | 1344 | `258884466132b0dc` |
+| `README.md` (v0.4 refresh) | 73183 | 467 | `3ce75e70917047bf` |
+| `README.zh-CN.md` (v0.4 refresh) | 66370 | 465 | `ee9b29febd0ffa0e` |
+| `docs/index.html` (v0.4 refresh) | 77624 | 1015 | `003ef6eaa870ccf3` |
+| `docs/screenshot.png` (v0.4 refresh) | 958429 | — | `37db0f39a9313314` |
+| `docs/local-rattle-arm64.md` (v0.4 refresh) | 96496 | 1344 | `258884466132b0dc` |
 | `src/` tree hash | — | 29 `.rs` = 27 modules + `lib.rs` + `tests.rs` | `e1c19ce7f8bcf838…` |
 
 The parser landed at 02:34–02:35 while this review was in flight; the hashes above are the
 final, stable state (source tree `e1c19ce7…`), which is also the tree the fresh stage-1
 build and proof run used. `tests/phase4_audit.rs` grew from 7 to 10 tests when the
-parser landed (three parser-probe tests appended). Docs were refreshed to the v1.3
+parser landed (three parser-probe tests appended). Docs were refreshed to the v0.4
 phase-4 snapshot at 02:46–02:50; the table's doc rows and §8 are the final audit of
 that refreshed set.
 
@@ -94,7 +94,7 @@ that refreshed set.
   English (only 8 CJK chars: the 「简体中文」 link label) and `README.zh-CN.md` a
   complete Chinese translation (8 646 CJK chars); 467/465 lines, 142/143 links each,
   **0 broken relative links**; cross-links in both directions; both state the same
-  v1.3 facts (27 modules, 1 420 tests = 1 416 unit/integration + 4 doc-tests, 524 s,
+  v0.4 facts (27 modules, 1 420 tests = 1 416 unit/integration + 4 doc-tests, 524 s,
   635,912 B, `2cf62fe4…`) consistent with the fresh proof; index + recaptured
   screenshot + local-rattle/demo/ARCHITECTURE etc. refreshed (F1 resolved, §8).
 * **Rattle evidence (phase 4):** stage-1 full build **66 s**; smoke ELF **1 197 512 B**,
@@ -104,7 +104,7 @@ that refreshed set.
   proof `SHA256SUMS` 111/111 OK; proof crate 28 files/tree `d0b05ec6…` regenerated
   byte-identically. **Partial reachability caveat F9** (mesh/task + most pass-query
   commands theorem-only, not executed by qemu).
-* **Docs state (F1):** RESOLVED — docs refreshed to v1.3 and re-audited: `README.md` English default (8 CJK chars = 简体中文 link only), `README.zh-CN.md` full Chinese (8 646 CJK), 142 / 143 links all resolve, cross-links both ways; stats match the fresh proof (27 modules, 1420 passed = 1416 unit/integration + 4 doc-tests, 524 s, 635,912 B, `2cf62fe4…`); index + recaptured screenshot + local-rattle + demo + ARCHITECTURE etc. refreshed; old numbers only as labelled history (§8).
+* **Docs state (F1):** RESOLVED — docs refreshed to v0.4 and re-audited: `README.md` English default (8 CJK chars = 简体中文 link only), `README.zh-CN.md` full Chinese (8 646 CJK), 142 / 143 links all resolve, cross-links both ways; stats match the fresh proof (27 modules, 1420 passed = 1416 unit/integration + 4 doc-tests, 524 s, 635,912 B, `2cf62fe4…`); index + recaptured screenshot + local-rattle + demo + ARCHITECTURE etc. refreshed; old numbers only as labelled history (§8).
 
 ---
 
@@ -299,7 +299,7 @@ final file (02:34:50) has 63 passing tests and no warning; the final `cargo test
 ## 8. READMEs and refreshed docs — clean English default + complete Chinese, cross-linked (F1 resolved)
 
 The docs were first rewritten English-default / full-Chinese while still describing
-the v1.2 phase-3 snapshot; after the phase-4 proof the owner refreshed all docs
+the v0.3 phase-3 snapshot; after the phase-4 proof the owner refreshed all docs
 (02:46–02:50) and this is the final audit of the refreshed set (§10 F1).
 
 * `README.md` (73 183 B, 467 lines, `3ce75e70…`): English default. **Only 8 CJK
@@ -309,7 +309,7 @@ the v1.2 phase-3 snapshot; after the phase-4 proof the owner refreshed all docs
 * `README.zh-CN.md` (66 370 B, 465 lines, `ee9b29fe…`): complete Chinese translation
   (8 646 CJK chars); **143 links, 0 broken relative links**; links back to
   `README.md` at top and bottom ("English README").
-* Both state the same v1.3 facts (checked against the fresh artifacts, §11): **27
+* Both state the same v0.4 facts (checked against the fresh artifacts, §11): **27
   modules** / 29 `src/*.rs`; `cargo test --locked` **1420 passed / 0 failed / 4
   ignored** = **1,416 unit/integration across 31 targets + 4 passing doc-tests**
   (`wgsl_lexer` 3, `wgsl_parser` 1); test-mix table sums to 1420 (14 + 69 + 1,265 +
@@ -328,14 +328,14 @@ the v1.2 phase-3 snapshot; after the phase-4 proof the owner refreshed all docs
   generation remain ❌; "Explicitly not included" now says only the front-end start
   exists (no more "No WGSL lexer, parser"); the pass-query / mesh / pipeline-limit
   additions are listed; old 1,188 / 383,480 / `e916271e…` / 23-module numbers appear
-  only in clearly labelled history ("Earlier releases", "Release history", v1.2…);
-  the current-release claims are the v1.3 ones. No stale current claim, wrong count
+  only in clearly labelled history ("Earlier releases", "Release history", v0.3…);
+  the current-release claims are the v0.4 ones. No stale current claim, wrong count
   or broken link found.
 * `docs/index.html` (77 624 B, 1 015 lines, `003ef6ea…`): stats updated (1420, 524,
   635,912, `2cf62fe4…`, 27 modules, 16 demo scenarios, 118 formats); no old
   1,188 / 383,480 / `e916271e` strings; 67 `href`/`src` refs, 3 local refs all exist.
   `docs/screenshot.png` (958 429 B, 1440×2600, `37db0f39…`) was recaptured; the
-  reviewer viewed it: header shows **v1.3**, **1420** Cargo tests, **524 s / 635,912
+  reviewer viewed it: header shows **v0.4**, **1420** Cargo tests, **524 s / 635,912
   B / 2cf62fe4…**, 0 failed tests and the live Render Lab scene.
 * `docs/local-rattle-arm64.md` (96 496 B, 1 344 lines, `25888446…`): current phase-4
   proof record (524 s, 635,912 B, `2cf62fe4…`, 28 files, 226 symbols, 111/111),
@@ -345,7 +345,7 @@ the v1.2 phase-3 snapshot; after the phase-4 proof the owner refreshed all docs
   `docs/verification-plan.md` (15 403 B, `bdde1c3b…`, 524 s / 635,912 B /
   `2cf62fe4…`); `docs/porting-roadmap.md`, `docs/rattle-port-guide.md`,
   `docs/upstream-semantics.md`, `docs/upstream-test-vectors.md` refreshed 02:46
-  (no stale 1,188 / 383,480 / `e916271e` current claims); `Cargo.toml` **1.3.0**
+  (no stale 1,188 / 383,480 / `e916271e` current claims); `Cargo.toml` **0.4.0**
   (`711a7f92…`); `scripts/rattle-arm64/prove.sh` `d3858a36…` (threshold now
   `7,500,000` kB, matching docs).
 ---
@@ -384,15 +384,15 @@ No functional code defect (accept/reject, ordering or payload) was found in the
 audited phase-4 slices. The items below are gaps, documented deviations/port-only
 choices or doc-state.
 
-### F1 — RESOLVED (doc state): docs refreshed to v1.3; clean English default + complete Chinese, links and stats verified
+### F1 — RESOLVED (doc state): docs refreshed to v0.4; clean English default + complete Chinese, links and stats verified
 
 At 02:25–02:35 the READMEs were the clean-English / complete-Chinese rewrite of the
-v1.2 phase-3 snapshot (23 modules, 1,188 tests, 400 s, 383,480 B) and did not
+v0.3 phase-3 snapshot (23 modules, 1,188 tests, 400 s, 383,480 B) and did not
 mention the phase-4 modules; the reviewer recorded this as F1. The owner refreshed
 `README.md`, `README.zh-CN.md`, `docs/index.html`, `docs/screenshot.png`,
 `docs/demo.md`, `docs/local-rattle-arm64.md`, `ARCHITECTURE.md`,
 `docs/porting-roadmap.md`, `docs/rattle-port-guide.md`, `docs/upstream-*.md` and
-`docs/verification-plan.md` at 02:36–02:50 (`Cargo.toml` 1.3.0; `prove.sh` 8 GiB
+`docs/verification-plan.md` at 02:36–02:50 (`Cargo.toml` 0.4.0; `prove.sh` 8 GiB
 guard). Re-audit of the refreshed docs (§8): **language separation holds**
 (`README.md` has 8 CJK chars = the 简体中文 link labels only; `README.zh-CN.md` is
 complete Chinese, 8 646 CJK chars); **cross-links both ways**; **142 / 143 links, 0
@@ -402,7 +402,7 @@ broken relative links**; **stats consistent with the fresh proof** (27 modules,
 the audit table lists seven reports including phase 4; the boundary table and "not
 included" sections now describe the WGSL lexer/parser as a syntax-only front-end
 start; old numbers occur only as labelled history. `docs/index.html` and the
-recaptured screenshot were reviewed (v1.3, 1420, 524 s, 635,912 B). **No stale
+recaptured screenshot were reviewed (v0.4, 1420, 524 s, 635,912 B). **No stale
 current-release claim or broken link found — F1 closed.**
 
 ### F2 — CLOSED (phase-3 F3): pass-query state machine now produces AlreadyStarted / AlreadyStopped / MissingEnd
@@ -486,7 +486,7 @@ highest-bit calculation and the payload exactly. The only port-only behaviour is
 
 Final docs: language separation/default English holds (`README.md` 8 CJK chars =
 简体中文 link labels only; `README.zh-CN.md` 8 646 CJK chars, complete Chinese);
-142 / 143 links, 0 broken relative links; cross-links both ways; current v1.3 stats
+142 / 143 links, 0 broken relative links; cross-links both ways; current v0.4 stats
 match the fresh proof (27 modules, 1 420 tests = 1 416 unit/integration across 31
 targets + 4 doc-tests, 4 ignored, 524 s, 635,912 B, `2cf62fe4…`); old numbers only as
 labelled history; `docs/index.html`, recaptured screenshot, `local-rattle-arm64.md`,
@@ -650,7 +650,7 @@ shasum -a 256 build/rattle-arm64/proof/proof_wgpu.bin
 * Lexer deviations from the naga pin (hex f16, >128-bit hex mantissa, error model,
   keyword classification, Unicode 13 tables) are documented (F4).
 * `pass_query` / `pipeline_limits` / mesh port choices and totalizations (F5/F6).
-* Docs: F1 resolved — the docs were refreshed to v1.3 and re-audited (§8). Residual:
+* Docs: F1 resolved — the docs were refreshed to v0.4 and re-audited (§8). Residual:
   they describe the proof's partial reachability caveat (F9), and the lexer/parser
   evidence is representative upstream vectors + probes, not an exhaustive naga
   differential (F8).

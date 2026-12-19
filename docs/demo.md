@@ -29,7 +29,7 @@ resource. The only files the site loads are the four local assets next to
 
 Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages enabled from `main` / `docs`; HTTP 200).
 
-> **Current v1.3 (phase-4 WGSL batch) evidence (2026-12-20):** 1420 Cargo
+> **Current v0.4 (phase-4 WGSL batch) evidence (2026-12-20):** 1420 Cargo
 > tests passing (1416 unit/integration + 4 passing doc-tests; 0 failed; 4
 > ignored doc-tests; 31 test targets); `src/` is 27 modules and the proof crate
 > is 28 files; a full Rattle `--proved` run exited 0 in 524 s on the 8 GiB VM
@@ -710,7 +710,7 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 
 The page is fully static. The only browser artifact checked in is
 [`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab at
-60 fps + start of the Validation Lab), recaptured for phase 4 (v1.3).
+60 fps + start of the Validation Lab), recaptured for phase 4 (v0.4).
 
 ---
 

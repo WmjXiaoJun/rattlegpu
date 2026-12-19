@@ -293,7 +293,7 @@ wireframe, reset; resize/DPR; visibility pause; device-lost/fallback retry chain
   **0 broken local links**; README.md (16 960 B) has 69 links, 0 missing
   (`docs/phase2-review.md` now exists); `docs/local-rattle-arm64.md` 34/34 links
   resolve. README.md/zh-CN both link `docs/scene.js` and the Render Lab; zh-CN is the
-  full v1.1 translation (968 tests, 19 modules, 360 896 B / `6cdac30d…`, 292 s, 100
+  full v0.2 translation (968 tests, 19 modules, 360 896 B / `6cdac30d…`, 292 s, 100
   symbols).
 * Screenshot `docs/screenshot.png` (957 267 B, 1440×2600, sha `4216d88d…`, 01:32:12)
   inspected **after refresh**: Render Lab shows `WebGPU · 60 fps · 1158 × 622`, the
@@ -305,11 +305,11 @@ wireframe, reset; resize/DPR; visibility pause; device-lost/fallback retry chain
   clearly stated on the page and in docs: Render Lab is a browser rasteriser demo,
   not part of the Rattle proof.
 
-`README.zh-CN.md` (refreshed 01:32) is the full v1.1 Chinese translation aligned with
+`README.zh-CN.md` (refreshed 01:32) is the full v0.2 Chinese translation aligned with
 the English README: 19-module table (adds `pass`, `bind_group_resource`,
 `format_features`), 968-test table, proof section (100 symbols, 292 s / 360 896 B /
 `6cdac30d…`, 20-file proof crate), Render Lab section, quick start, boundaries, docs
-index, and the v1.1 vs v1.0.0 history. (The 01:16 version read during the audit was
+index, and the v0.2 vs v0.1.0 history. (The 01:16 version read during the audit was
 still the 619-test / 16-module text with a "下一批（在研）" section; it was refreshed
 after the proof, F1.)
 
@@ -361,7 +361,7 @@ batch. The items below are gaps, documented port-only choices or doc-state.
 * Refreshed and verified against the next-batch proof: `README.md` and
   `docs/verification-plan.md` (01:29), `docs/porting-roadmap.md` (01:24),
   `README.zh-CN.md` (01:32: 968 tests, 19 modules, 360 896 B, `6cdac30d…`, 292 s,
-  100 symbols, v1.1 vs v1.0.0 history; 125/125 links resolve), `docs/index.html`
+  100 symbols, v0.2 vs v0.1.0 history; 125/125 links resolve), `docs/index.html`
   (01:31; 75 unique ids, 37/37 demo + 13/13 scene targets, 9/9 anchors, local assets
   only), `docs/demo.md` (01:31; 16 links OK), `docs/demo.css` (01:31),
   `docs/screenshot.png` (01:32; inspected: 968 / 292 s / 360,896 B / `6cdac30d…` +
