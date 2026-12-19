@@ -60,6 +60,10 @@ memory safety of safe code.
 | `src/pass.rs` | `wgpu-core/src/command/render.rs` (`begin_render_pass_inner`, `RenderPassInfo::start`) | render-pass attachment format/sample/extent/resolve/load-store/depth-stencil/multiview validation |
 | `src/bind_group_resource.rs` | `wgpu-core/src/device/resource.rs` (`create_bind_group_inner`, binding helpers) | bind-group entries vs layout declarations, buffer/sampler/texture/array resources, dynamic binding data |
 | `src/format_features.rs` | `wgpu-types/src/texture/format.rs` (`sample_type`, `guaranteed_format_features`) | format sample types and guaranteed feature tables with port-local toggles |
+| `src/pipeline_layout.rs` | `wgpu-core/src/device/resource.rs` (`create_pipeline_layout_impl`) | pipeline-layout group/immediate checks and merged binding-count validation |
+| `src/query.rs` | `wgpu-core/src/command/query.rs`, `command/mod.rs` (`validate_pass_timestamp_writes`), `device/resource.rs` (`create_query_set_inner`) | query set descriptors, query use/type, timestamp writes, query resolve |
+| `src/command.rs` | `wgpu-core/src/command/render.rs`, `command/compute.rs` | vertex/index binding, draw, indirect draws, dispatch and indirect dispatch checks |
+| `src/attachment_overlap.rs` | `wgpu-core/src/command/render.rs` (`check_attachment_overlap`) | color/resolve subresource-overlap validation from caller-supplied identities |
 | `src/tests.rs` | — | oracle-free tests compiled by both Cargo and Rattle |
 
 `src/lib.rs` is the crate root. There is no dependency on an external crate in
@@ -248,14 +252,19 @@ binding size.
   compatibility, dynamic binding info and late-sized bindings.
 * **Format features** (`src/format_features.rs`, next batch): `sample_type`
   and `guaranteed_format_features` for all 118 format values.
+* **Phase-3 batch**: pipeline-layout validation (`src/pipeline_layout.rs`),
+  query sets/timestamps/resolves (`src/query.rs`), command-state checks for
+  vertex/index buffers, draws, indirect draws and dispatches (`src/command.rs`),
+  and the attachment-overlap helper (`src/attachment_overlap.rs`).
 * **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/scene.js`): a
   16-scenario Rust CLI, an offline browser Validation Lab, and a live
   WebGPU→WebGL2→Canvas2D Render Lab drawing a 3D crystal.
 
 `docs/phase1-review.md`, `docs/phase1-batch2-review.md`,
-`docs/phase1-final-review.md`, and `docs/phase2-review.md` record the
-independent audits and remaining scope gaps (shader modules/interfaces,
-naga, full command encoding/resource tracking, GPU backends, etc.).
+`docs/phase1-final-review.md`, `docs/phase2-review.md`, and
+`docs/phase3-review.md` record the independent audits and remaining scope
+gaps (shader modules/interfaces, naga, full encoder/resource state tracking,
+GPU backends, etc.).
 
 ## Build systems
 

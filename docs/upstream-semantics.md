@@ -9,6 +9,14 @@
 > present. Remaining copy-command orchestration, texture-view validation and
 > bind-group entry/dynamic-offset work is still out of scope.
 >
+> **Phase-3 addendum (2026-12-20):** pipeline-layout validation
+> (`src/pipeline_layout.rs`), query set/timestamp/query-resolve validation
+> (`src/query.rs`), command-state checks for vertex/index buffers, draws,
+> indirect draws and dispatches (`src/command.rs`), and the subresource
+> attachment-overlap helper (`src/attachment_overlap.rs`) are now
+> implemented; see `docs/phase3-review.md`. Full encoder/resource tracking,
+> shader interface/naga and GPU backends remain out of scope.
+>
 > **Next-batch addendum (2026-12-20):** render-pass attachment validation
 > (`src/pass.rs`), bind-group resource-entry validation
 > (`src/bind_group_resource.rs`), and format `sample_type` /

@@ -18,20 +18,21 @@ Linux) inside an arm64 Alpine Linux VM under `qemu-x86_64`.
 >    prebuilt full Rattle distribution (upstream `3237c149…`) ran
 >    `rattle-run --proved` (bodies + theorem + verdict) on a single-crate copy of `src/` +
 >    the smoke main: **exit 0**, a Rust-dialect **memory-safety verdict**, and a proved
->    x86-64 ELF `proof_wgpu.bin` (**360 896 bytes, SHA-256 `6cdac30d…`**, exit 0 under qemu).
+>    x86-64 ELF `proof_wgpu.bin` (**383 480 bytes, SHA-256 `e916271e…`**, exit 0 under qemu).
 >    This is **not** AnTT functional contracts; `src/tests.rs` and the Cargo tests are excluded.
 >
-> **Snapshot: next batch (current, 2026-12-20 ~01:00–01:29).** `src/` tree hash `1fdd16bd…`
-> — 21 `.rs` files (19 modules + `lib.rs` + `tests.rs`); `tools/rattle-smoke/src` `b4667d04…`
-> (552 lines / 17 051 B; next-batch entry points); proof crate **20 `.rs` files**
-> (19 modules + `main.rs`, 18 825 B), tree hash `3bc43ad2…`; proved ELF 360 896 B, SHA-256
-> `6cdac30d…`. **Historical:** final-batch (`d6ce51c7…`, 295 592 B, 336 s; proof crate
-> `e9a15f6a…`, 17 files) recorded in `proof/final-batch/`; final-batch-first (`1187e90b…`,
-> 264 976 B, 386 s; `e472ec6f…`) in `proof/final-batch-first/`; batch-2 extended smoke
-> (`0b230298…`, 247 768 B, 259 s; `112400f2…`) in `proof/batch-2/`; batch-2-first
-> (`77043f08…`, 234 248 B, 260 s; `61c5dd46…`) in `proof/batch-2-first/`; phase 1
-> (`229b0083…`, 230 152 B, 12-file proof crate, 3m14/3m12/3m36) in `proof/phase-1/` +
-> `proof/lead-manual/`. Do not quote them as current.
+> **Snapshot: phase-3 batch (current, 2026-12-20 ~01:48–02:04).** `src/` tree hash `a77dc59b…`
+> — 25 `.rs` files (23 modules + `lib.rs` + `tests.rs`); `tools/rattle-smoke/src` `fc070fd5…`
+> (598 lines / 18 890 B; phase-3 entry points); proof crate **24 `.rs` files**
+> (23 modules + `main.rs`, 20 725 B), tree hash `3bb27cb8…`; proved ELF 383 480 B, SHA-256
+> `e916271e…`. **Historical:** next-batch (`6cdac30d…`, 360 896 B, 292 s; proof crate
+> `3bc43ad2…`, 20 files) in `proof/next-batch/`; final-batch (`d6ce51c7…`, 295 592 B,
+> 336 s; proof crate `e9a15f6a…`, 17 files) in `proof/final-batch/`; final-batch-first
+> (`1187e90b…`, 264 976 B, 386 s; `e472ec6f…`) in `proof/final-batch-first/`; batch-2
+> extended smoke (`0b230298…`, 247 768 B, 259 s; `112400f2…`) in `proof/batch-2/`;
+> batch-2-first (`77043f08…`, 234 248 B, 260 s; `61c5dd46…`) in `proof/batch-2-first/`;
+> phase 1 (`229b0083…`, 230 152 B, 12-file proof crate, 3m14/3m12/3m36) in
+> `proof/phase-1/` + `proof/lead-manual/`. Do not quote them as current.
 >
 > See [What this establishes](#what-this-establishes),
 > [Full Rattle proved verdict](#full-rattle-proved-verdict), and
@@ -72,7 +73,7 @@ source scripts/rattle-arm64/env.sh # optional: RATTLE_DIR, RATTLE_WS, RATTLE_BIN
   the pinned full-rattle release on first use, writes `$RATTLE_DIR/local/proof-wgpu`, and
   copies the proved ELF + logs to `build/rattle-arm64/proof/`. Result: a Rust-dialect
   memory-safety verdict (not AnTT functional contracts; `tests.rs` excluded); current
-  next-batch proved ELF: 360 896 B, SHA-256 `6cdac30d…`; see
+  phase-3 proved ELF: 383 480 B, SHA-256 `e916271e…`; see
   [Full Rattle proved verdict](#full-rattle-proved-verdict).
 
 ## What this establishes
@@ -101,11 +102,11 @@ Every step exited 0. Concretely, that is evidence that:
 **Separate, stronger path — `prove.sh`:** the official full Rattle x86-64 Linux distribution
 runs its real `--proved` pipeline (bodies + theorem + verdict) under qemu on a single-crate
 copy of `src/` + smoke main and exits 0, producing a **Rattle memory-safety verdict** and a
-proved x86-64 ELF (current next-batch `proof_wgpu.bin`, **360 896 bytes, SHA-256
-`6cdac30d…`**, exit 0 under qemu; historical: final-batch `d6ce51c7…`, final-batch-first
-`1187e90b…`, batch-2 `0b230298…`, batch-2-first `77043f08…`, phase-1 `229b0083…`). That
-verdict is **not** produced by the stage 1 compiler above and is **not** an AnTT
-functional-contracts proof; see [Full Rattle proved verdict](#full-rattle-proved-verdict).
+proved x86-64 ELF (current phase-3 `proof_wgpu.bin`, **383 480 bytes, SHA-256 `e916271e…`**,
+exit 0 under qemu; historical: next-batch `6cdac30d…`, final-batch `d6ce51c7…`,
+final-batch-first `1187e90b…`, batch-2 `0b230298…`, batch-2-first `77043f08…`, phase-1
+`229b0083…`). That verdict is **not** produced by the stage 1 compiler above and is **not**
+an AnTT functional-contracts proof; see [Full Rattle proved verdict](#full-rattle-proved-verdict).
 
 The list below is about what the **stage 1 compile path** (`build.sh`) establishes. It does
 **not** establish any of the following:
@@ -197,32 +198,34 @@ The compiled `wgpu_rattle` source is the working tree's `src/` at build time —
 tag. `build.sh` fingerprints it (and `tools/rattle-smoke/src`) and writes the fingerprints and
 the full artifact `SHA256SUMS` into `build/rattle-arm64/summary.txt` / `SHA256SUMS`.
 
-**Current snapshot: next batch (2026-12-20 ~01:00–01:29).**
+**Current snapshot: phase-3 batch (2026-12-20 ~01:48–02:04).**
 
 | Tree | SHA-256 of the content tree hash |
 |---|---|
 | `rattle/library/third_party` | `d3b8b36a537408418864d9ca2256672a4dc27b0cfc1520d60ca270401f86fe98` |
-| `src/` | `1fdd16bd4d5e82ca256af30292b4fcdda996fc6365794f8fc906395f075d2379` |
-| `tools/rattle-smoke/src` | `b4667d04e5f058313552f6e46a7c7bcd2906cfcaa921780d3bc56ebc078534b9` |
+| `src/` | `a77dc59b07ab942595a9cb486ca6f02bf09cce74b5d110c07440549c06753a7c` |
+| `tools/rattle-smoke/src` | `fc070fd5e54fe4e0dfb97604f3433694c115df6bcc2d7d7ddb2fe1738b9cbb8e` |
 
-Module counts for this snapshot: **`src/` has 21 `.rs` files = 19 modules + `lib.rs` +
+Module counts for this snapshot: **`src/` has 25 `.rs` files = 23 modules + `lib.rs` +
 `tests.rs`**; the proof crate (which excludes `lib.rs`/`tests.rs` and adds the smoke `main`)
-has **20 `.rs` files = 19 modules + `main.rs`**, tree hash
-`3bc43ad27fe3e31173a541b5356eff63273a75e63561a28005913910dd4ff140` (`main.rs` 18 825 bytes;
+has **24 `.rs` files = 23 modules + `main.rs`**, tree hash
+`3bb27cb8ffe2108f5f3c9f50952edb786c777f7e6e58bd6609e0cf47ef290464` (`main.rs` 20 725 bytes;
 every module file is byte-identical to `src/`; `main.rs` regenerates exactly from `lib.rs` +
-the smoke main).
+the smoke main, which is 18 890 B).
 
-Modules (19): `bind_group`, `bind_group_resource`, `binding`, `buffer`, `copy`,
-`copy_command`, `extent`, `flags`, `format`, `format_features`, `limits`, `origin`, `pass`,
-`pipeline`, `sampler`, `texture`, `units`, `vertex`, `view`.
-The next batch added `pass.rs`, `bind_group_resource.rs`, `format_features.rs` and updated
-`lib.rs` (previous final batch had added `copy_command.rs` + `pipeline.rs`; batch 2 had added
-`bind_group.rs`, `vertex.rs`, `view.rs`; the B2-1 ascending-order fix stays in
-`bind_group.rs`). `tools/rattle-smoke/src/main.rs` was extended for the next batch (552 lines
-/ 17 051 B; `guaranteed_format_features` + `sample_type`, `validate_bind_group`,
-`validate_render_pass`, plus earlier checks); an inline `wgpu_rattle::` path was replaced by
-an import at 01:16 → smoke hash `b4667d04…` (was `db8c0eef…`); the current smoke ELF is
-668 352 bytes (`f986f3b2…`).
+Modules (23): `attachment_overlap`, `bind_group`, `bind_group_resource`, `binding`,
+`buffer`, `command`, `copy`, `copy_command`, `extent`, `flags`, `format`, `format_features`,
+`limits`, `origin`, `pass`, `pipeline`, `pipeline_layout`, `query`, `sampler`, `texture`,
+`units`, `vertex`, `view`.
+The phase-3 batch added `pipeline_layout.rs`, `query.rs`, `command.rs`,
+`attachment_overlap.rs` and updated `lib.rs`. Previous batches: next batch added `pass.rs`,
+`bind_group_resource.rs`, `format_features.rs`; final batch added `copy_command.rs` +
+`pipeline.rs`; batch 2 added `bind_group.rs`, `vertex.rs`, `view.rs`; the B2-1 ascending-order
+fix stays in `bind_group.rs`. `tools/rattle-smoke/src/main.rs` was extended for phase 3
+(598 lines / 18 890 B; `validate_pipeline_layout`, `validate_query_set_descriptor` +
+`validate_query_resolve`, `validate_dispatch_workgroups` + `validate_set_vertex_buffer`,
+`validate_color_attachment_overlaps`, plus earlier checks) → smoke hash `fc070fd5…` (was
+`b4667d04…`); the current smoke ELF is 717 096 bytes (`287ebce4…`).
 
 The workspace git HEAD was `aad9868` with the ported source present (untracked/modified files
 under `src/` and `tools/`). The tree hashes, not the commit, are what the cache keys use: if
@@ -242,22 +245,23 @@ these states:
 | batch-2 extended smoke, 23:47–23:52 | `ee8a7aee…` | `3b7460ef…` | smoke extended 23:47 → `build.sh` 6 s at 23:47:40 (smoke 3 only); `prove.sh` 23:47:52 + 259 s → proved ELF `0b230298…` (247 768 B), proof crate `112400f2…` (15 files) — historical (`proof/batch-2/`) |
 | final batch, first proof, 00:10–00:36 | `8084e13a…` | `97752894…` | new `copy_command.rs` + `pipeline.rs`; `build.sh` 35 s full (~00:22) then 5 s smoke-only at 00:29:55; `prove.sh` 00:30:06 + 386 s → proved ELF `1187e90b…` (264 976 B), proof crate `e472ec6f…` (17 files) — historical intermediate (`proof/final-batch-first/`) |
 | final batch, fully-extended smoke, 00:39–00:45 | `8084e13a…` | `b5c473c1…` | smoke extended 00:39 to all 4 copy commands + full `validate_render_pipeline_state`; `build.sh` 5 s at 00:39:59; `prove.sh` 00:40:08 + 336 s → proved ELF `d6ce51c7…` (295 592 B), proof crate `e9a15f6a…` (17 files) — historical (`proof/final-batch/`) |
-| **next batch, 01:00–01:29 (CURRENT)** | `1fdd16bd…` | `b4667d04…` | new `pass.rs`, `bind_group_resource.rs`, `format_features.rs`; `build.sh` **46 s** full (~01:13) then **6 s** smoke-only at 01:16:39; `prove.sh` 01:24:01 + **292 s** → proved ELF **`6cdac30d…`** (360 896 B), proof crate `3bc43ad2…` (20 files), qemu exit 0 — **accepted current evidence** |
+| next batch, 01:00–01:29 | `1fdd16bd…` | `b4667d04…` | new `pass.rs`, `bind_group_resource.rs`, `format_features.rs`; `build.sh` 46 s full (~01:13) then 6 s smoke-only at 01:16:39; `prove.sh` 01:24:01 + 292 s → proved ELF `6cdac30d…` (360 896 B), proof crate `3bc43ad2…` (20 files) — historical (`proof/next-batch/`) |
+| **phase-3 batch, 01:48–02:04 (CURRENT)** | `a77dc59b…` | `fc070fd5…` | new `pipeline_layout.rs`, `query.rs`, `command.rs`, `attachment_overlap.rs`; `build.sh` **52 s** full at 01:57:16 (wgpu 46 s + smoke 3 s; library cached); `prove.sh` 01:58:14 + **400 s** → proved ELF **`e916271e…`** (383 480 B), proof crate `3bb27cb8…` (24 files), qemu exit 0 — **accepted current evidence** |
 
 Known limit of the cache fingerprint: it is sampled at the **start** of a run, so editing
 `src/` while `build.sh` runs can leave a stamp that does not match the bytes that were
 compiled (the phase-1 clean build briefly did). Re-run `build.sh` after edits settle. The
-current repo state (`summary.txt` / `SHA256SUMS`) is consistent with `src/` = `1fdd16bd…` +
-smoke `b4667d04…`. The phase-1 clean-checkout build evidence is kept under
+current repo state (`summary.txt` / `SHA256SUMS`) is consistent with `src/` = `a77dc59b…` +
+smoke `fc070fd5…`. The phase-1 clean-checkout build evidence is kept under
 `build/rattle-arm64/clean-checkout-build/` and marked historical.
 
 The **proof crate** (`prove.sh`) excludes `src/lib.rs` and `src/tests.rs` from its
 single-crate copy and does not compile `tests.rs`; its inputs are `src/*.rs` minus those two +
-the smoke main (19 modules + `main.rs` = 20 `.rs` files now): current hash `3bc43ad2…`
-(main.rs 18 825 B); final-batch `e9a15f6a…` (main 15 377 B); final-batch-first `e472ec6f…`
-(main 11 484 B); batch-2 `112400f2…` (main 10 529 B); batch-2-first `61c5dd46…` (main
-7 983 B); phase-1 12 `.rs` files `045ba965…` (main 7 933 B). See
-[Full Rattle proved verdict](#full-rattle-proved-verdict).
+the smoke main (23 modules + `main.rs` = 24 `.rs` files now): current hash `3bb27cb8…`
+(main.rs 20 725 B); next-batch `3bc43ad2…` (main 18 825 B); final-batch `e9a15f6a…`
+(main 15 377 B); final-batch-first `e472ec6f…` (main 11 484 B); batch-2 `112400f2…`
+(main 10 529 B); batch-2-first `61c5dd46…` (main 7 983 B); phase-1 12 `.rs` files
+`045ba965…` (main 7 933 B). See [Full Rattle proved verdict](#full-rattle-proved-verdict).
 
 ## What `setup.sh` does
 
@@ -482,24 +486,23 @@ phase-1 artifacts (now historical). A phase-1 no-op run (23:14:55) reported **0 
 21 cached, 4 s wall, exit 0**; run-level console logs for all phase-1 runs are in
 `build/rattle-arm64/run-logs/`.
 
-**Next-batch rebuilds (current).** After the next batch landed (`pass.rs`,
-`bind_group_resource.rs`, `format_features.rs` new; `lib.rs` updated):
+**Phase-3 rebuilds (current).** After the phase-3 batch landed (`pipeline_layout.rs`,
+`query.rs`, `command.rs`, `attachment_overlap.rs` new; `lib.rs` updated):
 
-- a **46 s full rebuild** at ~01:13 (lead-recorded; its console summary was overwritten by
-  the smoke-only run; wgpu artifact mtimes 01:13:13–01:13:47): all 14 library steps cached;
-  the 4 wgpu steps rebuilt plus the 3 smoke steps → `src/` `1fdd16bd…`, smoke then
-  `db8c0eef…`, `RATTLE BUILD OK`;
-- a **6 s smoke-only** run at **01:16:39** (current `summary.txt`): after the 01:16 smoke
-  import fix (`FormatFeaturesEntry` imported; smoke `db8c0eef…` → `b4667d04…`) the 3 smoke
-  steps rebuilt in 2 s (interface 0, object 1, link 1); wgpu 4 + library 14 cached →
-  current smoke ELF 668 352 B `f986f3b2…`.
+- a **52 s full rebuild** at **01:57:16** (current `summary.txt`; wgpu artifacts mtime
+  01:57:25–01:58:07): all 14 library steps cached; the 4 wgpu steps rebuilt in 46 s
+  (interface 7, object 16, tests interface 7, tests object 16) and the 3 smoke steps in 3 s
+  (interface 1, object 1, link 1) → `src/` `a77dc59b…`, smoke `fc070fd5…`, `RATTLE BUILD OK`.
+  The summary was not overwritten by a later smoke-only run; this snapshot has only this
+  full build so far (copy: `run-logs/build-phase3.out`).
+- the previous next-batch build was a 46 s full run (~01:13) followed by a 6 s smoke-only run
+  at 01:16:39 (`run-logs/build-next-batch-smoke-extend.out`); older logs are in
+  `run-logs/` (`build-final-batch-smoke-extend.out`, `build-final-batch-first-smoke-extend.out`,
+  `build-batch2-first-rebuild.out`, `build-batch2-smoke-extend.out`).
 
 The 31-line `SHA256SUMS` was verified with `shasum -a 256 -c`. No `--force` cold rebuild was
-run for the next batch (the library is pinned and its 21 artifacts are unchanged; a cold
-full build is ~6–7 min as measured in phase 1). Earlier rebuild logs are in
-`build/rattle-arm64/run-logs/` (`build-final-batch-smoke-extend.out`,
-`build-final-batch-first-smoke-extend.out`, `build-batch2-first-rebuild.out`,
-`build-batch2-smoke-extend.out`).
+run for phase 3 (the library is pinned and its 21 artifacts are unchanged; a cold full build
+is ~6–7 min as measured in phase 1).
 
 ### Idempotent `setup.sh` on the existing state
 
@@ -547,15 +550,16 @@ assets and reused the GNU tools env; ~6.2 s wall, no downloads, exit 0. The same
 ### Artifacts
 
 `build/rattle-arm64/` is generated: 31 artifacts (21 library files + 10 wgpu/smoke files),
-`SHA256SUMS` (all 31 artifact hashes), `summary.txt` (the next-batch 6 s smoke-only rebuild),
-and `logs/` (all `.out`/`.err`/`.cmd`). It also holds the evidence archive: `run-logs/`
-(run-level console logs + `README.txt`), `clean-checkout-build/` (phase-1 history:
-`summary.txt`, `SHA256SUMS`, `README.txt`), `proof/` (current next-batch proved ELF + logs +
-`src/` + `README.txt` + `SHA256SUMS`; historical `proof/final-batch/`, `proof/final-batch-first/`,
-`proof/batch-2/`, `proof/batch-2-first/`, `proof/phase-1/`, `proof/lead-manual/`).
+`SHA256SUMS` (all 31 artifact hashes), `summary.txt` (the phase-3 52 s full rebuild), and
+`logs/` (all `.out`/`.err`/`.cmd`). It also holds the evidence archive: `run-logs/` (run-level
+console logs + `README.txt`), `clean-checkout-build/` (phase-1 history: `summary.txt`,
+`SHA256SUMS`, `README.txt`), `proof/` (current phase-3 proved ELF + logs + `src/` +
+`README.txt` + `SHA256SUMS`; historical `proof/next-batch/`, `proof/final-batch/`,
+`proof/final-batch-first/`, `proof/batch-2/`, `proof/batch-2-first/`, `proof/phase-1/`,
+`proof/lead-manual/`).
 
-The hashes below are the **current next-batch snapshot** (`src/` = `1fdd16bd…`, smoke =
-`b4667d04…`); `shasum -a 256 -c build/rattle-arm64/SHA256SUMS` passes (31 lines).
+The hashes below are the **current phase-3 snapshot** (`src/` = `a77dc59b…`, smoke =
+`fc070fd5…`); `shasum -a 256 -c build/rattle-arm64/SHA256SUMS` passes (31 lines).
 
 **Library artifacts** (`.rti` interface, `.rtc` codegen interface, `.object` baseline object):
 
@@ -573,32 +577,38 @@ The 21 library files are byte-identical to the lead's manual build (SHA-256 of `
 `04bb4ab4…`, `core.object` `31fd958c…`, `std.rti` `6130d706…`, `std.object` `acf80c7c…`) and
 never changed across the rebuilds (the library source is pinned; only wgpu/smoke changed).
 
-**wgpu / smoke artifacts** (current next-batch state; `src/` `1fdd16bd…`, smoke `b4667d04…`):
+**wgpu / smoke artifacts** (current phase-3 state; `src/` `a77dc59b…`, smoke `fc070fd5…`):
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| `wgpu_rattle.rti` | 488 586 | `71ffc0457705f0e27350a1f5af523ab055e4eb719774d145962b892e2c8e40d9` |
-| `wgpu_rattle.rtc` | 163 555 | `4d2d0d70d4a329a4b2c83eca6a9eda08652c9601b42f1c78bd0ea8b70ae1c2ae` |
-| `wgpu_rattle.object` | 2 738 824 | `01ce5df97c732f589b45f129eda501b539ad13b0a3104c8fe38757b63fa0ebd3` |
-| `wgpu_rattle_tests.rti` | 491 226 | `92a17c4c6a733a4f13331ee2de705278e393b9efd1d0a87c01a8b96f4a352ed9` |
-| `wgpu_rattle_tests.rtc` | 163 555 | `bb7d26153eea63e008523f2aba784fba7154bb2f7ca45124d4819dec8a258f12` |
-| `wgpu_rattle_tests.object` | 2 879 359 | `b7eede784a40bc9b3a6c4f8379cb4df02530ebac1833e8d0068d1afdf2e5f9eb` |
+| `wgpu_rattle.rti` | 609 167 | `ae7fb10cc5e2b22cb088262f2457c7d5459bde78542422661a13f6ac56f6736d` |
+| `wgpu_rattle.rtc` | 201 006 | `d3bd5b66658e87848e2884274dee416051cc07d527d5cbadfd8d3eab25c6770e` |
+| `wgpu_rattle.object` | 3 320 500 | `243fb921feafe95aa205259f7fe0dd3b0ca1f0473de9fe8bb243c23eaaed15ea` |
+| `wgpu_rattle_tests.rti` | 611 807 | `4dba9a4af20c2079bbbd3f2ebeff8e3574636bc98ff1307bcb2134fe6a36b21b` |
+| `wgpu_rattle_tests.rtc` | 201 006 | `5d3bb1cc2eb0c85179d9baf8c8fbda55f5f44fdacd538ef8124d57d4757532c6` |
+| `wgpu_rattle_tests.object` | 3 461 019 | `4ea3eca0178688c78734a0692a481d7b16293b78ba9482246733fd9139aa7a22` |
 | `wgpu_rattle_smoke.rti` | 301 | `75efc7de2a346de9bdd925fc11c00df278f6b5c118022e10c7aed402e2f96977` |
 | `wgpu_rattle_smoke.rtc` | 214 | `767e5688e1f0bd978b2768fb07816488c696d17d8da29f3974a5205a21a2fb37` |
-| `wgpu_rattle_smoke.object` | 111 357 | `dc05d46efe180fbd62a30808ac5ac9596500ecac7312f005a9ebe4338c451038` |
-| `wgpu_rattle_smoke.elf` | 668 352 | `f986f3b2d15498e8e750cb79e07120a386b31dca8c937a31616465913bb7b591` |
+| `wgpu_rattle_smoke.object` | 129 971 | `91a852d16ce7a9ba898b30832005a36b2f72d48b656ba0d097a2a3574eb28b65` |
+| `wgpu_rattle_smoke.elf` | 717 096 | `287ebce42e8bc448681212321b9667f3da95a00163cf5b3ddf1eba28ffe0149d` |
 
 The current smoke ELF is `ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), static-pie
-linked, BuildID[xxHash]=0cdee80923bee73f, not stripped`, 668 352 bytes, SHA-256 `f986f3b2…`;
-it **exited 0 under qemu-x86_64 via `run-linux.sh`** (01:29). Previous smoke ELFs (all exit
-0): final-batch `6a8beb4d…` (523 744 B, BuildID `94073e45…`), final-batch-first `843a2363…`
-(460 864 B, BuildID `f592cba5…`), batch-2 `3a1e2291…` (432 856 B, BuildID `41ecbe75…`),
-batch-2-first/phase-1 `562994b7…` (365 872 B, BuildID `b2af2885…`), manual pass `654fac…`
-(330 360 B, BuildID `4ad9b04b…`). The intermediate `*.object` files are Rattle objects, not
-ELF relocatables: `file` reports `data`.
+linked, BuildID[xxHash]=a55f8f8f1ab99bff, not stripped`, 717 096 bytes, SHA-256 `287ebce4…`;
+it **exited 0 under qemu-x86_64 via `run-linux.sh`** (02:05). Previous smoke ELFs (all exit
+0): next-batch `f986f3b2…` (668 352 B, BuildID `0cdee809…`), final-batch `6a8beb4d…`
+(523 744 B, BuildID `94073e45…`), final-batch-first `843a2363…` (460 864 B, BuildID
+`f592cba5…`), batch-2 `3a1e2291…` (432 856 B, BuildID `41ecbe75…`), batch-2-first/phase-1
+`562994b7…` (365 872 B, BuildID `b2af2885…`), manual pass `654fac…` (330 360 B, BuildID
+`4ad9b04b…`). The intermediate `*.object` files are Rattle objects, not ELF relocatables:
+`file` reports `data`.
 
 **Historical hashes (files overwritten; recorded here / in earlier `summary.txt`).**
 
+- **next-batch** (`src/` `1fdd16bd…`, smoke `b4667d04…`): wgpu `wgpu_rattle.rti` 488 586 /
+  `71ffc045…`, `.rtc` 163 555 / `4d2d0d70…`, `.object` 2 738 824 / `01ce5df9…`; tests
+  `.rti` 491 226 / `92a17c4c…`, `.rtc` 163 555 / `bb7d2615…`, `.object` 2 879 359 /
+  `b7eede78…`; smoke `.object` 111 357 / `dc05d46e…`, ELF 668 352 / `f986f3b2…`, proved ELF
+  `6cdac30d…` (360 896 B) recorded in `proof/next-batch/` (binary not preserved).
 - **final-batch** (`src/` `8084e13a…`, smoke `b5c473c1…`) and **final-batch-first** (`src/`
   `8084e13a…`, smoke `97752894…`): the 6 wgpu artifacts were `wgpu_rattle.rti` 395 087 /
   `160c9b0a…`, `.rtc` 134 046 / `4656c090…`, `.object` 2 137 425 / `3665a424…`;
@@ -632,10 +642,10 @@ The VM used in this session (Lima 2.3.1; created 2026-12-19 after the build arti
 | Property | Value |
 |---|---|
 | Lima / `limactl` | Lima v2.3.1; `limactl` at `~/.local/lima/bin/limactl` (Darwin-arm64 release tarball) |
-| Instance | `rattle-alpine`, `template:alpine`, created with `--cpus=2 --memory=2 --disk=8`, mounts `/Users/xiaojun/wgpu:w` and `/Users/xiaojun/rattle:w`; **resized to 4 CPUs / 6 GiB for the next-batch proof** (`limactl list`: CPUS 4, MEMORY 6GiB) |
+| Instance | `rattle-alpine`, `template:alpine`, created with `--cpus=2 --memory=2 --disk=8`, mounts `/Users/xiaojun/wgpu:w` and `/Users/xiaojun/rattle:w`; **resized to 4 CPUs / 6 GiB before the next-batch proof; still 4 CPUs / 6 GiB for phase 3** (`limactl list`: CPUS 4, MEMORY 6GiB) |
 | Guest | Alpine Linux 3.24.4, `Linux … aarch64` (kernel 6.18.60-0-virt), 2 vCPUs / 2 GiB at creation (4 vCPUs / 6 GiB now) |
 | Emulator | `qemu-x86_64` 11.0.5-r0 from Alpine (`/usr/bin/qemu-x86_64`) |
-| ELF run | manual-pass 330 360 B `654fac…`; phase-1 / batch-2-first 365 872 B `562994b7…`; batch-2 432 856 B `3a1e2291…`; final-batch-first 460 864 B `843a2363…`; final-batch 523 744 B `6a8beb4d…`; **current next-batch 668 352 B `f986f3b2…`** — **all exit 0** |
+| ELF run | manual-pass 330 360 B `654fac…`; phase-1 / batch-2-first 365 872 B `562994b7…`; batch-2 432 856 B `3a1e2291…`; final-batch-first 460 864 B `843a2363…`; final-batch 523 744 B `6a8beb4d…`; next-batch 668 352 B `f986f3b2…`; **current phase-3 717 096 B `287ebce4…`** — **all exit 0** |
 
 One-time setup commands (as recorded; network is needed for the Alpine image and `apk`):
 
@@ -647,15 +657,18 @@ limactl start rattle-alpine --tty=false
 limactl shell rattle-alpine -- sudo apk add --no-cache qemu-x86_64
 ```
 
-(A fresh VM for the 19-module proof should be created with `--cpus=4 --memory=6` — that is
+(A fresh VM for the 19–23-module proof should be created with `--cpus=4 --memory=6` — that is
 what `prove.sh`'s printed setup instructions now use. The recorded VM was created 2 GiB /
 2 CPU and later resized; `prove.sh` refuses a <6 GiB guest with exit 2 and resize commands.)
 
-**VM sizing for the next-batch proof (and the prove.sh memory guard).** The 19-module proof
+**VM sizing, OOM history, and the prove.sh memory guard.** The 19-module (next-batch) proof
 OOM-killed the 2 GiB / 2 CPU VM (exit 137 at 397 s, during the theorem phase; see
 [Recorded results](#recorded-results)). The VM was resized to **4 CPUs / 6 GiB**
-(`limactl list` reports `CPUS 4`, `MEMORY 6GiB`) and the retry succeeded in 292 s.
-`scripts/rattle-arm64/prove.sh` now has a **preflight memory guard** before the proof run:
+(`limactl list` reports `CPUS 4`, `MEMORY 6GiB`) and the retry succeeded in 292 s. The
+phase-3 (23-module) proof ran on the same 4 CPUs / 6 GiB VM: its `proof-summary.txt` starts
+with `VM memory preflight: guest MemTotal 6063432 kB (~5.78 GiB) >= 5500000 kB; OK`, and it
+finished in 400 s with no `antt: memory is short` warnings.
+`scripts/rattle-arm64/prove.sh` has a **preflight memory guard** before the proof run:
 it reads the guest's `MemTotal` (`awk '/^MemTotal:/{print $2}' /proc/meminfo`); if that is
 below **5,500,000 kB** (≈5.25 GiB — a 6 GiB VM reports 6,063,432 kB here; the default 2 GiB
 VM had 1969 MB RAM, ≈2,000,000 kB), it prints a clear error explaining that the 19-module
@@ -694,10 +707,11 @@ scripts/rattle-arm64/run-linux.sh
 
 The smoke ELF changed with each smoke extension: `562994b7…` (365 872 B) from phase 1
 through batch-2-first, `3a1e2291…` (432 856 B) for batch-2 extended smoke, `843a2363…`
-(460 864 B) for final-batch-first, `6a8beb4d…` (523 744 B) for final-batch, and the current
-next-batch `f986f3b2…` (668 352 B, BuildID `0cdee80923bee73f`). `run-linux.sh` ran the
-current next-batch artifact at 01:29 → exit 0; all earlier ELFs also exited 0. The
-`run-linux.sh` error paths were exercised too: missing VM → setup instructions + exit 2;
+(460 864 B) for final-batch-first, `6a8beb4d…` (523 744 B) for final-batch, `f986f3b2…`
+(668 352 B) for next-batch, and the current phase-3 `287ebce4…` (717 096 B, BuildID
+`a55f8f8f1ab99bff`). `run-linux.sh` ran the current phase-3 artifact at 02:05 → exit 0; all
+earlier ELFs also exited 0. The `run-linux.sh` error paths were exercised too: missing VM →
+setup instructions + exit 2;
 missing `limactl` → instructions + exit 1; non-x86-64 ELF (`/bin/ls`) and missing ELF → clear
 error.
 
@@ -785,16 +799,17 @@ existing tree was reused.
      `use wgpu_rattle::` rewritten to `use crate::`;
    - no `specs/`, no `proofs/`; `tests.rs` and the Cargo integration tests are **not** in the
      proof crate.
-   For the current next-batch `src/` (`1fdd16bd…` + smoke `b4667d04…`) the generated crate is
-   **20 `.rs` files** (19 modules + `main.rs`), tree hash
-   `3bc43ad27fe3e31173a541b5356eff63273a75e63561a28005913910dd4ff140`; `main.rs` is 18 825
+   For the current phase-3 `src/` (`a77dc59b…` + smoke `fc070fd5…`) the generated crate is
+   **24 `.rs` files** (23 modules + `main.rs`), tree hash
+   `3bb27cb8ffe2108f5f3c9f50952edb786c777f7e6e58bd6609e0cf47ef290464`; `main.rs` is 20 725
    bytes and every module file is byte-identical to `src/` (cmp; `main.rs` regenerates exactly
-   from `lib.rs` + the smoke main). Historical: final-batch 17 files `e9a15f6a…` (main
-   15 377 B); final-batch-first 17 files `e472ec6f…` (main 11 484 B); batch-2 15 files
-   `112400f2…` (main 10 529 B); batch-2-first 15 files `61c5dd46…` (main 7 983 B); phase-1
-   12 `.rs` files `045ba965…` (main 7 933 B). `prove.sh` records the proof-crate file count
-   and tree hash in `proof-summary.txt` (the batch-2-first run used the previous revision of
-   the script, so that block was restored from the preserved generated `src/`).
+   from `lib.rs` + the smoke main, which is 18 890 B). Historical: next-batch 20 files
+   `3bc43ad2…` (main 18 825 B); final-batch 17 files `e9a15f6a…` (main 15 377 B);
+   final-batch-first 17 files `e472ec6f…` (main 11 484 B); batch-2 15 files `112400f2…`
+   (main 10 529 B); batch-2-first 15 files `61c5dd46…` (main 7 983 B); phase-1 12 `.rs`
+   files `045ba965…` (main 7 933 B). `prove.sh` records the proof-crate file count and tree
+   hash in `proof-summary.txt` (the batch-2-first run used the previous revision of the
+   script, so that block was restored from the preserved generated `src/`).
 4. Run inside the VM, from the full-rattle directory, with the qemu wrapper:
    `./bin/rattle-run --proved --build-only --threads 2 /Users/xiaojun/rattle/local/proof-wgpu`
    (override threads with `--threads N` or `RATTLE_PROOF_THREADS`; 2 is the recorded value
@@ -814,50 +829,61 @@ rerun and the lead's run shared `~/.cache/rattleup/proof_wgpu-aaa8a771a68147d1`)
 
 ### Recorded results
 
-#### Current — next batch (accepted; third attempt, after the VM resize)
+#### Current — phase-3 batch (accepted)
 
-Fresh `prove.sh` on the next-batch snapshot: started **2026-12-20 01:24:01**, `--threads 2`,
-**exit 0 in 292 s** (`rattle-run` reported `real 4m52.338s / user 9m20.937s / sys 0m4.922s`;
-stderr was only the timing block — **no** `antt: memory is short…` notices at 6 GiB). Guest
-output path `/home/xiaojun.guest/.cache/rattleup/proof_wgpu-aaa8a771a68147d1/proof_wgpu.bin`;
-the proved ELF was copied out with `limactl copy` and checked:
+Fresh `prove.sh` on the phase-3 snapshot: started **2026-12-20 01:58:14**, `--threads 2`,
+**exit 0 in 400 s** (`rattle-run` reported `real 6m40.023s / user 12m52.254s / sys 0m8.556s`;
+stderr was only the timing block — no `antt: memory is short…` notices at 6 GiB). The
+`proof-summary.txt` starts with the memory-preflight line:
+`VM memory preflight: guest MemTotal 6063432 kB (~5.78 GiB) >= 5500000 kB; OK` (the guard
+added after the next-batch OOM ran in the accepted proof). Guest output path
+`/home/xiaojun.guest/.cache/rattleup/proof_wgpu-aaa8a771a68147d1/proof_wgpu.bin`; the proved
+ELF was copied out with `limactl copy` and checked:
 
-- **360 896 bytes, SHA-256 `6cdac30d61c751dd32e131f0742af5976f37565dd022b11af08d8614ef009123`**;
+- **383 480 bytes, SHA-256 `e916271e61e2e6f21502caa2b69de0443fc735de77273554d57d81472c2e37b9`**;
 - `ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), static-pie linked,
-  BuildID[xxHash]=55ce830f0a9c4fa6, not stripped`;
+  BuildID[xxHash]=b300c01dfa6824f6, not stripped`;
 - run under `qemu-x86_64` in the VM: **exit 0** (`rattle-proof-run.{out,err}`);
-- proof crate: **20 `.rs` files** = 19 modules + `main.rs` (18 825 B), tree hash
-  `3bc43ad27fe3e31173a541b5356eff63273a75e63561a28005913910dd4ff140`; every module file is
-  byte-identical to `src/`; inputs `src/` = `1fdd16bd…` + smoke `b4667d04…` (next-batch
-  entry points covered: `guaranteed_format_features` + `sample_type`, `validate_bind_group`,
-  `validate_render_pass`, plus earlier checks).
+- proof crate: **24 `.rs` files** = 23 modules + `main.rs` (20 725 B), tree hash
+  `3bb27cb8ffe2108f5f3c9f50952edb786c777f7e6e58bd6609e0cf47ef290464`; every module file is
+  byte-identical to `src/`; inputs `src/` = `a77dc59b…` + smoke `fc070fd5…` (phase-3 entry
+  points covered: `validate_pipeline_layout`, `validate_query_set_descriptor` +
+  `validate_query_resolve`, `validate_dispatch_workgroups` + `validate_set_vertex_buffer`,
+  `validate_color_attachment_overlaps`, plus earlier checks).
 
-The same snapshot was compiled by the native stage-1 `build.sh`: **46 s** full rebuild at
-~01:13 (wgpu 4 + smoke 3; library 14 cached; lead-recorded, its summary was overwritten by
-the smoke-only run), then **6 s** smoke-only at 01:16:39 (after the 01:16 import fix; smoke
-3 rebuilt in 2 s, wgpu 4 + library 14 cached) → current smoke ELF 668 352 B `f986f3b2…`,
-`run-linux.sh` exit 0. Accepted next-batch evidence = those stage-1 builds plus this
-`--proved` run (`6cdac30d…`). Logs: `build/rattle-arm64/proof/proof-summary.txt` (includes
-the proof-crate hash lines), `rattle-proof-wgpu.{out,err}`, `rattle-proof-run.{out,err}`;
-console copies in `build/rattle-arm64/run-logs/{prove-next-batch.*,
-prove-next-batch-console.out, build-next-batch-smoke-extend.out}`.
+The same snapshot was compiled by the native stage-1 `build.sh`: **52 s** full rebuild at
+01:57:16 (all 14 library steps cached; wgpu 4 built 46 s [7/16/7/16]; smoke 3 built 3 s
+[1/1/1]) → current smoke ELF 717 096 B `287ebce4…`, `run-linux.sh` exit 0. No OOM or failed
+attempt occurred for phase 3. Accepted phase-3 evidence = this stage-1 full build plus the
+`--proved` run (`e916271e…`). Logs: `build/rattle-arm64/proof/proof-summary.txt` (includes
+the preflight line and proof-crate hash lines), `rattle-proof-wgpu.{out,err}`,
+`rattle-proof-run.{out,err}`; console copies in `build/rattle-arm64/run-logs/{prove-phase3.*,
+build-phase3.out}`.
 
-**Attempts before the accepted run (not evidence).**
+#### Next-batch — historical (and the OOM attempts that led to the guard)
+
+Started 01:24:01, `--threads 2`, exit 0 in **292 s** (`real 4m52.338s / user 9m20.937s /
+sys 0m4.922s`); proved ELF **360 896 bytes, SHA-256 `6cdac30d…`, BuildID
+`55ce830f0a9c4fa6`**, qemu exit 0; proof crate 20 `.rs` files, tree hash `3bc43ad2…`
+(`main.rs` 18 825 B); inputs `src/` `1fdd16bd…` + smoke `b4667d04…` (668 352 B,
+`f986f3b2…`). The proved binary and generated `src/` were overwritten by the phase-3 run
+before they could be copied; the record is `build/rattle-arm64/proof/next-batch/` (README,
+console log, summary, timing err, 6 s smoke summary, attempt logs) + `run-logs/prove-next-batch.*`.
+
+Attempts before that accepted next-batch run (not evidence):
 
 - **attempt 1** (17:16:32Z): failed in **1 s** — `error: nothing named wgpu_rattle is in
   scope` at proof `main.rs:555`; the smoke used an inline
   `wgpu_rattle::pipeline::FormatFeaturesEntry` path. Fixed by importing the type (smoke
-  `db8c0eef…` → `b4667d04…`; proof crate `0c610a08…`, main 18 871 B). Logs:
-  `run-logs/prove-next-batch-attempt1-failed.{out,err}`.
+  `db8c0eef…` → `b4667d04…`; proof crate `0c610a08…`, main 18 871 B).
 - **attempt 2** (17:16:49Z): **OOM-killed** — exit **137** after **397 s**
   (`real 6m37.068s / user 7m6.716s / sys 0m2.991s`; `Killed`, `antt: memory is short…
-  369 MiB are left to take`) on the **2 GiB / 2 CPU** VM during the theorem phase. Logs:
-  `run-logs/prove-next-batch-attempt2-oom.{out,err}`.
-- **VM resized to 4 CPUs / 6 GiB** (`limactl list`: `CPUS 4`, `MEMORY 6GiB`); attempt 3
-  (01:24:01) is the accepted 292 s run above. `prove.sh` now runs a preflight `MemTotal`
-  guard before the proof (below 5,500,000 kB → exit 2 with these resize commands; no
-  auto-resize) and its printed VM setup instructions create `--cpus=4 --memory=6`; an
-  existing 2 GiB VM must be resized as above.
+  369 MiB are left to take`) on the **2 GiB / 2 CPU** VM during the theorem phase.
+- **VM resized to 4 CPUs / 6 GiB** (`limactl list`: `CPUS 4`, `MEMORY 6GiB`); the 292 s
+  attempt is the accepted next-batch run. The `prove.sh` memory-preflight guard was added
+  after this (and verified with `--preflight`; see [Verified vs expected](#verified-vs-expected-be-precise-when-quoting-this));
+  the phase-3 proof is the first accepted run whose `proof-summary.txt` records the passing
+  preflight line.
 
 #### Final-batch — historical (record only; binary not preserved)
 
@@ -921,12 +947,12 @@ BuildID `4544375bcfe79e45`; proof crate 12 `.rs` files, tree hash `045ba965…`;
   `build/rattle-arm64/proof/phase-1/prove-rerun.out`; its artifacts were copied to `proof/`
   at the time and were later replaced by the batch-2 run.
 
-**Final-batch, final-batch-first, batch-2, batch-2-first and phase-1 are historical: do not
-quote `d6ce51c7…` / 295 592 B, `1187e90b…` / 264 976 B, `0b230298…` / 247 768 B,
-`77043f08…` / 234 248 B or `229b0083…` / 230 152 B as current.** The current accepted proof
-is the next-batch `6cdac30d…` / 360 896 B ELF above. See `build/rattle-arm64/proof/README.txt`,
-the archive READMEs, and `build/rattle-arm64/proof/SHA256SUMS` (90 lines;
-`shasum -a 256 -c` passes).
+**Next-batch, final-batch, final-batch-first, batch-2, batch-2-first and phase-1 are
+historical: do not quote `6cdac30d…` / 360 896 B, `d6ce51c7…` / 295 592 B, `1187e90b…` /
+264 976 B, `0b230298…` / 247 768 B, `77043f08…` / 234 248 B or `229b0083…` / 230 152 B as
+current.** The current accepted proof is the phase-3 `e916271e…` / 383 480 B ELF above. See
+`build/rattle-arm64/proof/README.txt`, the archive READMEs, and
+`build/rattle-arm64/proof/SHA256SUMS` (103 lines; `shasum -a 256 -c` passes).
 
 ### What the verdict does and does not mean
 
@@ -949,20 +975,21 @@ the archive READMEs, and `build/rattle-arm64/proof/SHA256SUMS` (90 lines;
 ### Artifacts from `prove.sh`
 
 - working: `$RATTLE_DIR/local/proof-wgpu/{src/, proof_wgpu.bin, rattle-proof-wgpu.out/.err,
-  rattle-proof-run.out/.err, proof-summary.txt}` — **current next-batch** artifacts (360 896 B
-  ELF `6cdac30d…`; 20-file `src/`, hash `3bc43ad2…`); full distribution:
+  rattle-proof-run.out/.err, proof-summary.txt}` — **current phase-3** artifacts (383 480 B
+  ELF `e916271e…`; 24-file `src/`, hash `3bb27cb8…`); full distribution:
   `$RATTLE_DIR/local/full-rattle/`; tarball: `$RATTLE_FULL_RELEASE_DIR/` (default
   `~/.local/rattle-linux/`).
 - copied: `build/rattle-arm64/proof/{proof_wgpu.bin, rattle-proof-wgpu.out,
   rattle-proof-wgpu.err, rattle-proof-run.out, rattle-proof-run.err, proof-summary.txt,
-  README.txt, src/*.rs (20), SHA256SUMS}`.
-- historical archives: `proof/final-batch/` (the 336 s / `d6ce51c7…` / 295 592 B record; logs
-  only — binary not preserved); `proof/final-batch-first/` (the 386 s / `1187e90b…` /
-  264 976 B proof; binary + logs + summary + src + README + own SHA256SUMS); `proof/batch-2/`
-  (the `0b230298…` / 247 768 B record; binary not preserved); `proof/batch-2-first/` (the
-  `77043f08…` / 234 248 B proof, binary preserved); `proof/phase-1/` + `proof/lead-manual/`
-  (the phase-1 `229b0083…` / 230 152 B run). The proof `SHA256SUMS` covers 90 files including
-  all archives (`shasum -a 256 -c SHA256SUMS` passes).
+  README.txt, src/*.rs (24), SHA256SUMS}`.
+- historical archives: `proof/next-batch/` (the 292 s / `6cdac30d…` / 360 896 B record + its
+  two failed-attempt logs; binary not preserved); `proof/final-batch/` (the 336 s /
+  `d6ce51c7…` / 295 592 B record; logs only); `proof/final-batch-first/` (the 386 s /
+  `1187e90b…` / 264 976 B proof; binary + logs + summary + src + README + own SHA256SUMS);
+  `proof/batch-2/` (`0b230298…` / 247 768 B record; binary not preserved);
+  `proof/batch-2-first/` (`77043f08…` / 234 248 B proof, binary preserved); `proof/phase-1/` +
+  `proof/lead-manual/` (the phase-1 `229b0083…` / 230 152 B run). The proof `SHA256SUMS` covers
+  103 files including all archives (`shasum -a 256 -c SHA256SUMS` passes).
 - `build/rattle-arm64/SHA256SUMS` covers only the 31 stage-1 artifacts;
   `build/rattle-arm64/proof/SHA256SUMS` covers the proof artifacts.
 
@@ -1090,18 +1117,19 @@ Common situations:
   runs reuse `$RATTLE_DIR/local/full-rattle`). It needs the VM with `bash`, `coreutils`,
   `qemu-x86_64` (see the `apk add` line above), `python3` on the host, and `$RATTLE_DIR`
   visible at the same path in the VM. It refuses to start while another `rattle-run` /
-  `rattle.real` is active in the VM (the proof cache is shared). Typical run: ~5 min with
-  `--threads 2` once the VM is sized for it (292 s current; 336 s final-batch; 386 s
-  final-batch-first; 259 s batch-2; 260 s batch-2-first; phase-1 took 193 s / 3 m 14.073 s).
-  The current 19-module proof needs the VM at **4 CPUs / 6 GiB** — it OOM-killed the 2 GiB /
-  2 CPU VM after 397 s (exit 137). `prove.sh` now guards this with a preflight `MemTotal`
-  check: below 5,500,000 kB it prints the OOM explanation + `limactl stop/edit/start`
-  commands and exits 2 (no auto-resize); `prove.sh --preflight` checks only. Run it after
-  `src/` edits have settled: the proof is about
-  the source snapshot recorded in `proof-summary.txt` (which now records the proof-crate file
-  count + tree hash) and `proof/README.txt` says which snapshot is current. Historical
-  archives: `build/rattle-arm64/proof/final-batch/` (d6ce51c7… record),
-  `final-batch-first/` (1187e90b…), `proof/batch-2/` (0b230298… record),
+  `rattle.real` is active in the VM (the proof cache is shared). Typical run: ~7 min with
+  `--threads 2` once the VM is sized for it (400 s current; 292 s next-batch; 336 s
+  final-batch; 386 s final-batch-first; 259 s batch-2; 260 s batch-2-first; phase-1 took
+  193 s / 3 m 14.073 s). The current 23-module proof needs the VM at **4 CPUs / 6 GiB** —
+  the 19-module next-batch proof OOM-killed the 2 GiB / 2 CPU VM after 397 s (exit 137).
+  `prove.sh` guards this with a preflight `MemTotal` check: below 5,500,000 kB it prints the
+  OOM explanation + `limactl stop/edit/start` commands and exits 2 (no auto-resize);
+  `prove.sh --preflight` checks only. Run it after `src/` edits have settled: the proof is
+  about the source snapshot recorded in `proof-summary.txt` (which records the proof-crate
+  file count + tree hash and, since phase 3, the passing preflight line) and
+  `proof/README.txt` says which snapshot is current. Historical archives:
+  `build/rattle-arm64/proof/next-batch/` (6cdac30d… record), `proof/final-batch/`
+  (d6ce51c7… record), `final-batch-first/` (1187e90b…), `proof/batch-2/` (0b230298… record),
   `proof/batch-2-first/` (77043f08…), and `proof/phase-1/` + `proof/lead-manual/` (lead's
   phase-1 run, marked PHASE-1); the batch-2 pre-fix run is not accepted.
 - **AnTT functional contracts**: not attempted and not available from `prove.sh` — the proof
@@ -1122,35 +1150,39 @@ convenience for the next stage, not a dependency of the stage 1 path.
 
 ## Verified vs expected (be precise when quoting this)
 
-**Verified for the current next-batch snapshot (`src/` `1fdd16bd…`, smoke `b4667d04…`):**
+**Verified for the current phase-3 snapshot (`src/` `a77dc59b…`, smoke `fc070fd5…`):**
 
-- `build.sh` at 01:16:39 (after the 01:16 smoke import fix): **6 s**, exit 0, `RATTLE BUILD
-  OK`; all 14 library + 4 wgpu steps cached; the 3 smoke steps rebuilt in 2 s (interface 0,
-  object 1, link 1); 31-line `build/rattle-arm64/SHA256SUMS` verifies with
-  `shasum -a 256 -c`; current smoke ELF **668 352 B, SHA-256 `f986f3b2…`, BuildID
-  `0cdee809…`** exits 0 under `qemu-x86_64` via `run-linux.sh` (01:29).
-- current `prove.sh` (01:24:01 + 292 s, `--threads 2`, VM 4 CPUs / 6 GiB; stderr only the
-  timing block): exit 0; proved ELF **360 896 B, SHA-256 `6cdac30d…`, BuildID
-  `55ce830f0a9c4fa6`**; exits 0 under qemu; proof crate **20 `.rs` files** (19 modules +
-  `main.rs`, 18 825 B), tree hash `3bc43ad2…`; every module file is byte-identical to `src/`
-  and `main.rs` regenerates exactly; 90-line `build/rattle-arm64/proof/SHA256SUMS` verifies.
-  Logs: `proof/proof-summary.txt`, `rattle-proof-wgpu.{out,err}`,
-  `rattle-proof-run.{out,err}`; `run-logs/prove-next-batch.*`.
-- module counts: `src/` = 21 `.rs` files (19 modules + `lib.rs` + `tests.rs`); proof crate =
-  20 `.rs` files (19 modules + `main.rs`); the next batch added `pass.rs`,
-  `bind_group_resource.rs`, `format_features.rs` and updated `lib.rs`; the smoke covers the
-  next-batch entry points (`guaranteed_format_features` + `sample_type`, `validate_bind_group`,
-  `validate_render_pass`, plus earlier checks).
-- VM sizing / failed attempts: the 2 GiB / 2 CPU VM was **OOM-killed** (exit 137) after
-  397 s during the theorem phase; the VM was resized to **4 CPUs / 6 GiB** and the retry
-  succeeded in 292 s. An earlier attempt failed in 1 s on an inline `wgpu_rattle::` path,
-  fixed by importing `FormatFeaturesEntry` (smoke `db8c0eef…` → `b4667d04…`). Logs:
-  `run-logs/prove-next-batch-attempt1-failed.*`, `prove-next-batch-attempt2-oom.*`.
-- memory preflight guard (added after the proof; no proof rerun): `prove.sh --preflight`
-  on the current 6 GiB VM passes (guest MemTotal 6,063,432 kB ≈ 5.78 GiB >= 5,500,000 kB,
-  exit 0, no proof run, evidence files unchanged), and with
-  `RATTLE_PROOF_MIN_MEM_KB=999999999` it prints the OOM explanation + `limactl stop/edit/
-  start` remediation and exits 2. `bash -n` passes.
+- `build.sh` at 01:57:16: **52 s** full rebuild, exit 0, `RATTLE BUILD OK`; all 14 library
+  steps cached; wgpu 4 built in 46 s (interface 7, object 16, tests interface 7, tests object
+  16) + smoke 3 built in 3 s (interface 1, object 1, link 1); 31-line
+  `build/rattle-arm64/SHA256SUMS` verifies with `shasum -a 256 -c`; current smoke ELF
+  **717 096 B, SHA-256 `287ebce4…`, BuildID `a55f8f8f…`** exits 0 under `qemu-x86_64` via
+  `run-linux.sh` (02:05).
+- current `prove.sh` (01:58:14 + 400 s, `--threads 2`, VM 4 CPUs / 6 GiB; stderr only the
+  timing block): exit 0; proved ELF **383 480 B, SHA-256 `e916271e…`, BuildID
+  `b300c01dfa6824f6`**; exits 0 under qemu; proof crate **24 `.rs` files** (23 modules +
+  `main.rs`, 20 725 B), tree hash `3bb27cb8…`; every module file is byte-identical to `src/`
+  and `main.rs` regenerates exactly; 103-line `build/rattle-arm64/proof/SHA256SUMS` verifies.
+  The proof summary starts with the memory-preflight OK line. Logs:
+  `proof/proof-summary.txt`, `rattle-proof-wgpu.{out,err}`, `rattle-proof-run.{out,err}`;
+  `run-logs/prove-phase3.*`.
+- module counts: `src/` = 25 `.rs` files (23 modules + `lib.rs` + `tests.rs`); proof crate =
+  24 `.rs` files (23 modules + `main.rs`); the phase-3 batch added `pipeline_layout.rs`,
+  `query.rs`, `command.rs`, `attachment_overlap.rs` and updated `lib.rs`; the smoke covers
+  the phase-3 entry points (`validate_pipeline_layout`, `validate_query_set_descriptor` +
+  `validate_query_resolve`, `validate_dispatch_workgroups` + `validate_set_vertex_buffer`,
+  `validate_color_attachment_overlaps`, plus earlier checks).
+- memory preflight guard: the accepted phase-3 `proof-summary.txt` starts with
+  `VM memory preflight: guest MemTotal 6063432 kB (~5.78 GiB) >= 5500000 kB; OK` — the guard
+  ran in the accepted 400 s proof. `prove.sh --preflight` on the current 6 GiB VM passes
+  (exit 0, no proof run, evidence unchanged); with `RATTLE_PROOF_MIN_MEM_KB=999999999` it
+  prints the OOM explanation + `limactl stop/edit/start` remediation and exits 2. `bash -n`
+  passes.
+- historical next-batch: 292 s; proved ELF 360 896 B `6cdac30d…`, proof crate 20 files
+  `3bc43ad2…` (main 18 825 B), smoke `b4667d04…`/668 352 B `f986f3b2…`; record in
+  `proof/next-batch/` (binary not preserved), not current. Its history includes the 2 GiB
+  **OOM-kill** (exit 137 at 397 s), the 1 s compile-error attempt, and the resize to
+  4 CPUs / 6 GiB.
 - historical final-batch (fully-extended smoke): 336 s; proved ELF 295 592 B `d6ce51c7…`,
   proof crate 17 files `e9a15f6a…`, smoke `b5c473c1…`/523 744 B `6a8beb4d…`; record in
   `proof/final-batch/` (binary not preserved), not current.
@@ -1194,10 +1226,9 @@ convenience for the next stage, not a dependency of the stage 1 path.
 
 - native execution of the emitted ELF (stage 1 or proved) on a real x86-64 Linux host — only
   `qemu-x86_64` user-mode emulation in the arm64 VM was run;
-- a **cold** (`--force`) rebuild or fresh clean-checkout build for the next batch: it was
-  incremental (46 s full rebuild of wgpu+smoke, then a 6 s smoke-only run; library steps
-  cached, 21 library artifacts unchanged since phase 1); the 435 s clean-checkout identity
-  result is phase-1 only;
+- a **cold** (`--force`) rebuild or fresh clean-checkout build for phase 3: it was
+  incremental (52 s full rebuild of wgpu+smoke; library steps cached, 21 library artifacts
+  unchanged since phase 1); the 435 s clean-checkout identity result is phase-1 only;
 - the full-rattle **download + extraction from scratch** (`prove.sh`'s first-use path): the
   lead had already downloaded the tarball and extracted `local/full-rattle`; the pins were
   verified and the existing tree reused, but the 925 MB fetch / `tar` extraction through the
@@ -1220,17 +1251,18 @@ convenience for the next stage, not a dependency of the stage 1 path.
   test bodies were not executed. The smoke ELF's exit 0 came from QEMU user-mode emulation in
   an arm64 Linux VM, not from native x86-64 hardware and not from a Rattle verdict.
 - The `prove.sh` memory-safety verdict applies to the generated single-crate snapshot at the
-  recorded tree hash (current: `src/` `1fdd16bd…` + smoke `b4667d04…` → proof crate 20 files
-  `3bc43ad2…`); it does not cover `src/tests.rs`/Cargo integration tests, and there are no
+  recorded tree hash (current: `src/` `a77dc59b…` + smoke `fc070fd5…` → proof crate 24 files
+  `3bb27cb8…`); it does not cover `src/tests.rs`/Cargo integration tests, and there are no
   AnTT functional contracts. A source edit invalidates it for the new source — re-run
   `prove.sh` after edits settle. It is not a security audit, and the proved binary is
-  x86-64 Linux (run under qemu here). Final-batch (`d6ce51c7…`), final-batch-first
-  (`1187e90b…`), batch-2 (`0b230298…`), batch-2-first (`77043f08…`) and phase-1 (`229b0083…`)
-  hashes are historical; the batch-2 pre-fix run is not batch-2 evidence. The accepted
-  next-batch proof required resizing the VM from 2 GiB / 2 CPU to 4 CPUs / 6 GiB after an
-  OOM-kill (exit 137 at 397 s); `prove.sh` now guards this with a preflight `MemTotal` check
-  (below 5,500,000 kB → exit 2 with resize commands; it never auto-resizes), and its printed
-  VM setup instructions create a 6 GiB / 4 CPU VM.
+  x86-64 Linux (run under qemu here). Next-batch (`6cdac30d…`), final-batch (`d6ce51c7…`),
+  final-batch-first (`1187e90b…`), batch-2 (`0b230298…`), batch-2-first (`77043f08…`) and
+  phase-1 (`229b0083…`) hashes are historical; the batch-2 pre-fix run is not batch-2
+  evidence. The 19-module next-batch proof required resizing the VM from 2 GiB / 2 CPU to
+  4 CPUs / 6 GiB after an OOM-kill (exit 137 at 397 s); `prove.sh` now guards this with a
+  preflight `MemTotal` check (below 5,500,000 kB → exit 2 with resize commands; it never
+  auto-resizes), its printed VM setup instructions create a 6 GiB / 4 CPU VM, and the
+  accepted phase-3 proof ran with the preflight OK line recorded in `proof-summary.txt`.
 - The `.rti/.rtc/.object` formats are Rattle-internal, not stable public formats.
 
 ## File and artifact map
@@ -1247,8 +1279,8 @@ convenience for the next stage, not a dependency of the stage 1 path.
 | [`tools/rattle-smoke/src/main.rs`](../tools/rattle-smoke/src/main.rs) | smoke source (not modified here; the proof crate embeds it as `main`) |
 | `build/rattle-arm64/` | generated: `libs/` (21 files), 10 flat wgpu/smoke artifacts, `logs/`, `summary.txt`, `SHA256SUMS` |
 | `build/rattle-arm64/logs/` | every `.out`/`.err` and the exact per-step `*.cmd` argv, copied from `$RATTLE_DIR/local/logs` |
-| `build/rattle-arm64/proof/` | generated by `prove.sh`: current next-batch `proof_wgpu.bin` (360 896 B, `6cdac30d…`), `rattle-proof-wgpu.{out,err}`, `rattle-proof-run.{out,err}`, `proof-summary.txt`, `README.txt`, `src/` (20 `.rs`, hash `3bc43ad2…`), `SHA256SUMS` (90 files); historical `final-batch/` (d6ce51c7… record), `final-batch-first/` (1187e90b…), `batch-2/` (0b230298… record), `batch-2-first/` (77043f08…), `phase-1/`, `lead-manual/` (lead's phase-1 run, marked PHASE-1) |
-| `build/rattle-arm64/run-logs/` | run-level logs + `README.txt`: phase-1 `build-force`, `build-cached-smoke-rebuilt`, `build-all-cached`, `build-rebuild-after-tests-edit`, `build-final-all-cached`, `clean-checkout-build`, `prove`, `clean-setup-partial`, `setup-bad-url-retry`; batch-2-first `build-batch2-first-rebuild.out`, `prove-batch2-first.{out,err}`; batch-2 extended `build-batch2-smoke-extend.out`, `prove-batch2-final.{out,err}`, `prove-batch2-final-timing.err`; final-batch-first `build-final-batch-first-smoke-extend.out`, `prove-final-batch-first.{out,err}`; final-batch `build-final-batch-smoke-extend.out`, `prove-final-batch-console.out`, `prove-final-batch.{out,err}`, `prove-final-batch-timing.err`; current next-batch `build-next-batch-smoke-extend.out`, `prove-next-batch-console.out`, `prove-next-batch.{out,err}`, `prove-next-batch-timing.err`, `prove-next-batch-attempt1-failed.{out,err}`, `prove-next-batch-attempt2-oom.{out,err}` |
+| `build/rattle-arm64/proof/` | generated by `prove.sh`: current phase-3 `proof_wgpu.bin` (383 480 B, `e916271e…`), `rattle-proof-wgpu.{out,err}`, `rattle-proof-run.{out,err}`, `proof-summary.txt`, `README.txt`, `src/` (24 `.rs`, hash `3bb27cb8…`), `SHA256SUMS` (103 files); historical `next-batch/` (6cdac30d… record + attempt logs), `final-batch/` (d6ce51c7… record), `final-batch-first/` (1187e90b…), `batch-2/` (0b230298… record), `batch-2-first/` (77043f08…), `phase-1/`, `lead-manual/` (lead's phase-1 run, marked PHASE-1) |
+| `build/rattle-arm64/run-logs/` | run-level logs + `README.txt`: phase-1 `build-force`, `build-cached-smoke-rebuilt`, `build-all-cached`, `build-rebuild-after-tests-edit`, `build-final-all-cached`, `clean-checkout-build`, `prove`, `clean-setup-partial`, `setup-bad-url-retry`; batch-2-first `build-batch2-first-rebuild.out`, `prove-batch2-first.{out,err}`; batch-2 extended `build-batch2-smoke-extend.out`, `prove-batch2-final.{out,err}`, `prove-batch2-final-timing.err`; final-batch-first `build-final-batch-first-smoke-extend.out`, `prove-final-batch-first.{out,err}`; final-batch `build-final-batch-smoke-extend.out`, `prove-final-batch-console.out`, `prove-final-batch.{out,err}`, `prove-final-batch-timing.err`; next-batch `build-next-batch-smoke-extend.out`, `prove-next-batch-console.out`, `prove-next-batch.{out,err}`, `prove-next-batch-timing.err`, `prove-next-batch-attempt1-failed.{out,err}`, `prove-next-batch-attempt2-oom.{out,err}`; current phase-3 `build-phase3.out`, `prove-phase3.out`, `prove-phase3-timing.err` |
 | `build/rattle-arm64/clean-checkout-build/` | phase-1 historical clean-checkout cold build evidence: `summary.txt`, `SHA256SUMS`, `README.txt` (not current; see `README.txt`) |
 | `$RATTLE_DIR/local/{libs,wgpu,logs,stamps}` | stage1 working cache; stamps drive incremental rebuilds |
 | `$RATTLE_DIR/local/proof-wgpu/` | generated proof crate (`src/`, no tests) + proved ELF + proof logs/summary |

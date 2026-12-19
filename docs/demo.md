@@ -29,13 +29,13 @@ resource. The only files the site loads are the four local assets next to
 
 Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages enabled from `main` / `docs`; HTTP 200).
 
-> **Current next-batch evidence (2026-12-20):** 968 Cargo tests passing
-> (0 failed, 2 ignored doc-tests); `src/` is 19 modules and the proof crate is
-> 20 files; a full Rattle `--proved` run exited 0 in 292 s with a 360,896 B
-> proved ELF (SHA-256 `6cdac30d…`, BuildID `55ce830f0a9c4fa6`); the VM was
-> resized to 6 GiB after an OOM attempt. The current smoke ELF is 668,352 B
-> (`f986f3b2…`, BuildID `0cdee809…`). See
-> [`docs/phase2-review.md`](./phase2-review.md) and
+> **Current phase-3 evidence (2026-12-20):** 1188 Cargo tests passing
+> (0 failed, 3 ignored doc-tests); `src/` is 23 modules and the proof crate is
+> 24 files; a full Rattle `--proved` run exited 0 in 400 s on the 6 GiB VM with
+> a 383,480 B proved ELF (SHA-256 `e916271e…`, BuildID `b300c01dfa6824f6`).
+> The smoke ELF is 717,096 B (`287ebce4…`, BuildID `a55f8f8f…`), from a 52 s
+> stage-1 full rebuild (46 s wgpu_rattle + 3 s smoke). See
+> [`docs/phase3-review.md`](./phase3-review.md) and
 > [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
 
 ---
@@ -327,9 +327,10 @@ backdrop and the `<noscript>` note explains the lab needs JS.
   architectural, not a claim that this frame is validated: the Rust/Rattle
   validators gate the CPU-side WebGPU descriptors (texture formats and format
   features, copy layouts, vertex strides, render-pipeline state, render passes,
-  bind-group resources) — the layer a WebGPU implementation consumes before it
-  rasterises. WGSL/naga and shader compilation are explicitly outside the proof
-  slice (§6).
+  bind-group resources, pipeline layouts, queries, command state and
+  attachment-overlap identities) — the layer a WebGPU implementation consumes
+  before it rasterises. WGSL/naga and shader compilation are explicitly outside
+  the proof slice (§6).
 - The scene is a deterministic toy showcase: 24 flat-shaded facets, three
   tilted tori (72×6 segments each), 520 star quads plus two halo quads, a
   projected ground grid, one key light + fill light + fresnel rim.
@@ -701,12 +702,12 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 | Render Lab — layout | no horizontal page overflow at 1440, 1200, 1100, 1000, 900, 820, 800, 770, 768, 760, 700, 600, 480, 390, 360, 320 px; nav fits on one line at 768 px+; stage 1158×622 → 950×511 → 356×267 → 286×215 at 320 px |
 | Interactive checks | preset clicks flip verdicts; editing fields updates live; feature toggle flips `UnalignedBytesPerRow` → accepted; limits override defaults; keyboard tab roving; URL hash restores tab/controls/verdict and scrolls to the lab |
 | Link check | every `github.com/.../blob/main/...` path referenced by the page exists in the repo (at time of writing); `demo.md` is linked via GitHub because Pages may transform `.md` |
-| Next-batch audit (2026-12-20) | [`docs/phase2-review.md`](./phase2-review.md): `cargo test --locked` → 968 passed, 0 failed, 2 ignored; 6 new independent probes; `--proved` exit 0 in 292 s with the 360,896 B ELF (`6cdac30d…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers (the audit's F1). |
-| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU backend (`apple · metal-3`), 60 fps, drawing buffer 1158×622, 0 console/page errors; shows refreshed 968-test/292 s stats and the live Render Lab. |
+| Phase-3 audit (2026-12-20) | [`docs/phase3-review.md`](./phase3-review.md): `cargo test --locked` → 1188 passed, 0 failed, 3 ignored; 7 new independent probes; `--proved` exit 0 in 400 s with the 383,480 B ELF (`e916271e…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers (the audit's F1). |
+| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU backend (`apple · metal-3`), 60 fps, drawing buffer 1158×622, 0 console/page errors; shows refreshed 1188-test/400 s stats and the live Render Lab. |
 
 The page is fully static. The only browser artifact checked in is
 [`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab at
-60 fps + start of the Validation Lab), recaptured for the next batch.
+60 fps + start of the Validation Lab), recaptured for phase 3.
 
 ---
 
@@ -764,6 +765,7 @@ The page is fully static. The only browser artifact checked in is
   per-format table shown above for every scenario; the CLI is not a general
   fuzzer. The JS lab mirrors only the subset listed in §5/§6. Neither replaces
   the Cargo differential suite or an audit (see
+  [`docs/phase3-review.md`](./phase3-review.md),
   [`docs/phase2-review.md`](./phase2-review.md),
   [`docs/phase1-final-review.md`](./phase1-final-review.md) and
   [`docs/phase1-batch2-review.md`](./phase1-batch2-review.md)).

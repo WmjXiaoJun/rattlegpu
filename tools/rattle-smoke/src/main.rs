@@ -4,6 +4,7 @@
 //! It exercises one valid and one invalid path in each ported module and
 //! returns 0 only when every check matches the expected result.
 
+use wgpu_rattle::attachment_overlap::{validate_color_attachment_overlaps, AttachmentIdentity};
 use wgpu_rattle::bind_group::{
     validate_bind_group_layout, validate_dynamic_bindings, BindGroupDynamicBindingData,
     BindGroupLayoutEntry, BindGroupLayoutValidationContext, BindingType, ShaderStages,
@@ -17,6 +18,10 @@ use wgpu_rattle::binding::{
 };
 use wgpu_rattle::buffer::{
     validate_buffer_descriptor, BufferDescriptor, BufferValidationContext,
+};
+use wgpu_rattle::command::{
+    validate_dispatch_workgroups, validate_set_vertex_buffer, BufferMetadata,
+    CommandStateContext,
 };
 use wgpu_rattle::copy::{
     validate_linear_texture_data, validate_texture_copy_range, CopySide, TexelCopyBufferLayout,
@@ -34,6 +39,13 @@ use wgpu_rattle::format::{TextureAspect, TextureFormat, TextureFormatFeatures};
 use wgpu_rattle::format_features::FormatFeatureToggles;
 use wgpu_rattle::limits::Limits;
 use wgpu_rattle::origin::Origin3d;
+use wgpu_rattle::pipeline_layout::{
+    validate_pipeline_layout, PipelineLayoutDescriptor, PipelineLayoutValidationContext,
+};
+use wgpu_rattle::query::{
+    validate_query_resolve, validate_query_set_descriptor, QueryFeatureToggles,
+    QuerySetDescriptor, QueryType,
+};
 use wgpu_rattle::pass::{
     validate_render_pass, AttachmentView, Color, LoadOp, PassValidationContext,
     RenderPassColorAttachment, RenderPassDescriptor, StoreOp,
@@ -546,6 +558,40 @@ fn main() -> u8 {
     };
     if validate_render_pass(&pass_desc, &pass_ctx).is_err() {
         return 105;
+    }
+
+    // Phase 3: pipeline layout, queries, command state and attachment overlap.
+    let pipeline_layout_desc = PipelineLayoutDescriptor::new(Vec::new(), 0);
+    let pipeline_layout_ctx = PipelineLayoutValidationContext::default();
+    if validate_pipeline_layout(&pipeline_layout_desc, &pipeline_layout_ctx).is_err() {
+        return 106;
+    }
+
+    let query_set_desc = QuerySetDescriptor {
+        ty: QueryType::Occlusion,
+        count: 8,
+    };
+    let query_set_info = match validate_query_set_descriptor(&query_set_desc, QueryFeatureToggles::NONE) {
+        Ok(info) => info,
+        Err(_) => return 107,
+    };
+    let query_dst_buffer = BufferInfo::new(4096, BufferUsages::QUERY_RESOLVE);
+    if validate_query_resolve(&query_set_info, 0, 2, 0, &query_dst_buffer).is_err() {
+        return 108;
+    }
+
+    let command_ctx = CommandStateContext::default();
+    if validate_dispatch_workgroups([1, 1, 1], &command_ctx).is_err() {
+        return 109;
+    }
+    let vertex_buffer_meta = BufferMetadata::new(64, BufferUsages::VERTEX);
+    if validate_set_vertex_buffer(0, Some(&vertex_buffer_meta), 0, None, &command_ctx).is_err() {
+        return 110;
+    }
+
+    let overlap_identity = AttachmentIdentity::d2(1, 0, 0);
+    if validate_color_attachment_overlaps(&[Some(overlap_identity)], &[]).is_err() {
+        return 111;
     }
 
     0

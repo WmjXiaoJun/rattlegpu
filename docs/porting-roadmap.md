@@ -66,7 +66,7 @@ host; Rattle does not use Cargo and never depends on upstream wgpu.
 Status: implemented in Rust-dialect Rattle source, compiled natively on arm64
 macOS and checked by the full Rattle `--proved` pipeline (Rust-dialect memory
 safety verdict for the modules + smoke main). The Cargo differential/oracle
-suite has 968 passing tests (plus 2 ignored doc-tests); the latest next-batch proof
+suite has 1188 passing tests (plus 3 ignored doc-tests); the latest phase-3 proof
 run is recorded in docs/local-rattle-arm64.md. Functional contracts in
 AnTT are designed but not yet checked; see `docs/verification-plan.md`,
 `docs/local-rattle-arm64.md`, and `docs/phase1-batch2-review.md`.
@@ -94,10 +94,14 @@ orchestration (`src/copy_command.rs`), and render-pipeline state validation
 (`src/pipeline.rs`), plus a CLI/browser demo. The next batch adds render-pass
 attachment validation (`src/pass.rs`), bind-group resource-entry validation
 (`src/bind_group_resource.rs`), and the format sample-type/feature tables
-(`src/format_features.rs`), alongside a real GPU-rendered demo scene. See
+(`src/format_features.rs`), alongside a real GPU-rendered demo scene. The phase-3 batch adds
+pipeline-layout validation (`src/pipeline_layout.rs`), query sets/timestamp
+writes/query resolve (`src/query.rs`), command-state checks for vertex/index
+buffers, draws, indirect draws and dispatches (`src/command.rs`), and an
+attachment-overlap helper (`src/attachment_overlap.rs`). See
 `docs/phase1-review.md`, `docs/phase1-batch2-review.md`,
-`docs/phase1-final-review.md`, `docs/phase2-review.md`, and `docs/demo.md`.
-Still to port below.
+`docs/phase1-final-review.md`, `docs/phase2-review.md`,
+`docs/phase3-review.md`, and `docs/demo.md`. Still to port below.
 
 Port the rest of the host-independent types, keeping the same error enums and
 ordering:

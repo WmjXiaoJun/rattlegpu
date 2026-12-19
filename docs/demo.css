@@ -2734,6 +2734,11 @@ strong {
 .mix-bind-group-resource { background: #45b6e8; }
 .mix-pass { background: #d4a6ff; }
 .mix-phase2-audit { background: #ffa8c4; }
+.mix-pipeline-layout { background: #79ccff; }
+.mix-query { background: #ffcf7a; }
+.mix-command { background: #b6e36b; }
+.mix-attachment-overlap { background: #ff96aa; }
+.mix-phase3-audit { background: #f0c4ff; }
 
 .mix-legend {
   display: flex;

@@ -6,6 +6,11 @@
 > `tests/sampler_tests.rs`; see `docs/phase1-review.md`. The phase-0 gap notes
 > below for those APIs are superseded.
 >
+> **Phase-3 addendum (2026-12-20):** pipeline-layout, query, command-state and
+> attachment-overlap tests live in `tests/pipeline_layout_tests.rs`,
+> `tests/query_tests.rs`, `tests/command_tests.rs` and
+> `tests/attachment_overlap_tests.rs`.
+>
 > **Next-batch addendum (2026-12-20):** render-pass, bind-group-resource and
 > format-feature tests live in `tests/pass_tests.rs`,
 > `tests/bind_group_resource_tests.rs` and `tests/format_features_tests.rs`;
