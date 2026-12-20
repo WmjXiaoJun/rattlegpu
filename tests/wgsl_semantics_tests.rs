@@ -3162,3 +3162,142 @@ fn builtin_must_use_allows_used_values_and_side_effecting_builtins() {
         SemanticErrorKind::MustUseResult
     ));
 }
+
+// ---------------------------------------------------------------------------
+// Module directives and extension-gated builtins (v0.8.0)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn module_directives_expose_enabled_and_required_extensions() {
+    let source = r#"
+enable primitive_index, dual-source-blending;
+requires packed_4x8_integer_dot_product, unrestricted-pointer-parameters;
+diagnostic(off, derivative_uniformity);
+@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+"#;
+    let program = check_ok(source);
+    assert_eq!(program.directives.len(), 5);
+    assert_eq!(program.directives[0].name, "primitive_index");
+    assert_eq!(program.directives[1].name, "dual-source-blending");
+    assert_eq!(program.directives[2].name, "packed_4x8_integer_dot_product");
+    assert_eq!(program.directives[3].name, "unrestricted-pointer-parameters");
+    assert_eq!(program.directives[4].name, "derivative_uniformity");
+    assert_eq!(
+        program.enabled_extensions,
+        vec![
+            "primitive_index".to_string(),
+            "dual_source_blending".to_string()
+        ]
+    );
+    assert_eq!(
+        program.required_extensions,
+        vec![
+            "packed_4x8_integer_dot_product".to_string(),
+            "unrestricted_pointer_parameters".to_string()
+        ]
+    );
+    assert!(program.is_extension_enabled("primitive_index"));
+    assert!(program.is_extension_enabled("dual-source-blending"));
+    assert!(program.is_extension_enabled("dual_source_blending"));
+    assert!(!program.is_extension_enabled("subgroups"));
+    assert!(program.is_extension_required("packed_4x8_integer_dot_product"));
+    assert!(!program.is_extension_required("primitive_index"));
+}
+
+#[test]
+fn directive_names_are_validated() {
+    // Unknown extension names in either directive.
+    let error = expect_only_error(
+        "enable not_an_extension;\n@compute @workgroup_size(1) fn cs() {}",
+        SemanticErrorKind::UnknownExtension,
+    );
+    assert_eq!(error.span.text("enable not_an_extension;\n@compute @workgroup_size(1) fn cs() {}"), "not_an_extension");
+    let error = expect_only_error(
+        "requires not_an_extension;\n@compute @workgroup_size(1) fn cs() {}",
+        SemanticErrorKind::UnknownExtension,
+    );
+    assert!(error.message.contains("requires"));
+    assert!(error.message.contains("not_an_extension"));
+
+    // Duplicates, including through an alias spelling.
+    let source = "enable f16;\nenable shader-f16;\n@compute @workgroup_size(1) fn cs() {}";
+    let error = expect_only_error(source, SemanticErrorKind::DuplicateExtensionDirective);
+    assert_eq!(error.span.text(source), "shader-f16");
+    let source = "requires unrestricted_pointer_parameters;\nrequires unrestricted-pointer-parameters;\n@compute @workgroup_size(1) fn cs() {}";
+    let error = expect_only_error(source, SemanticErrorKind::DuplicateExtensionDirective);
+    assert!(error.message.contains("required"));
+    let source = "enable f16, f16;\n@compute @workgroup_size(1) fn cs() {}";
+    let error = expect_only_error(source, SemanticErrorKind::DuplicateExtensionDirective);
+    assert_eq!(error.span.text(source), "f16");
+
+    // Same extension enabled and required.
+    let source = "enable f16;\nrequires shader-f16;\n@compute @workgroup_size(1) fn cs() {}";
+    let error = expect_only_error(source, SemanticErrorKind::ConflictingExtensionDirectives);
+    assert_eq!(error.span.text(source), "shader-f16");
+    assert!(error.message.contains("both enabled and required"));
+    let source = "requires f16;\nenable f16;\n@compute @workgroup_size(1) fn cs() {}";
+    let error = expect_only_error(source, SemanticErrorKind::ConflictingExtensionDirectives);
+    assert_eq!(error.span.text(source), "f16");
+
+    // Diagnostic directives: unknown rule name and missing severity (the
+    // latter can only be produced by a hand-built AST).
+    let source = "diagnostic(off, bogus_rule);\n@compute @workgroup_size(1) fn cs() {}";
+    let error = expect_only_error(source, SemanticErrorKind::InvalidDiagnosticDirective);
+    assert_eq!(error.span.text(source), "bogus_rule");
+    assert!(error.message.contains("derivative_uniformity"));
+    check_ok("diagnostic(off, subgroup_uniformity);\n@compute @workgroup_size(1) fn cs() {}");
+    check_ok("diagnostic(info, my_namespace.my_rule);\n@compute @workgroup_size(1) fn cs() {}");
+
+    // Duplicate diagnostic directives are permitted and inert.
+    let program = check_ok(
+        "diagnostic(off, derivative_uniformity);\ndiagnostic(error, derivative_uniformity);\n@compute @workgroup_size(1) fn cs() {}",
+    );
+    assert_eq!(program.directives.len(), 2);
+}
+
+#[test]
+fn extension_builtins_are_gated_in_semantics() {
+    let cases: [(&str, &str); 8] = [
+        ("primitive_index", "primitive_index"),
+        ("clip_distances", "clip_distances"),
+        ("global_invocation_index", "linear_indexing"),
+        ("workgroup_index", "linear_indexing"),
+        ("subgroup_invocation_id", "subgroups"),
+        ("subgroup_size", "subgroups"),
+        ("subgroup_id", "subgroups"),
+        ("num_subgroups", "subgroups"),
+    ];
+    for (builtin, extension) in cases {
+        let source = format!("@compute @workgroup_size(1) fn cs(@builtin({builtin}) x: u32) {{}}");
+        let error = expect_only_error(source.as_str(), SemanticErrorKind::BuiltinRequiresExtension);
+        assert_eq!(error.span.text(source.as_str()), format!("@builtin({builtin})"));
+        assert!(error.message.contains(extension), "message: {}", error.message);
+
+        let enabled = format!(
+            "enable {extension};\n@compute @workgroup_size(1) fn cs(@builtin({builtin}) x: u32) {{}}"
+        );
+        let program = check_ok(enabled.as_str());
+        assert!(program.is_extension_enabled(extension));
+    }
+
+    // Also gated inside structure declarations (even unused ones).
+    let source = "struct S { @builtin(clip_distances) c: array<f32, 8> }";
+    let error = expect_only_error(source, SemanticErrorKind::BuiltinRequiresExtension);
+    assert_eq!(error.span.text(source), "@builtin(clip_distances)");
+    check_ok("enable clip_distances;\nstruct S { @builtin(clip_distances) c: array<f32, 8> }");
+
+    // Core builtins and other builtin function names are unaffected.
+    check_ok(
+        "@compute @workgroup_size(1) fn cs(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {}",
+    );
+}
+
+#[test]
+fn scalar_types_are_not_extension_gated() {
+    // Deliberate omission: f16 / f64 / i64 / u64 are accepted without an
+    // `enable` directive even though WGSL gates some scalar types on extensions.
+    check_ok("fn f(x: f16, y: f64, a: i64, b: u64) {}");
+    check_ok("var<private> x: f16; var<private> y: f64; var<private> a: i64; var<private> b: u64;");
+}

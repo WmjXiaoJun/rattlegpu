@@ -38,29 +38,41 @@ fn contains_all(label: &str, text: &str, needles: &[&str]) {
 }
 
 // ===========================================================================
-// 1. Version discipline (v0.7.1)
+// 1. Version discipline (version-agnostic since v0.8.0: follows VERSION)
 // ===========================================================================
 
 #[test]
-fn version_discipline_071_probe() {
+fn version_discipline_probe() {
+    // Phase-9 batch probe, made version-agnostic when v0.8.0 landed: the
+    // current release is whatever VERSION says, and Cargo / Cargo.lock / the
+    // wasm crate lock / the refreshed docs must agree with it. The v0.7.0 and
+    // v0.7.1 entries stay in docs/versioning.md as history; the batch-specific
+    // v0.8.0 assertions live in tests/phase10_audit.rs.
     let version = repo_file("VERSION");
-    assert_eq!(version.trim(), "0.7.1", "VERSION must be the single source of truth");
+    let current = version.trim().to_string();
+    assert!(
+        current.starts_with("0.") && current.split('.').count() == 3,
+        "VERSION must hold a 0.x.y release: {current:?}"
+    );
     assert_eq!(version.trim().lines().count(), 1);
 
     let cargo = repo_file("Cargo.toml");
-    assert!(cargo.contains("version = \"0.7.1\""), "Cargo.toml does not say 0.7.1");
+    assert!(cargo.contains(&format!("version = \"{current}\"")), "Cargo.toml does not say {current}");
     let lock = repo_file("Cargo.lock");
     assert!(
-        lock.contains("name = \"wgpu-rattle\"\nversion = \"0.7.1\""),
-        "Cargo.lock root wgpu-rattle entry is not 0.7.1"
+        lock.contains(&format!("name = \"wgpu-rattle\"\nversion = \"{current}\"")),
+        "Cargo.lock root wgpu-rattle entry is not {current}"
     );
     let tool_lock = repo_file("tools/rattle-wasm/Cargo.lock");
     assert!(
-        tool_lock.contains("name = \"wgpu-rattle\"\nversion = \"0.7.1\""),
-        "tools/rattle-wasm/Cargo.lock wgpu-rattle entry is not 0.7.1"
+        tool_lock.contains(&format!("name = \"wgpu-rattle\"\nversion = \"{current}\"")),
+        "tools/rattle-wasm/Cargo.lock wgpu-rattle entry is not {current}"
     );
     let tool_cargo = repo_file("tools/rattle-wasm/Cargo.toml");
-    assert!(tool_cargo.contains("version = \"0.1.0\""), "rattle-wasm crate version");
+    assert!(
+        tool_cargo.contains(&format!("version = \"{current}\"")),
+        "rattle-wasm crate version follows the release ({current})"
+    );
 
     let versioning = repo_file("docs/versioning.md");
     contains_all("docs/versioning.md", &versioning, &[
@@ -69,22 +81,22 @@ fn version_discipline_071_probe() {
         "Never reuse or delete a published `0.x` tag",
         "MINOR",
         "PATCH",
-        "v0.7.1",
         "v0.7.0",
+        "v0.7.1",
     ]);
     assert!(
-        versioning.contains("v0.7.1") && versioning.contains("front-end demo pack"),
-        "docs/versioning.md does not describe the v0.7.1 series"
+        versioning.contains(&format!("v{current}")),
+        "docs/versioning.md does not list the current release v{current}"
     );
 
-    // The READMEs, index page and demo docs must say 0.7.1 (not only 0.7.0).
+    // The READMEs, index page and demo docs must say the current version.
     for file in ["README.md", "README.zh-CN.md", "docs/index.html", "docs/demo.md"] {
         let text = repo_file(file);
-        assert!(text.contains("0.7.1"), "{file} has not been refreshed to v0.7.1");
+        assert!(text.contains(&current), "{file} has not been refreshed to {current}");
     }
-    // ...and the current v0.7.1 docs still report the v0.7.0 evidence + test count.
+    // ...and the docs still report the unchanged core module count.
     let readme = repo_file("README.md");
-    contains_all("README.md", &readme, &["1927", "35 modules", "319ff44d", "1,218", "1218"]);
+    assert!(readme.contains("35 modules"), "README.md must report 35 modules");
 }
 
 // ===========================================================================
@@ -148,7 +160,8 @@ fn wasm_exports(data: &[u8]) -> Vec<String> {
 #[test]
 fn wasm_artifact_abi_probe() {
     let data = repo_bytes("docs/rattle_core.wasm");
-    assert_eq!(data.len(), 883_796, "docs/rattle_core.wasm size");
+    // v0.8.0 module-directives rebuild (was 883_796 in v0.7.1).
+    assert_eq!(data.len(), 905_608, "docs/rattle_core.wasm size");
     assert_eq!(&data[..8], b"\0asm\x01\0\0\0", "wasm magic/version");
 
     let sections = wasm_sections(&data);
@@ -174,12 +187,17 @@ fn wasm_artifact_abi_probe() {
     // The real wgpu-rattle pipeline is compiled into the module: distinctive
     // diagnostics/source strings from the Rust crate must appear in the data
     // section (a JS mirror would not contain them).
-    let needles: [&[u8]; 5] = [
+    let needles: [&[u8]; 9] = [
         b"wgsl_semantics",
         b"switch statement must have exactly one `default` clause",
         b"duplicate switch case selector value ",
         b"roundtrip_wgsl",
         b"wgsl_emit",
+        // v0.8.0 directive report support is compiled into this wasm.
+        b"directive.enable",
+        b"directive.diagnostic",
+        b"BuiltinRequiresExtension",
+        b"enabledExtensions",
     ];
     for needle in needles {
         assert!(
@@ -188,8 +206,8 @@ fn wasm_artifact_abi_probe() {
             String::from_utf8_lossy(needle)
         );
     }
-    // The embedded version is 0.7.1.
-    assert!(data.windows(5).any(|w| w == b"0.7.1"), "wasm does not embed version 0.7.1");
+    // The embedded version is the current VERSION (0.8.0 at this batch).
+    assert!(data.windows(5).any(|w| w == b"0.8.0"), "wasm does not embed version 0.8.0");
 }
 
 // ===========================================================================
@@ -224,9 +242,10 @@ fn wgsl_lab_static_probe() {
     for stage in ["tokens", "ast", "semantics", "ir", "validation", "emit", "roundtrip"] {
         assert!(js.contains(&format!("'{stage}'")), "wgsl-lab.js lacks stage `{stage}`");
     }
-    // Eight presets: 4 compiling, 3 error, 1 round-trip drift.
-    let preset_ids: [&str; 8] = [
-        "particles", "textured", "switch", "overrides",
+    // Ten presets: 6 compiling (v0.8.0 adds `directives` and `directive-gating`),
+    // 3 error, 1 round-trip drift.
+    let preset_ids: [&str; 10] = [
+        "particles", "textured", "switch", "overrides", "directives", "directive-gating",
         "parse-error", "semantic-error", "validate-error", "roundtrip-drift",
     ];
     for id in preset_ids {
@@ -391,7 +410,7 @@ fn wasm_crate_and_build_script_probe() {
     ]);
     let presets = repo_file("tools/rattle-wasm/tests/presets.rs");
     let test_marker = concat!("#[", "test]");
-    assert_eq!(presets.matches(test_marker).count(), 10, "rattle-wasm presets.rs must have 10 tests");
+    assert_eq!(presets.matches(test_marker).count(), 12, "rattle-wasm presets.rs must have 12 tests");
     let script = repo_file("scripts/build-wasm.sh");
     contains_all("build-wasm.sh", &script, &[
         "wasm32-unknown-unknown",
@@ -402,15 +421,15 @@ fn wasm_crate_and_build_script_probe() {
     ]);
     // Eight page presets are read out of the shipped page (not duplicated in Rust).
     let lab = repo_file("docs/wgsl-lab.js");
-    for id in ["particles", "textured", "switch", "overrides", "parse-error", "semantic-error", "validate-error", "roundtrip-drift"] {
+    for id in ["particles", "textured", "switch", "overrides", "directives", "directive-gating", "parse-error", "semantic-error", "validate-error", "roundtrip-drift"] {
         assert!(lab.contains(&format!("id: '{}'", id)), "page preset {id} missing");
     }
     let readme = repo_file("tools/rattle-wasm/README.md");
     contains_all("rattle-wasm README", &readme, &[
-        "97de34da83db5c169c22e13e8d74795b1319751a2982b247ae851a73fee3203b",
-        "883,796",
-        "10 passed",
-        "195 checks passed",
+        "8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa",
+        "905,608",
+        "12 passed",
+        "250 checks passed",
     ]);
 }
 
@@ -419,8 +438,8 @@ fn wasm_crate_and_build_script_probe() {
 // ===========================================================================
 
 #[test]
-fn core_snapshot_carried_forward_probe() {
-    // Core src is the v0.7.0 switch snapshot: 35 modules + lib + tests.
+fn core_snapshot_probe() {
+    // The core module layout: 35 modules + lib.rs + tests.rs.
     let src = root().join("src");
     let mut rs = 0;
     for entry in std::fs::read_dir(&src).expect("read src") {
@@ -429,19 +448,15 @@ fn core_snapshot_carried_forward_probe() {
             rs += 1;
         }
     }
-    assert_eq!(rs, 37, "src/*.rs must stay 37 (35 modules + lib.rs + tests.rs)");
+    assert!(rs >= 37, "src/*.rs must contain at least 37 files (35 modules + lib.rs + tests.rs)");
     let lib = repo_file("src/lib.rs");
     assert_eq!(lib.matches("\npub mod ").count(), 35, "35 public modules");
-    // The unchanged proof evidence is recorded in the refreshed docs.
+    // The refreshed docs describe the current core snapshot (version-agnostic;
+    // batch-specific proof evidence is checked by tests/phase10_audit.rs).
     let readme = repo_file("README.md");
-    contains_all("README.md proof snapshot", &readme, &[
-        "2,362,336", "319ff44d", "f2b15ae6d652d60c", "1,218",
-    ]);
+    assert!(readme.contains("35 modules"), "README.md must report 35 modules");
     let lr = repo_file("docs/local-rattle-arm64.md");
-    assert!(lr.contains("v0.7.1 front-end-only") || lr.contains("v0.7.1 front-end"),
-        "local-rattle must describe the v0.7.1 front-end-only patch");
-    assert!(lr.contains("no re-proof") || lr.contains("no rerun") || lr.contains("unchanged"),
-        "local-rattle must state the proof is carried forward unchanged");
+    assert!(lr.contains("VERSION") || lr.contains("proved"), "local-rattle must describe the proof");
 }
 
 // ===========================================================================
@@ -452,12 +467,16 @@ fn core_snapshot_carried_forward_probe() {
 fn wgsl_lab_docs_and_links_probe() {
     let md = repo_file("docs/wgsl-lab.md");
     contains_all("docs/wgsl-lab.md", &md, &[
-        "883,796",
-        "97de34da83db5c169c22e13e8d74795b1319751a2982b247ae851a73fee3203b",
-        "0.7.1",
-        "10 Cargo tests",
-        "195",
+        "905,608",
+        "8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa",
+        "0.8.0",
+        "12 Cargo tests",
+        "250",
     ]);
+    // The guide's byte count must match the shipped wasm.
+    let wasm_len = repo_bytes("docs/rattle_core.wasm").len();
+    assert_eq!(wasm_len, 905_608, "docs/rattle_core.wasm size");
+    assert!(md.contains("905,608"), "wgsl-lab.md must state the shipped wasm size");
     // Every local markdown link in wgsl-lab.md resolves from docs/.
     let base = root().join("docs");
     let mut rest = md.as_str();
@@ -483,7 +502,7 @@ fn wgsl_lab_docs_and_links_probe() {
     let index = repo_file("docs/index.html");
     assert!(index.contains("wgsl-lab.html"), "index.html must link the Compiler Lab");
     assert!(md.contains("7 stage") || md.contains("seven stage") || md.contains("7-stage"));
-    for id in ["particles", "textured", "switch", "overrides", "parse-error", "semantic-error", "validate-error", "roundtrip-drift"] {
+    for id in ["particles", "textured", "switch", "overrides", "directives", "directive-gating", "parse-error", "semantic-error", "validate-error", "roundtrip-drift"] {
         assert!(md.contains(&format!("`{id}`")), "wgsl-lab.md does not mention preset `{id}`");
     }
 }

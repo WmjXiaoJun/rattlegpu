@@ -9,10 +9,12 @@ use wgpu_rattle::wgsl_lexer::{
     LexErrorKind, Number, Punct, SourcePosition, Span, Token, TokenKind,
 };
 use wgpu_rattle::wgsl_parser::{
-    find_attribute, parse_expression, parse_module, parse_type, Attribute, BinaryOp, Block, Expr,
-    ExprKind, FunctionDecl, Literal, Module, ModuleItem, ParseError,
-    ParseErrorKind, Parser, Scalar, ShaderStage, StatementKind, StructDecl,
-    SwitchSelector, TemplateArg, Type, TypeKind, UnaryOp, VarDecl,
+    builtin_required_extension, canonical_extension_name, extension_kind, find_attribute,
+    is_known_extension, is_valid_diagnostic_rule, parse_expression, parse_module, parse_type,
+    Attribute, BinaryOp, Block, DiagnosticSeverity, Expr, ExprKind, ExtensionKind, FunctionDecl,
+    Literal, Module, ModuleDirectiveKind, ModuleItem, ParseError, ParseErrorKind, Parser, Scalar,
+    ShaderStage, StatementKind, StructDecl, SwitchSelector, TemplateArg, Type, TypeKind, UnaryOp,
+    VarDecl, DIAGNOSTIC_RULES, ENABLE_EXTENSIONS, LANGUAGE_EXTENSIONS,
 };
 
 // ---------------------------------------------------------------------------
@@ -2196,18 +2198,263 @@ fn unexpected_module_item_reports_expected_module_item() {
 }
 
 #[test]
-fn unsupported_constructs_are_explicit() {
+fn module_directives_parse_before_declarations() {
+    let source = "enable primitive_index;\nrequires packed_4x8_integer_dot_product;\ndiagnostic(off, derivative_uniformity);\n@compute @workgroup_size(1) fn main() {}";
+    let module = parse_ok(source);
+    assert_eq!(module.directives.len(), 3);
+    assert_eq!(module.items.len(), 1);
+    assert_eq!(module.span, Span::new(0, source.len()));
+
+    let enable = &module.directives[0];
+    assert_eq!(enable.kind, ModuleDirectiveKind::Enable);
+    assert_eq!(enable.name, "primitive_index");
+    assert_eq!(enable.severity, None);
+    assert_eq!(enable.rule, None);
+    assert_eq!(enable.span.text(source), "enable primitive_index;");
+    assert_eq!(enable.name_span.text(source), "primitive_index");
+    assert_eq!(enable.extension_name(), Some("primitive_index"));
+    assert!(enable.is_enable());
+
+    let requires = &module.directives[1];
+    assert_eq!(requires.kind, ModuleDirectiveKind::Requires);
+    assert_eq!(requires.name, "packed_4x8_integer_dot_product");
+    assert_eq!(requires.span.text(source), "requires packed_4x8_integer_dot_product;");
+    assert_eq!(requires.name_span.text(source), "packed_4x8_integer_dot_product");
+    assert!(requires.is_requires());
+
+    let diagnostic = &module.directives[2];
+    assert_eq!(diagnostic.kind, ModuleDirectiveKind::Diagnostic);
+    assert_eq!(diagnostic.name, "derivative_uniformity");
+    assert_eq!(diagnostic.rule.as_deref(), Some("derivative_uniformity"));
+    assert_eq!(diagnostic.severity, Some(DiagnosticSeverity::Off));
+    assert_eq!(diagnostic.span.text(source), "diagnostic(off, derivative_uniformity);");
+    assert_eq!(diagnostic.name_span.text(source), "derivative_uniformity");
+    assert_eq!(diagnostic.severity_span.unwrap().text(source), "off");
+    assert_eq!(diagnostic.diagnostic_rule(), Some("derivative_uniformity"));
+    assert_eq!(diagnostic.diagnostic_severity(), Some(DiagnosticSeverity::Off));
+    assert!(diagnostic.is_diagnostic());
+
+    assert_eq!(module.enabled_extensions(), vec!["primitive_index".to_string()]);
+    assert_eq!(
+        module.required_extensions(),
+        vec!["packed_4x8_integer_dot_product".to_string()]
+    );
+    assert!(module.is_extension_enabled("primitive_index"));
+    assert!(!module.is_extension_enabled("subgroups"));
+    assert!(module.is_extension_required("packed_4x8_integer_dot_product"));
+    assert!(!module.is_extension_required("primitive_index"));
+}
+
+#[test]
+fn module_directive_lists_trailing_commas_and_context_names() {
+    let source = "enable f16, subgroups,;\nrequires packed_4x8_integer_dot_product, unrestricted_pointer_parameters;\n@compute @workgroup_size(1) fn main() {}";
+    let module = parse_ok(source);
+    assert_eq!(module.directives.len(), 4);
+    assert_eq!(module.directives[0].name, "f16");
+    assert_eq!(module.directives[1].name, "subgroups");
+    assert_eq!(module.directives[2].name, "packed_4x8_integer_dot_product");
+    assert_eq!(module.directives[3].name, "unrestricted_pointer_parameters");
+    // Every name from a comma-separated list keeps the span of the whole
+    // directive; its name_span points at the name token.
+    assert_eq!(module.directives[0].span.text(source), "enable f16, subgroups,;");
+    assert_eq!(module.directives[1].span.text(source), "enable f16, subgroups,;");
+    assert_eq!(module.directives[0].name_span.text(source), "f16");
+    assert_eq!(module.directives[1].name_span.text(source), "subgroups");
+    assert_eq!(module.enabled_extensions(), vec!["f16".to_string(), "subgroups".to_string()]);
+    assert_eq!(
+        module.required_extensions(),
+        vec![
+            "packed_4x8_integer_dot_product".to_string(),
+            "unrestricted_pointer_parameters".to_string()
+        ]
+    );
+
+    // A namespaced diagnostic rule name (two name tokens separated by `.`).
+    let source = "diagnostic(warning, my_ns.my_rule);\n@compute @workgroup_size(1) fn main() {}";
+    let module = parse_ok(source);
+    let diagnostic = &module.directives[0];
+    assert_eq!(diagnostic.name, "my_ns.my_rule");
+    assert_eq!(diagnostic.rule.as_deref(), Some("my_ns.my_rule"));
+    assert_eq!(diagnostic.severity, Some(DiagnosticSeverity::Warning));
+    assert_eq!(diagnostic.name_span.text(source), "my_ns.my_rule");
+    assert_eq!(diagnostic.span.text(source), "diagnostic(warning, my_ns.my_rule);");
+
+    // Trailing comma before `)` in a diagnostic control.
+    let source = "diagnostic(info, derivative_uniformity,);\n@compute @workgroup_size(1) fn main() {}";
+    let module = parse_ok(source);
+    assert_eq!(module.directives[0].severity, Some(DiagnosticSeverity::Info));
+    assert_eq!(module.directives[0].name, "derivative_uniformity");
+
+    // Hyphenated WebGPU-feature-style extension aliases are joined into one
+    // name (and normalized by enabled_extensions()).
+    let source = "enable primitive-index, dual-source-blending;\n@compute @workgroup_size(1) fn main() {}";
+    let module = parse_ok(source);
+    assert_eq!(module.directives.len(), 2);
+    assert_eq!(module.directives[0].name, "primitive-index");
+    assert_eq!(module.directives[0].name_span.text(source), "primitive-index");
+    assert_eq!(module.directives[1].name, "dual-source-blending");
+    assert_eq!(module.directives[1].name_span.text(source), "dual-source-blending");
+    assert_eq!(
+        module.enabled_extensions(),
+        vec!["primitive_index".to_string(), "dual_source_blending".to_string()]
+    );
+    assert!(module.is_extension_enabled("primitive_index"));
+    assert!(module.is_extension_enabled("dual_source_blending"));
+
+    // Extension / diagnostic names are context-dependent names: keywords and
+    // reserved words are accepted as names and are not interpreted as such.
+    let module = parse_ok("enable requires;\nenable struct,;\n@compute @workgroup_size(1) fn main() {}");
+    assert_eq!(module.directives[0].name, "requires");
+    assert_eq!(module.directives[1].name, "struct");
+
+    // Stray `;` between directives does not end the directive section.
+    let module = parse_ok("; ; enable f16; ;\n@compute @workgroup_size(1) fn main() {}");
+    assert_eq!(module.enabled_extensions(), vec!["f16".to_string()]);
+    assert_eq!(module.items.len(), 1);
+
+    // A module that consists only of directives has no items.
+    let module = parse_ok("enable f16;");
+    assert_eq!(module.directives.len(), 1);
+    assert_eq!(module.items.len(), 0);
+}
+
+#[test]
+fn module_directive_ordering_is_enforced() {
     let cases = [
-        ("enable f16;", "enable"),
-        ("requires wgpu_int64;", "requires"),
-        ("diagnostic(off, derivative_uniformity);", "diagnostic"),
+        ("fn f() {} enable f16;", "enable"),
+        ("struct S { a: f32 }\nrequires f16;", "requires"),
+        ("const_assert 1 < 2;\ndiagnostic(off, derivative_uniformity);", "diagnostic"),
+        ("var x: i32 = 1;\nenable f16;", "enable"),
+        ("alias A = f32;\nrequires packed_4x8_integer_dot_product;", "requires"),
+        ("@must_use enable f16;", "enable"),
     ];
     for (source, keyword) in cases {
         let error = parse_err(source);
-        assert_eq!(error.kind, ParseErrorKind::UnsupportedConstruct, "source {:?}", source);
+        assert_eq!(
+            error.kind,
+            ParseErrorKind::MisplacedDirective,
+            "source {:?}: {:?}",
+            source,
+            error
+        );
         assert_eq!(error.span.text(source), keyword, "source {:?}", source);
-        assert!(error.message.contains("not supported"));
+        assert!(error.message.contains("before all declarations"));
     }
+}
+
+#[test]
+fn malformed_module_directives_are_rejected() {
+    let source = "enable;";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::ExpectedIdentifier);
+    assert_eq!(error.span.text(source), ";");
+    assert!(error.message.contains("extension name"));
+
+    let source = "requires;";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::ExpectedIdentifier);
+    assert_eq!(error.span.text(source), ";");
+
+    let source = "enable f16";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedEndOfInput);
+    assert_eq!(error.span.start, source.len());
+
+    let source = "enable , f16;";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::ExpectedIdentifier);
+    assert_eq!(error.span.text(source), ",");
+
+    let source = "enable f16,, subgroups;";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::ExpectedIdentifier);
+    assert_eq!(error.span.text(source), ",");
+
+    let source = "diagnostic(verbose, derivative_uniformity);";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::InvalidModuleDirective);
+    assert_eq!(error.span.text(source), "verbose");
+    assert!(error.message.contains("unknown diagnostic severity"));
+
+    let source = "diagnostic(off);";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), ")");
+
+    let source = "diagnostic(off, derivative_uniformity";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedEndOfInput);
+    assert_eq!(error.span.start, source.len());
+
+    let source = "diagnostic(off, derivative_uniformity, extra);";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), "extra");
+
+    let source = "diagnostic(off, a.b.c);";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), ".");
+
+    let source = "diagnostic(off derivative_uniformity);";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), "derivative_uniformity");
+
+    let source = "diagnostic();";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::ExpectedIdentifier);
+    assert_eq!(error.span.text(source), ")");
+
+    let source = "diagnostic off, derivative_uniformity);";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), "off");
+}
+
+#[test]
+fn extension_registry_helpers() {
+    assert_eq!(ENABLE_EXTENSIONS.len(), 7);
+    assert_eq!(LANGUAGE_EXTENSIONS.len(), 4);
+    assert_eq!(DIAGNOSTIC_RULES.len(), 2);
+    assert_eq!(canonical_extension_name("primitive_index"), Some("primitive_index"));
+    assert_eq!(canonical_extension_name("primitive-index"), Some("primitive_index"));
+    assert_eq!(canonical_extension_name("dual-source-blending"), Some("dual_source_blending"));
+    assert_eq!(canonical_extension_name("shader-f16"), Some("f16"));
+    assert_eq!(canonical_extension_name("shader_f64"), Some("f64"));
+    assert_eq!(canonical_extension_name("linear_indexing"), Some("linear_indexing"));
+    assert_eq!(canonical_extension_name("f64"), Some("f64"));
+    assert_eq!(
+        canonical_extension_name("packed_4x8_integer_dot_product"),
+        Some("packed_4x8_integer_dot_product")
+    );
+    assert_eq!(canonical_extension_name("not_an_extension"), None);
+    assert_eq!(canonical_extension_name(""), None);
+    assert!(is_known_extension("subgroups"));
+    assert!(!is_known_extension("not_an_extension"));
+    assert_eq!(extension_kind("f16"), Some(ExtensionKind::Enable));
+    assert_eq!(
+        extension_kind("packed_4x8_integer_dot_product"),
+        Some(ExtensionKind::Language)
+    );
+    assert_eq!(extension_kind("not_an_extension"), None);
+
+    assert!(is_valid_diagnostic_rule("derivative_uniformity"));
+    assert!(is_valid_diagnostic_rule("subgroup_uniformity"));
+    assert!(is_valid_diagnostic_rule("my_ns.my_rule"));
+    assert!(!is_valid_diagnostic_rule("bogus"));
+    assert!(!is_valid_diagnostic_rule("a.b.c"));
+    assert!(!is_valid_diagnostic_rule(".rule"));
+    assert!(!is_valid_diagnostic_rule("rule."));
+
+    assert_eq!(builtin_required_extension("primitive_index"), Some("primitive_index"));
+    assert_eq!(builtin_required_extension("clip_distances"), Some("clip_distances"));
+    assert_eq!(builtin_required_extension("global_invocation_index"), Some("linear_indexing"));
+    assert_eq!(builtin_required_extension("workgroup_index"), Some("linear_indexing"));
+    assert_eq!(builtin_required_extension("subgroup_size"), Some("subgroups"));
+    assert_eq!(builtin_required_extension("num_subgroups"), Some("subgroups"));
+    assert_eq!(builtin_required_extension("position"), None);
+    assert_eq!(builtin_required_extension("vertex_index"), None);
 }
 
 #[test]

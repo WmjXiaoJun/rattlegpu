@@ -96,12 +96,18 @@
 //!   duplicate built-in in the same direction is rejected
 //!   ([`InterfaceErrorKind::DuplicateBuiltin`]); the same built-in may appear
 //!   once as an input and once as an output (for example `position`).
-//! * Built-ins recognised from the current WGSL table but gated by a language
-//!   extension (`clip_distances`, `linear_indexing`, `subgroups`) are
-//!   recognised by name and rejected with
-//!   [`InterfaceErrorKind::BuiltinRequiresExtension`]: the parser rejects
-//!   `enable` directives, so the AST cannot represent an enabled extension.
-//!   `primitive_index` is treated as a core fragment input. The optional
+//! * Extension-gated built-ins — `primitive_index`, `clip_distances`,
+//!   `global_invocation_index` / `workgroup_index` (`linear_indexing`) and
+//!   the `subgroups` built-ins — are recognised by name and accepted only
+//!   when the module has a matching `enable` directive (aliases such as
+//!   `primitive-index` are accepted; see
+//!   [`crate::wgsl_parser::canonical_extension_name`]). Without it they are
+//!   rejected with [`InterfaceErrorKind::BuiltinRequiresExtension`].
+//!   `clip_distances` must be declared as a fixed-size `array<f32, N>` with
+//!   a positive constant `N`; the validated length is recorded in
+//!   [`StageIoType::Array`] (otherwise
+//!   [`InterfaceErrorKind::InvalidClipDistancesType`]). `primitive_index` is
+//!   a fragment input gated by `enable primitive_index;`. The optional
 //!   `depth_mode` second argument of `@builtin(frag_depth, ...)` is not
 //!   supported.
 //! * `@location` values must be unique among the inputs of one entry point, and
@@ -230,13 +236,20 @@
 //!   supply pipeline override values, so pipeline-time workgroup-size limits
 //!   are not re-evaluated. Shifts/bitwise operators follow simple Rust
 //!   `i64`/`u32` semantics rather than the full WGSL abstract-numeric rules.
-//! * **Extensions**: `enable` directives are rejected by the parser, so
-//!   extension-gated built-ins are recognised and rejected; extension scalar
-//!   types (`f16`, `f64`, `i64`, `u64`) are nevertheless treated as numeric
-//!   where the parser already accepted them. `primitive_index` is accepted as
-//!   a fragment input; its pipeline-level "previous stage writes primitive
-//!   index" rule and feature gating are omitted. `clip_distances`,
-//!   `linear_indexing`, `subgroups` and `subgroup_id` built-ins are omitted.
+//! * **Extensions**: `enable` / `requires` / `diagnostic` module directives
+//!   are parsed and semantically validated (see [`crate::wgsl_semantics`]);
+//!   this layer consults the module's `enable` directives to gate
+//!   extension-only built-ins. Extension scalar types (`f16`, `f64`, `i64`,
+//!   `u64`) are treated as numeric whether or not the matching extension is
+//!   enabled (scalar-type gating is deliberately not enforced). Other
+//!   enable-extensions (`dual_source_blending`, `f16`, `f64`, ...) do not
+//!   change interface validation in this slice: for example `@blend_src` is
+//!   not gated on `enable dual_source_blending;`. The pipeline-level
+//!   "previous stage writes primitive index" rule and feature gating are
+//!   omitted. `clip_distances` is accepted as a vertex output of type
+//!   `array<f32, N>` when enabled, but no `max_clip_distances` limit is
+//!   checked. `cull_distance`, `point_coord` and `@subgroup_size` remain out
+//!   of this layer's table.
 //! * **Vertex input locations** are checked against `max_vertex_attributes`
 //!   as a necessary condition. Upstream wgpu-core applies that limit to the
 //!   pipeline's vertex-buffer attributes (and counts decoded attributes to the
@@ -351,9 +364,10 @@ impl IoDirection {
 
 /// The resolved type of a stage input or output value.
 ///
-/// Only scalar and vector types can appear in a validated stage interface:
-/// WGSL requires user-defined IO to be a numeric scalar or numeric vector and
-/// every built-in in the supported table has a scalar or vector type.
+/// User-defined IO values are numeric scalars or vectors. Built-ins are
+/// scalars/vectors except for `clip_distances`, whose type is
+/// `array<f32, N>`; that shape is represented by [`StageIoType::Array`] when
+/// the `clip_distances` extension is enabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StageIoType {
     /// A scalar: `f32`, `i32`, `u32`, `bool`, ...
@@ -365,6 +379,15 @@ pub enum StageIoType {
         /// Element scalar type.
         scalar: Scalar,
     },
+    /// `array<f32, N>` — only produced for `@builtin(clip_distances)` when the
+    /// `clip_distances` extension is enabled. `count` is the evaluated
+    /// positive constant array length.
+    Array {
+        /// Element scalar type (always `f32` for `clip_distances`).
+        element: Scalar,
+        /// Positive constant number of elements.
+        count: u32,
+    },
 }
 
 impl StageIoType {
@@ -373,19 +396,21 @@ impl StageIoType {
         match self {
             StageIoType::Scalar(scalar) => scalar,
             StageIoType::Vector { scalar, .. } => scalar,
+            StageIoType::Array { element, .. } => element,
         }
     }
 
-    /// Number of components (1 for a scalar).
+    /// Number of components (1 for a scalar and for an array value).
     pub fn component_count(self) -> u8 {
         match self {
             StageIoType::Scalar(_) => 1,
             StageIoType::Vector { size, .. } => size,
+            StageIoType::Array { .. } => 1,
         }
     }
 
-    /// Whether this is a numeric scalar or numeric vector type (`bool` is not
-    /// numeric).
+    /// Whether this is a numeric scalar, numeric vector or numeric array type
+    /// (`bool` is not numeric).
     pub fn is_numeric(self) -> bool {
         match self.scalar() {
             Scalar::Bool => false,
@@ -403,13 +428,18 @@ impl StageIoType {
 
     /// Whether the element type is an integer scalar.
     pub fn is_integer(self) -> bool {
+        match self {
+            StageIoType::Array { .. } => return false,
+            _ => {}
+        }
         match self.scalar() {
             Scalar::I32 | Scalar::U32 | Scalar::I64 | Scalar::U64 => true,
             _ => false,
         }
     }
 
-    /// The WGSL spelling of the type, for diagnostics (`f32`, `vec4<f32>`).
+    /// The WGSL spelling of the type, for diagnostics (`f32`, `vec4<f32>`,
+    /// `array<f32, 8>`).
     pub fn describe(self) -> String {
         let scalar = self.scalar();
         match self {
@@ -420,6 +450,15 @@ impl StageIoType {
                 push_u64(&mut out, size as u64);
                 out.push('<');
                 out.push_str(scalar.as_str());
+                out.push('>');
+                out
+            }
+            StageIoType::Array { count, .. } => {
+                let mut out = String::new();
+                out.push_str("array<");
+                out.push_str(scalar.as_str());
+                out.push_str(", ");
+                push_u64(&mut out, count as u64);
                 out.push('>');
                 out
             }
@@ -528,10 +567,12 @@ impl Interpolation {
 ///
 /// The core built-ins of the WGSL §13.3.1.1 table are available with the
 /// stage/direction/type returned by [`Builtin::allowed_in`], [`Builtin::ty`]
-/// and [`Builtin::required_extension`]. Built-ins marked with a required
-/// extension are recognised here so that diagnostics can name them, but
-/// [`validate_shader_interface`] rejects them: the parser cannot represent
-/// `enable` directives.
+/// and [`Builtin::required_extension`]. A built-in with a required extension
+/// (`primitive_index`, `clip_distances`, the `linear_indexing` pair
+/// `global_invocation_index` / `workgroup_index`, and the `subgroups`
+/// built-ins) is accepted only when the module has a matching `enable`
+/// directive; otherwise [`validate_shader_interface`] reports
+/// [`InterfaceErrorKind::BuiltinRequiresExtension`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Builtin {
     /// `vertex_index`: vertex input, `u32`.
@@ -544,7 +585,7 @@ pub enum Builtin {
     FrontFacing,
     /// `frag_depth`: fragment output, `f32`.
     FragDepth,
-    /// `primitive_index`: fragment input, `u32`.
+    /// `primitive_index`: fragment input, `u32` (requires `enable primitive_index`).
     PrimitiveIndex,
     /// `sample_index`: fragment input, `u32`.
     SampleIndex,
@@ -653,18 +694,15 @@ impl Builtin {
     /// The language extension required by a non-core built-in, if any.
     ///
     /// `None` means the built-in is part of the core WGSL built-in table used
-    /// here. Extension built-ins are rejected by [`validate_shader_interface`]
-    /// because module directives cannot be parsed.
+    /// here. A built-in with a required extension is accepted by
+    /// [`validate_shader_interface`] only when the module enables that
+    /// extension with an `enable` directive (aliases accepted); otherwise the
+    /// error is [`InterfaceErrorKind::BuiltinRequiresExtension`].
+    ///
+    /// The table is shared with the semantic layer through
+    /// [`crate::wgsl_parser::builtin_required_extension`].
     pub fn required_extension(self) -> Option<&'static str> {
-        match self {
-            Builtin::ClipDistances => Some("clip_distances"),
-            Builtin::GlobalInvocationIndex | Builtin::WorkgroupIndex => Some("linear_indexing"),
-            Builtin::SubgroupInvocationId
-            | Builtin::SubgroupSize
-            | Builtin::SubgroupId
-            | Builtin::NumSubgroups => Some("subgroups"),
-            _ => None,
-        }
+        crate::wgsl_parser::builtin_required_extension(self.as_str())
     }
 
     /// Whether this built-in is available without a language extension.
@@ -678,8 +716,9 @@ impl Builtin {
     /// Whether this built-in is an input or output of `stage` in the given
     /// `direction`, per the WGSL §13.3.1.1 table.
     ///
-    /// This reflects the full table (including extension-gated entries), while
-    /// [`validate_shader_interface`] additionally rejects extension entries.
+    /// This reflects the full table (including extension-gated entries);
+    /// [`validate_shader_interface`] additionally requires the matching
+    /// `enable` directive for extension entries.
     pub fn allowed_in(self, stage: ShaderStage, direction: IoDirection) -> bool {
         match (self, stage, direction) {
             (Builtin::VertexIndex, ShaderStage::Vertex, IoDirection::Input) => true,
@@ -712,9 +751,11 @@ impl Builtin {
 
     /// The expected WGSL type of this built-in.
     ///
-    /// Returns `None` only for `clip_distances`, whose `array<f32, N>` type has
-    /// no scalar/vector representation in [`StageIoType`]; that built-in is
-    /// extension-only and always rejected by [`validate_shader_interface`].
+    /// Returns `None` only for `clip_distances`: its `array<f32, N>` type
+    /// depends on the declaration's constant array length and is validated
+    /// separately (it is accepted only when `enable clip_distances;` is
+    /// present and the declared type is a fixed-size `array<f32, N>` with a
+    /// positive constant `N`).
     pub fn ty(self) -> Option<StageIoType> {
         match self {
             Builtin::Position => Some(StageIoType::Vector {
@@ -1107,14 +1148,17 @@ pub enum InterfaceErrorKind {
         /// The unknown name.
         name: String,
     },
-    /// The built-in exists but requires a language extension that cannot be
-    /// enabled through the parser AST.
+    /// The built-in exists but requires a language extension that the module
+    /// does not enable with an `enable` directive.
     BuiltinRequiresExtension {
         /// The built-in.
         builtin: Builtin,
         /// The required extension name.
         extension: &'static str,
     },
+    /// `@builtin(clip_distances)` does not have the required fixed-size
+    /// `array<f32, N>` type with a positive constant length `N`.
+    InvalidClipDistancesType,
     /// The built-in is not available for this stage and direction.
     BuiltinNotAvailable {
         /// The built-in.
@@ -1887,6 +1931,74 @@ fn stage_io_type<'a>(
     }
 }
 
+/// Validate the declared type of `@builtin(clip_distances)` and return the
+/// constant array length `N`.
+///
+/// WGSL requires the type to be a fixed-size `array<f32, N>` where `N` is a
+/// positive integer constant expression. Anything else is
+/// [`InterfaceErrorKind::InvalidClipDistancesType`].
+fn clip_distances_count(module: &Module, ty: &Type) -> Result<u32, InterfaceError> {
+    let resolved = resolve_alias(module, ty)?;
+    let element: &Type;
+    let count_expr: &Expr;
+    match &resolved.kind {
+        TypeKind::Array { element: array_element, count } => {
+            element = array_element.as_ref();
+            match count {
+                Some(expr) => count_expr = expr.as_ref(),
+                None => {
+                    return Err(clip_distances_type_error(
+                        ty.span,
+                        "must be a fixed-size `array<f32, N>` (the length is missing)",
+                    ))
+                }
+            }
+        }
+        _ => {
+            return Err(clip_distances_type_error(
+                ty.span,
+                "must have type `array<f32, N>`",
+            ))
+        }
+    }
+    match resolve_scalar(module, element)? {
+        Some(Scalar::F32) => {}
+        _ => {
+            return Err(clip_distances_type_error(
+                ty.span,
+                "must have element type `f32`",
+            ))
+        }
+    }
+    let evaluated = match eval_int(module, count_expr, 0) {
+        Ok(value) => value,
+        Err(_) => {
+            return Err(clip_distances_type_error(
+                ty.span,
+                "length `N` must be a positive integer constant expression",
+            ))
+        }
+    };
+    if evaluated.value <= 0 || evaluated.value > u32::MAX as i64 {
+        return Err(clip_distances_type_error(
+            ty.span,
+            "length `N` must be a positive integer constant expression that fits in u32",
+        ));
+    }
+    Ok(evaluated.value as u32)
+}
+
+fn clip_distances_type_error(span: Span, detail: &str) -> InterfaceError {
+    let mut message = String::new();
+    message.push_str("@builtin(clip_distances) requires a fixed-size `array<f32, N>` with a positive constant length; ");
+    message.push_str(detail);
+    InterfaceError::new(
+        InterfaceErrorKind::InvalidClipDistancesType,
+        message.as_str(),
+        span,
+    )
+}
+
 // ===========================================================================
 // Attribute parsing
 // ===========================================================================
@@ -1959,7 +2071,7 @@ fn parse_location_attr(module: &Module, attr: &Attribute) -> Result<u32, Interfa
     parse_index_attr(module, attr, "location")
 }
 
-fn parse_builtin_attr(attr: &Attribute) -> Result<Builtin, InterfaceError> {
+fn parse_builtin_attr(module: &Module, attr: &Attribute) -> Result<Builtin, InterfaceError> {
     if attr.args.len() != 1 {
         return Err(invalid_attribute(
             "builtin",
@@ -1983,20 +2095,26 @@ fn parse_builtin_attr(attr: &Attribute) -> Result<Builtin, InterfaceError> {
     };
     match builtin.required_extension() {
         Some(extension) => {
-            let mut message = String::new();
-            message.push_str("@builtin(");
-            message.push_str(builtin.as_str());
-            message.push_str(") requires the `");
-            message.push_str(extension);
-            message.push_str("` language extension, which cannot be enabled through the parser AST (module directives are unsupported)");
-            Err(InterfaceError::new(
-                InterfaceErrorKind::BuiltinRequiresExtension {
-                    builtin,
-                    extension,
-                },
-                message.as_str(),
-                attr.span,
-            ))
+            if module.is_extension_enabled(extension) {
+                Ok(builtin)
+            } else {
+                let mut message = String::new();
+                message.push_str("@builtin(");
+                message.push_str(builtin.as_str());
+                message.push_str(") requires the `");
+                message.push_str(extension);
+                message.push_str("` language extension; add `enable ");
+                message.push_str(extension);
+                message.push_str(";` to the module");
+                Err(InterfaceError::new(
+                    InterfaceErrorKind::BuiltinRequiresExtension {
+                        builtin,
+                        extension,
+                    },
+                    message.as_str(),
+                    attr.span,
+                ))
+            }
         }
         None => Ok(builtin),
     }
@@ -2311,7 +2429,7 @@ fn validate_struct_io_declaration(
                 span: member.span,
             });
         } else if let Some(builtin_attribute) = builtin_attr {
-            let builtin = parse_builtin_attr(builtin_attribute)?;
+            let builtin = parse_builtin_attr(module, builtin_attribute)?;
             if let Some(interpolation_attribute) = interpolate_attr {
                 return Err(InterfaceError::new(
                     InterfaceErrorKind::InterpolateRequiresLocation,
@@ -2570,7 +2688,7 @@ fn collect_leaf_io(
             ));
         }
     };
-    let builtin = parse_builtin_attr(builtin_attribute)?;
+    let builtin = parse_builtin_attr(module, builtin_attribute)?;
     if let Some(interpolation_attribute) = interpolate_attr {
         return Err(InterfaceError::new(
             InterfaceErrorKind::InterpolateRequiresLocation,
@@ -2601,20 +2719,53 @@ fn collect_leaf_io(
             builtin_attribute.span,
         ));
     }
+    let mut invariant = false;
+    if let Some(invariant_attribute) = invariant_attr {
+        check_invariant_attr(invariant_attribute)?;
+        if builtin != Builtin::Position {
+            let mut message = String::new();
+            message.push_str("@invariant may only be applied to @builtin(position), not to @builtin(");
+            message.push_str(builtin.as_str());
+            message.push(')');
+            return Err(InterfaceError::new(
+                InterfaceErrorKind::InvariantNotAllowed,
+                message.as_str(),
+                invariant_attribute.span,
+            ));
+        }
+        invariant = true;
+    }
+    if builtin == Builtin::ClipDistances {
+        // `clip_distances` has the declaration-dependent type `array<f32, N>`
+        // (N a positive constant expression), so it is validated separately
+        // from the scalar/vector built-in table.
+        let count = clip_distances_count(module, ty)?;
+        out.push(StageIo {
+            name: copy_text(name),
+            location: None,
+            builtin: Some(builtin),
+            ty: StageIoType::Array {
+                element: Scalar::F32,
+                count,
+            },
+            interpolation: None,
+            invariant: false,
+            blend_src: None,
+            span,
+        });
+        return Ok(());
+    }
     let expected = match builtin.ty() {
         Some(value) => value,
         None => {
-            // Only extension array-typed built-ins have no scalar/vector type,
-            // and those are rejected while parsing the attribute.
+            // Every built-in except `clip_distances` (handled above) has a
+            // scalar or vector type.
             let mut message = String::new();
             message.push_str("@builtin(");
             message.push_str(builtin.as_str());
             message.push_str(") has no supported scalar/vector type");
             return Err(InterfaceError::new(
-                InterfaceErrorKind::BuiltinRequiresExtension {
-                    builtin,
-                    extension: "unknown",
-                },
+                InterfaceErrorKind::InvalidIoType,
                 message.as_str(),
                 builtin_attribute.span,
             ));
@@ -2653,22 +2804,6 @@ fn collect_leaf_io(
             message.as_str(),
             ty.span,
         ));
-    }
-    let mut invariant = false;
-    if let Some(invariant_attribute) = invariant_attr {
-        check_invariant_attr(invariant_attribute)?;
-        if builtin != Builtin::Position {
-            let mut message = String::new();
-            message.push_str("@invariant may only be applied to @builtin(position), not to @builtin(");
-            message.push_str(builtin.as_str());
-            message.push(')');
-            return Err(InterfaceError::new(
-                InterfaceErrorKind::InvariantNotAllowed,
-                message.as_str(),
-                invariant_attribute.span,
-            ));
-        }
-        invariant = true;
     }
     out.push(StageIo {
         name: copy_text(name),

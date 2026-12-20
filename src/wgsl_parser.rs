@@ -38,6 +38,29 @@
 //!
 //! # Supported grammar
 //!
+//! Module directives (`Module::directives`, [`ModuleDirective`]) may appear
+//! before all declarations and `const_assert` statements:
+//!
+//! * `enable ext;` and `requires ext;` where `ext` is an extension name, or a
+//!   comma-separated list `enable a, b;` (optional trailing comma). Each
+//!   listed name becomes one [`ModuleDirective`] in list order; every entry
+//!   keeps the span of the whole directive. As a lenient alias extension this
+//!   parser also joins hyphenated WebGPU-feature-style names
+//!   (`primitive-index`, `dual-source-blending`, `shader-f16`) into one
+//!   extension name; WGSL itself spells names with underscores.
+//! * `diagnostic(severity, rule);` where `severity` is `error`, `warning`,
+//!   `info` or `off`, and `rule` is one context-dependent name token or a
+//!   namespaced `namespace.rule` pair (optional trailing comma). A malformed
+//!   or unknown severity is `ParseErrorKind::InvalidModuleDirective`.
+//!
+//! A directive after the first declaration is rejected with
+//! `ParseErrorKind::MisplacedDirective`. The parser does not decide whether
+//! an extension name is known (or whether a directive is duplicated): that is
+//! the semantic layer's job (see [`crate::wgsl_semantics`]). The known
+//! extension names and aliases are in [`ENABLE_EXTENSIONS`],
+//! [`LANGUAGE_EXTENSIONS`] and [`canonical_extension_name`]; the standard
+//! diagnostic rule names are in [`DIAGNOSTIC_RULES`].
+//!
 //! Module items (`ModuleItem`):
 //!
 //! * `struct Name { @attr member: Type, ... }` with member attributes and an
@@ -175,9 +198,10 @@
 //!
 //! # Deliberate omissions
 //!
-//! * Module directives (`enable`, `requires`, `diagnostic`) are rejected with
-//!   `ParseErrorKind::UnsupportedConstruct`. `@diagnostic(...)` is stored as
-//!   an ordinary generic attribute and has no semantic effect.
+//! * Module directives are parsed and recorded, but their semantic effect is
+//!   limited to what the later layers implement: the parser does not check
+//!   extension names or duplicates, and `@diagnostic(...)` is still stored as
+//!   an ordinary generic attribute with no effect.
 //! * Attributes on statements, blocks, `if`/`loop`/`while` and functions'
 //!   inner statements are not parsed.
 //! * No name resolution, type checking, const-expression evaluation, entry
@@ -487,12 +511,332 @@ impl ShaderStage {
 }
 
 // ===========================================================================
+// Module directives and the extension registry
+// ===========================================================================
+
+/// The kind of a [`ModuleDirective`].
+///
+/// WGSL module directives (`enable`, `requires`, `diagnostic`) must appear
+/// before every declaration and `const_assert`; the parser enforces that
+/// ordering. A comma-separated extension list such as `enable f16, subgroups;`
+/// is flattened into one [`ModuleDirective`] per extension name, in list
+/// order (all entries keep the span of the whole directive).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ModuleDirectiveKind {
+    /// `enable ext;` turns on support for an enable-extension.
+    Enable,
+    /// `requires ext;` documents the program's use of a language extension.
+    Requires,
+    /// `diagnostic(severity, rule);` sets a global diagnostic filter.
+    Diagnostic,
+}
+
+impl ModuleDirectiveKind {
+    /// The WGSL keyword spelling (`"enable"`, `"requires"`, `"diagnostic"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ModuleDirectiveKind::Enable => "enable",
+            ModuleDirectiveKind::Requires => "requires",
+            ModuleDirectiveKind::Diagnostic => "diagnostic",
+        }
+    }
+}
+
+/// The severity of a `diagnostic` directive or a `@diagnostic(...)` attribute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DiagnosticSeverity {
+    /// `error`.
+    Error,
+    /// `warning`.
+    Warning,
+    /// `info`.
+    Info,
+    /// `off`.
+    Off,
+}
+
+impl DiagnosticSeverity {
+    /// The WGSL spelling (`"error"`, `"warning"`, `"info"`, `"off"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DiagnosticSeverity::Error => "error",
+            DiagnosticSeverity::Warning => "warning",
+            DiagnosticSeverity::Info => "info",
+            DiagnosticSeverity::Off => "off",
+        }
+    }
+
+    /// Parse a severity control name, returning `None` for an unknown name.
+    pub fn from_name(name: &str) -> Option<DiagnosticSeverity> {
+        match name {
+            "error" => Some(DiagnosticSeverity::Error),
+            "warning" => Some(DiagnosticSeverity::Warning),
+            "info" => Some(DiagnosticSeverity::Info),
+            "off" => Some(DiagnosticSeverity::Off),
+            _ => None,
+        }
+    }
+}
+
+/// One module directive.
+///
+/// `name` is the primary name of the directive: the extension name for
+/// `enable` / `requires`, or the diagnostic rule name for `diagnostic`.
+/// `rule` repeats the diagnostic rule for `diagnostic` directives (and is
+/// `None` otherwise), while `severity` is only set for `diagnostic`.
+///
+/// The whole-directive `span` runs from the directive keyword through the
+/// terminating `;`. `name_span` covers the extension / rule name token (for a
+/// dotted diagnostic rule it covers both tokens and the `.`), and
+/// `severity_span` covers the severity token of a `diagnostic` directive.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleDirective {
+    /// The directive kind: `enable`, `requires` or `diagnostic`.
+    pub kind: ModuleDirectiveKind,
+    /// Extension name (`enable` / `requires`) or diagnostic rule name.
+    pub name: String,
+    /// Diagnostic severity for `diagnostic`; `None` for other directives.
+    pub severity: Option<DiagnosticSeverity>,
+    /// Diagnostic rule name for `diagnostic`; `None` for other directives.
+    pub rule: Option<String>,
+    /// Span of the whole directive, including the terminating `;`.
+    pub span: Span,
+    /// Span of the extension name token / diagnostic rule name.
+    pub name_span: Span,
+    /// Span of the diagnostic severity token (`diagnostic` only).
+    pub severity_span: Option<Span>,
+}
+
+impl ModuleDirective {
+    /// Whether this is an `enable` directive.
+    pub fn is_enable(&self) -> bool {
+        self.kind == ModuleDirectiveKind::Enable
+    }
+
+    /// Whether this is a `requires` directive.
+    pub fn is_requires(&self) -> bool {
+        self.kind == ModuleDirectiveKind::Requires
+    }
+
+    /// Whether this is a `diagnostic` directive.
+    pub fn is_diagnostic(&self) -> bool {
+        self.kind == ModuleDirectiveKind::Diagnostic
+    }
+
+    /// The extension name of an `enable` / `requires` directive.
+    pub fn extension_name(&self) -> Option<&str> {
+        match self.kind {
+            ModuleDirectiveKind::Enable | ModuleDirectiveKind::Requires => {
+                Some(self.name.as_str())
+            }
+            ModuleDirectiveKind::Diagnostic => None,
+        }
+    }
+
+    /// The diagnostic rule name of a `diagnostic` directive.
+    pub fn diagnostic_rule(&self) -> Option<&str> {
+        match self.kind {
+            ModuleDirectiveKind::Diagnostic => match &self.rule {
+                Some(rule) => Some(rule.as_str()),
+                None => Some(self.name.as_str()),
+            },
+            _ => None,
+        }
+    }
+
+    /// The diagnostic severity of a `diagnostic` directive.
+    pub fn diagnostic_severity(&self) -> Option<DiagnosticSeverity> {
+        match self.kind {
+            ModuleDirectiveKind::Diagnostic => self.severity,
+            _ => None,
+        }
+    }
+}
+
+/// The kind of a known WGSL extension name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ExtensionKind {
+    /// An enable-extension, requested with `enable`.
+    Enable,
+    /// A language extension, documented with `requires`.
+    Language,
+}
+
+/// WGSL enable-extension names known to this port, in canonical spelling.
+///
+/// `primitive_index`, `clip_distances`, `subgroups`, `f16` and
+/// `dual_source_blending` are WGSL enable-extensions. `linear_indexing` and
+/// `f64` are accepted by this port's registry for forward compatibility even
+/// though they are not ratified WGSL enable-extension names in every spec
+/// revision.
+pub const ENABLE_EXTENSIONS: [&str; 7] = [
+    "primitive_index",
+    "clip_distances",
+    "linear_indexing",
+    "subgroups",
+    "f16",
+    "f64",
+    "dual_source_blending",
+];
+
+/// WGSL language-extension names known to this port, in canonical spelling.
+pub const LANGUAGE_EXTENSIONS: [&str; 4] = [
+    "packed_4x8_integer_dot_product",
+    "unrestricted_pointer_parameters",
+    "pointer_composite_access",
+    "readonly_and_readwrite_storage_textures",
+];
+
+/// Standard WGSL diagnostic rule names known to this port.
+///
+/// A diagnostic rule name may also be a namespaced `namespace.rule` pair (two
+/// diagnostic name tokens separated by a `.`); see
+/// [`is_valid_diagnostic_rule`].
+pub const DIAGNOSTIC_RULES: [&str; 2] = ["derivative_uniformity", "subgroup_uniformity"];
+
+/// Look up an extension name in the canonical (or explicitly aliased) table.
+fn lookup_extension_name(name: &str) -> Option<&'static str> {
+    let mut i = 0;
+    while i < ENABLE_EXTENSIONS.len() {
+        if ENABLE_EXTENSIONS[i] == name {
+            return Some(ENABLE_EXTENSIONS[i]);
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < LANGUAGE_EXTENSIONS.len() {
+        if LANGUAGE_EXTENSIONS[i] == name {
+            return Some(LANGUAGE_EXTENSIONS[i]);
+        }
+        i += 1;
+    }
+    // Aliases: the WebGPU feature-style spellings and `shader-f16` /
+    // `shader-f64`. Hyphenated names are also normalized before this lookup
+    // by `canonical_extension_name`.
+    if name == "shader_f16" {
+        return Some("f16");
+    }
+    if name == "shader_f64" {
+        return Some("f64");
+    }
+    None
+}
+
+/// The canonical spelling of a known extension name, if `name` is known.
+///
+/// Aliases accepted: `shader-f16` / `shader_f16` for `f16`, `shader-f64` /
+/// `shader_f64` for `f64`, and any hyphenated WebGPU-feature-style spelling
+/// (for example `dual-source-blending` or `primitive-index`) of a known name.
+pub fn canonical_extension_name(name: &str) -> Option<&'static str> {
+    if let Some(canonical) = lookup_extension_name(name) {
+        return Some(canonical);
+    }
+    // Retry after replacing `-` with `_` (WebGPU feature names use hyphens).
+    let bytes = name.as_bytes();
+    let mut normalized = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'-' {
+            normalized.push('_');
+        } else {
+            normalized.push(bytes[i] as char);
+        }
+        i += 1;
+    }
+    lookup_extension_name(normalized.as_str())
+}
+
+/// Whether `name` is a known extension name or alias.
+pub fn is_known_extension(name: &str) -> bool {
+    canonical_extension_name(name).is_some()
+}
+
+/// The kind (enable-extension or language extension) of a known extension name.
+pub fn extension_kind(name: &str) -> Option<ExtensionKind> {
+    let canonical = match canonical_extension_name(name) {
+        Some(value) => value,
+        None => return None,
+    };
+    let mut i = 0;
+    while i < LANGUAGE_EXTENSIONS.len() {
+        if LANGUAGE_EXTENSIONS[i] == canonical {
+            return Some(ExtensionKind::Language);
+        }
+        i += 1;
+    }
+    Some(ExtensionKind::Enable)
+}
+
+/// Normalize an extension name for set comparisons: the canonical spelling
+/// for a known name (so aliases compare equal), otherwise the input unchanged.
+pub fn normalize_extension_name<'a>(name: &'a str) -> &'a str {
+    match canonical_extension_name(name) {
+        Some(canonical) => canonical,
+        None => name,
+    }
+}
+
+/// Whether `rule` is a valid diagnostic rule name: a standard rule from
+/// [`DIAGNOSTIC_RULES`], or a namespaced `namespace.rule` pair of non-empty
+/// diagnostic name tokens.
+pub fn is_valid_diagnostic_rule(rule: &str) -> bool {
+    let mut i = 0;
+    while i < DIAGNOSTIC_RULES.len() {
+        if DIAGNOSTIC_RULES[i] == rule {
+            return true;
+        }
+        i += 1;
+    }
+    let bytes = rule.as_bytes();
+    let mut dots: usize = 0;
+    let mut dot_index: usize = 0;
+    i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'.' {
+            dots += 1;
+            dot_index = i;
+        }
+        i += 1;
+    }
+    dots == 1 && dot_index > 0 && dot_index + 1 < bytes.len()
+}
+
+/// The extension required by an extension-gated `@builtin` value name.
+///
+/// Returns `None` for core built-ins and unknown names. The table mirrors the
+/// WGSL §13.3.1.1 built-in value table used by
+/// [`crate::wgsl_interface::Builtin::required_extension`]:
+///
+/// * `primitive_index` -> `primitive_index`
+/// * `clip_distances` -> `clip_distances`
+/// * `global_invocation_index`, `workgroup_index` -> `linear_indexing`
+/// * `subgroup_invocation_id`, `subgroup_size`, `subgroup_id`,
+///   `num_subgroups` -> `subgroups`
+pub fn builtin_required_extension(name: &str) -> Option<&'static str> {
+    match name {
+        "primitive_index" => Some("primitive_index"),
+        "clip_distances" => Some("clip_distances"),
+        "global_invocation_index" | "workgroup_index" => Some("linear_indexing"),
+        "subgroup_invocation_id" | "subgroup_size" | "subgroup_id" | "num_subgroups" => {
+            Some("subgroups")
+        }
+        _ => None,
+    }
+}
+
+// ===========================================================================
 // Abstract syntax tree: module, attributes, declarations
 // ===========================================================================
 
 /// A parsed WGSL module: a sequence of module-level items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
+    /// Module directives (`enable`, `requires`, `diagnostic`) in source order.
+    ///
+    /// Directives always precede [`Module::items`]. A comma-separated
+    /// extension list produces one entry per name, in list order; all entries
+    /// carry the span of the whole directive.
+    pub directives: Vec<ModuleDirective>,
     /// The module-level declarations in source order. Empty `;` declarations
     /// are skipped and do not produce items.
     pub items: Vec<ModuleItem>,
@@ -766,6 +1110,75 @@ impl FunctionDecl {
 }
 
 impl Module {
+    /// The canonical names of the extensions enabled by `enable` directives,
+    /// in directive order (duplicates removed, aliases normalized).
+    pub fn enabled_extensions(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < self.directives.len() {
+            if self.directives[i].kind == ModuleDirectiveKind::Enable {
+                let name = normalize_extension_name(self.directives[i].name.as_str());
+                let mut owned = String::new();
+                owned.push_str(name);
+                if !out.contains(&owned) {
+                    out.push(owned);
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The canonical names of the extensions named by `requires`
+    /// directives, in directive order (duplicates removed, aliases
+    /// normalized).
+    pub fn required_extensions(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < self.directives.len() {
+            if self.directives[i].kind == ModuleDirectiveKind::Requires {
+                let name = normalize_extension_name(self.directives[i].name.as_str());
+                let mut owned = String::new();
+                owned.push_str(name);
+                if !out.contains(&owned) {
+                    out.push(owned);
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Whether an `enable` directive enables `name` (aliases accepted).
+    pub fn is_extension_enabled(&self, name: &str) -> bool {
+        let wanted = normalize_extension_name(name);
+        let mut i = 0;
+        while i < self.directives.len() {
+            if self.directives[i].kind == ModuleDirectiveKind::Enable
+                && normalize_extension_name(self.directives[i].name.as_str()) == wanted
+            {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Whether a `requires` directive names `name` (aliases accepted).
+    pub fn is_extension_required(&self, name: &str) -> bool {
+        let wanted = normalize_extension_name(name);
+        let mut i = 0;
+        while i < self.directives.len() {
+            if self.directives[i].kind == ModuleDirectiveKind::Requires
+                && normalize_extension_name(self.directives[i].name.as_str()) == wanted
+            {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
     /// List the entry points (`@vertex` / `@fragment` / `@compute` functions)
     /// in item order. A function with more than one stage attribute is listed
     /// once, under the first stage attribute in source order.
@@ -1183,11 +1596,18 @@ pub enum ParseErrorKind {
     ExpectedStatement,
     /// A module-level declaration was required.
     ExpectedModuleItem,
+    /// A module directive (`enable`, `requires`, `diagnostic`) appears after
+    /// a declaration or `const_assert`. WGSL requires every directive to
+    /// precede all declarations.
+    MisplacedDirective,
+    /// A module directive is malformed: a missing extension name, an unknown
+    /// diagnostic severity, or a malformed `diagnostic(...)` control.
+    InvalidModuleDirective,
     /// A template list was malformed (empty, unterminated, or with an
     /// unexpected argument).
     TemplateList,
-    /// A construct that this parser subset deliberately omits (module
-    /// directives, attributes on `const_assert`).
+    /// A construct that this parser subset deliberately omits (attributes on
+    /// `const_assert`).
     UnsupportedConstruct,
     /// Nesting exceeded [`MAX_RECURSION_DEPTH`].
     RecursionLimitExceeded,
@@ -1632,8 +2052,218 @@ impl<'a> Parser<'a> {
     // Module-level declarations
     // -----------------------------------------------------------------------
 
+    /// Read an extension name / diagnostic rule / severity token.
+    ///
+    /// WGSL extension names and diagnostic names are context-dependent names:
+    /// they may be spelled like a keyword or a reserved word, in which case
+    /// they are not interpreted as that keyword. This helper therefore accepts
+    /// identifiers, keywords and reserved words.
+    fn expect_directive_name(&mut self, what: &str) -> Result<(String, Span), ParseError> {
+        if let Some(token) = self.peek() {
+            match &token.kind {
+                TokenKind::Identifier(name) => {
+                    let owned = copy_text(name);
+                    let span = token.span;
+                    self.pos += 1;
+                    return Ok((owned, span));
+                }
+                TokenKind::Keyword(keyword) => {
+                    let owned = copy_text(keyword.as_str());
+                    let span = token.span;
+                    self.pos += 1;
+                    return Ok((owned, span));
+                }
+                TokenKind::ReservedWord(name) => {
+                    let owned = copy_text(name);
+                    let span = token.span;
+                    self.pos += 1;
+                    return Ok((owned, span));
+                }
+                _ => {}
+            }
+        }
+        Err(self.expected_error(ParseErrorKind::ExpectedIdentifier, what))
+    }
+
+    /// Parse `'enable' enable_extension_list ';'` or
+    /// `'requires' language_extension_list ';'` and append one
+    /// [`ModuleDirective`] per listed extension name.
+    fn parse_extension_directive(
+        &mut self,
+        kind: ModuleDirectiveKind,
+        directives: &mut Vec<ModuleDirective>,
+    ) -> Result<(), ParseError> {
+        let keyword = match kind {
+            ModuleDirectiveKind::Enable => Keyword::Enable,
+            ModuleDirectiveKind::Requires => Keyword::Requires,
+            ModuleDirectiveKind::Diagnostic => Keyword::Diagnostic,
+        };
+        let start_token = self.expect_keyword(keyword)?;
+        let mut names: Vec<(String, Span)> = Vec::new();
+        loop {
+            let (name, name_span) = self.expect_extension_name()?;
+            names.push((name, name_span));
+            if self.at_punct(Punct::Comma) {
+                self.pos += 1;
+                // The grammar allows a trailing comma before `;`.
+                if self.at_punct(Punct::Semicolon) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        let semicolon = self.expect_punct(Punct::Semicolon)?;
+        let span = Span::new(start_token.span.start, semicolon.span.end);
+        let mut i = 0;
+        while i < names.len() {
+            directives.push(ModuleDirective {
+                kind,
+                name: names[i].0.clone(),
+                severity: None,
+                rule: None,
+                span,
+                name_span: names[i].1,
+                severity_span: None,
+            });
+            i += 1;
+        }
+        Ok(())
+    }
+
+    /// Read an extension name in a directive.
+    ///
+    /// In addition to a single context-dependent name token (identifier,
+    /// keyword or reserved word), this parser also accepts the hyphenated
+    /// WebGPU-feature-style spelling of a known extension (`primitive-index`,
+    /// `dual-source-blending`, `shader-f16`) by joining
+    /// `word '-' word` tokens. WGSL itself only spells extension names with
+    /// underscores; the hyphenated forms are a lenient alias accepted by this
+    /// subset's extension registry. The returned name keeps the source
+    /// spelling (including hyphens); [`canonical_extension_name`] normalizes
+    /// it for set comparisons.
+    fn expect_extension_name(&mut self) -> Result<(String, Span), ParseError> {
+        let (first, first_span) = self.expect_directive_name("an extension name")?;
+        let mut name = first;
+        let mut span = first_span;
+        loop {
+            if !self.at_punct(Punct::Minus) {
+                break;
+            }
+            // Only join when a word token follows the `-`; otherwise leave the
+            // `-` for the caller (which produces the usual expected-`;` error).
+            let follows_word = match self.peek_n(1) {
+                Some(token) => match &token.kind {
+                    TokenKind::Identifier(_)
+                    | TokenKind::Keyword(_)
+                    | TokenKind::ReservedWord(_) => true,
+                    _ => false,
+                },
+                None => false,
+            };
+            if !follows_word {
+                break;
+            }
+            self.pos += 1;
+            let (next, next_span) = self.expect_directive_name("an extension name after `-`")?;
+            name.push('-');
+            name.push_str(next.as_str());
+            span = Span::new(span.start, next_span.end);
+        }
+        Ok((name, span))
+    }
+
+    /// Parse a diagnostic rule name: one context-dependent name token, or two
+    /// separated by a `.` (a namespaced `namespace.rule` name).
+    fn parse_diagnostic_rule_name(&mut self) -> Result<(String, Span), ParseError> {
+        let (first, first_span) = self.expect_directive_name("a diagnostic rule name")?;
+        if self.at_punct(Punct::Period) {
+            self.pos += 1;
+            let (second, second_span) =
+                self.expect_directive_name("a diagnostic rule name after `.`")?;
+            let mut rule = String::new();
+            rule.push_str(first.as_str());
+            rule.push('.');
+            rule.push_str(second.as_str());
+            return Ok((rule, Span::new(first_span.start, second_span.end)));
+        }
+        Ok((first, first_span))
+    }
+
+    /// Parse `diagnostic ( severity , rule [,] ) ;`.
+    fn parse_diagnostic_directive(
+        &mut self,
+        directives: &mut Vec<ModuleDirective>,
+    ) -> Result<(), ParseError> {
+        let start_token = self.expect_keyword(Keyword::Diagnostic)?;
+        self.expect_punct(Punct::LParen)?;
+        let (severity_name, severity_span) =
+            self.expect_directive_name("a diagnostic severity (`error`, `warning`, `info` or `off`)")?;
+        let severity = match DiagnosticSeverity::from_name(severity_name.as_str()) {
+            Some(value) => value,
+            None => {
+                let mut message = String::new();
+                message.push_str("unknown diagnostic severity `");
+                message.push_str(severity_name.as_str());
+                message.push_str("`; expected `error`, `warning`, `info` or `off`");
+                return Err(ParseError::new(
+                    ParseErrorKind::InvalidModuleDirective,
+                    message.as_str(),
+                    severity_span,
+                ));
+            }
+        };
+        self.expect_punct(Punct::Comma)?;
+        let (rule, name_span) = self.parse_diagnostic_rule_name()?;
+        // The grammar allows an optional trailing comma before `)`.
+        if self.at_punct(Punct::Comma) {
+            self.pos += 1;
+        }
+        self.expect_punct(Punct::RParen)?;
+        let semicolon = self.expect_punct(Punct::Semicolon)?;
+        let span = Span::new(start_token.span.start, semicolon.span.end);
+        directives.push(ModuleDirective {
+            kind: ModuleDirectiveKind::Diagnostic,
+            name: rule.clone(),
+            severity: Some(severity),
+            rule: Some(rule),
+            span,
+            name_span,
+            severity_span: Some(severity_span),
+        });
+        Ok(())
+    }
+
     fn parse_module_inner(&mut self) -> Result<Module, ParseError> {
+        let mut directives: Vec<ModuleDirective> = Vec::new();
         let mut items: Vec<ModuleItem> = Vec::new();
+
+        // Phase 1: module directives. Only directives and stray `;` may
+        // appear before the first declaration.
+        loop {
+            if self.at_end() {
+                break;
+            }
+            if self.at_punct(Punct::Semicolon) {
+                self.pos += 1;
+                continue;
+            }
+            let keyword = match self.peek() {
+                Some(token) => token.keyword(),
+                None => None,
+            };
+            if keyword == Some(Keyword::Enable) {
+                self.parse_extension_directive(ModuleDirectiveKind::Enable, &mut directives)?;
+            } else if keyword == Some(Keyword::Requires) {
+                self.parse_extension_directive(ModuleDirectiveKind::Requires, &mut directives)?;
+            } else if keyword == Some(Keyword::Diagnostic) {
+                self.parse_diagnostic_directive(&mut directives)?;
+            } else {
+                break;
+            }
+        }
+
+        // Phase 2: module-level declarations.
         loop {
             if self.at_end() {
                 break;
@@ -1683,8 +2313,10 @@ impl<'a> Parser<'a> {
                 || keyword == Some(Keyword::Requires)
                 || keyword == Some(Keyword::Diagnostic)
             {
-                return Err(self.unsupported_here(
-                    "module directives (`enable`, `requires`, `diagnostic`) are not supported by this parser subset",
+                return Err(ParseError::new(
+                    ParseErrorKind::MisplacedDirective,
+                    "module directives (`enable`, `requires`, `diagnostic`) must appear before all declarations",
+                    self.current_span_or_eof(),
                 ));
             } else {
                 return Err(self.expected_error(
@@ -1694,6 +2326,7 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(Module {
+            directives,
             items,
             span: Span::new(0, self.source.len()),
         })

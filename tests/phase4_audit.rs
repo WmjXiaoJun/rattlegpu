@@ -2288,10 +2288,26 @@ fn wgsl_parser_statement_and_error_probes() {
         }
         other => panic!("switch: {other:?}"),
     }
-    // Unsupported constructs.
-    assert_eq!(parse_module("enable f16;").unwrap_err().kind, ParseErrorKind::UnsupportedConstruct);
-    assert_eq!(parse_module("requires x;").unwrap_err().kind, ParseErrorKind::UnsupportedConstruct);
-    assert_eq!(parse_module("diagnostic(off, derivative_uniformity);").unwrap_err().kind, ParseErrorKind::UnsupportedConstruct);
+    // Module directives are supported since v0.8.0 (the old UnsupportedConstruct
+    // probe was replaced). `enable`/`requires`/`diagnostic` parse into
+    // `Module::directives`; ordering and malformed directives are parse errors
+    // while unknown extension names are semantic errors.
+    let m = parse_module(
+        "enable primitive_index;\nrequires packed_4x8_integer_dot_product;\ndiagnostic(off, derivative_uniformity);",
+    )
+    .expect("directives parse");
+    assert_eq!(m.directives.len(), 3);
+    assert_eq!(m.directives[0].name, "primitive_index");
+    assert_eq!(m.directives[1].name, "packed_4x8_integer_dot_product");
+    assert_eq!(m.directives[2].name, "derivative_uniformity");
+    assert_eq!(
+        parse_module("fn f() {} enable f16;").unwrap_err().kind,
+        ParseErrorKind::MisplacedDirective
+    );
+    assert_eq!(
+        parse_module("diagnostic(verbose, derivative_uniformity);").unwrap_err().kind,
+        ParseErrorKind::InvalidModuleDirective
+    );
 
     // break if outside a continuing block / not last / loop body after continuing.
     assert_eq!(

@@ -4,18 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RattleGPU — wgpu, rewritten in Rattle</title>
-  <meta name="description" content="RattleGPU is a Rattle rewrite of wgpu's host-independent WebGPU validation core: 1935 Cargo tests, 118 texture formats, 0 failed, and a real Rattle --proved verdict (1218 s, 2,362,336 B proved ELF). WGSL switch/case/default runs end-to-end. Open the WGSL Compiler Lab (real wasm), the live WebGPU/WebGL2 Render Lab — crystal, wave grid, particle vortex and fractal plasma — and the six-tab offline Validation Lab.">
+  <meta name="description" content="RattleGPU is a Rattle rewrite of wgpu's host-independent WebGPU validation core: 1974 Cargo tests, 118 texture formats, 0 failed, and a real Rattle --proved verdict (1279 s, 2,414,080 B proved ELF). WGSL module directives (enable/requires/diagnostic) and extension gating run end-to-end. Open the WGSL Compiler Lab (real wasm, 10 presets), the live WebGPU/WebGL2 Render Lab — crystal, wave grid, particle vortex and fractal plasma — and the six-tab offline Validation Lab.">
   <meta name="author" content="RattleGPU contributors">
   <meta name="theme-color" content="#05080f">
   <link rel="canonical" href="https://wmjxiaojun.github.io/rattlegpu/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="RattleGPU">
   <meta property="og:title" content="RattleGPU — wgpu, rewritten in Rattle">
-  <meta property="og:description" content="A Rattle rewrite of wgpu's host-independent validation core: 1935 Cargo tests, 118 texture formats, 0 failures, and a real Rattle --proved verdict (1218 s, 2,362,336 B proved ELF). WGSL switch/case/default runs end-to-end; the WGSL Compiler Lab runs the real pipeline as wasm. A live WebGPU/WebGL2 Render Lab draws four scenes — a RattleGPU crystal, wave grid, particle vortex and fractal plasma — in your browser.">
+  <meta property="og:description" content="A Rattle rewrite of wgpu's host-independent validation core: 1974 Cargo tests, 118 texture formats, 0 failures, and a real Rattle --proved verdict (1279 s, 2,414,080 B proved ELF). WGSL module directives and extension gating run end-to-end; the WGSL Compiler Lab runs the real pipeline as wasm. A live WebGPU/WebGL2 Render Lab draws four scenes — a RattleGPU crystal, wave grid, particle vortex and fractal plasma — in your browser.">
   <meta property="og:url" content="https://wmjxiaojun.github.io/rattlegpu/">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="RattleGPU — wgpu, rewritten in Rattle">
-  <meta name="twitter:description" content="A Rattle rewrite of wgpu's host-independent validation core: 1935 Cargo tests, 118 texture formats, 0 failures, and a real Rattle --proved verdict (1218 s, 2,362,336 B proved ELF). WGSL switch/case/default runs end-to-end; the WGSL Compiler Lab runs the real pipeline as wasm. A live WebGPU/WebGL2 Render Lab draws four scenes — a RattleGPU crystal, wave grid, particle vortex and fractal plasma — in your browser.">
+  <meta name="twitter:description" content="A Rattle rewrite of wgpu's host-independent validation core: 1974 Cargo tests, 118 texture formats, 0 failures, and a real Rattle --proved verdict (1279 s, 2,414,080 B proved ELF). WGSL module directives and extension gating run end-to-end; the WGSL Compiler Lab runs the real pipeline as wasm. A live WebGPU/WebGL2 Render Lab draws four scenes — a RattleGPU crystal, wave grid, particle vortex and fractal plasma — in your browser.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%2308101c'/%3E%3Cpath d='M16 35V13h10a7 7 0 0 1 0 14H16m10 0 7 8' fill='none' stroke='%236ef2b6' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="demo.css">
 </head>
@@ -64,8 +64,8 @@
 
   <div class="release-banner" role="note" aria-label="Current release">
     <div class="wrap release-banner-row">
-      <span class="release-banner-tag">v0.7.1 · front-end release</span>
-      <span class="release-banner-text">New: the <strong>WGSL Compiler Lab</strong> — the real Rust pipeline as wasm — plus three new Validation Labs (45 presets). Core &amp; proof unchanged.</span>
+      <span class="release-banner-tag">v0.8.0 · directives + extension gating</span>
+      <span class="release-banner-text">WGSL <code>enable</code> / <code>requires</code> / <code>diagnostic</code> end-to-end; <code>primitive_index</code>, <code>clip_distances</code>, <code>linear_indexing</code> and <code>subgroups</code> built-ins are extension-gated. New wasm 905,608 B · 10 WGSL Lab presets.</span>
       <a class="release-banner-link" href="wgsl-lab.html">Open the WGSL Compiler Lab <span aria-hidden="true">↗</span></a>
     </div>
   </div>
@@ -82,7 +82,7 @@
 
       <div class="wrap hero-grid">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-dot"></span> v0.7.1 · Phase 1 · host-independent validation core</p>
+          <p class="eyebrow"><span class="eyebrow-dot"></span> v0.8.0 · Phase 1 · host-independent validation core</p>
           <h1 class="hero-title" id="hero-title">Rattle<span class="grad">GPU</span></h1>
           <p class="hero-tagline">wgpu, rewritten in <em>Rattle</em>.</p>
           <p class="hero-lede">A dependency-free, parser-safe vertical slice of wgpu's validation layer: descriptors in, ordered verdicts out. No GPU, no driver, no FFI, no <code>unsafe</code> — just the part of WebGPU that can be checked, differentially tested, and proved.</p>
@@ -98,7 +98,7 @@
           </div>
           <p class="hero-proof-line">
             <span class="tick" aria-hidden="true">✓</span>
-            <span><strong>Real Rattle <code>--proved</code> verdict</strong> <span class="sep">·</span> 1218 s <span class="sep">·</span> 2,362,336 B ELF <span class="sep">·</span> <code>319ff44d…</code> <span class="sep">·</span> qemu exit 0</span>
+            <span><strong>Real Rattle <code>--proved</code> verdict</strong> <span class="sep">·</span> 1279 s <span class="sep">·</span> 2,414,080 B ELF <span class="sep">·</span> <code>6647c9ff…</code> <span class="sep">·</span> qemu exit 0</span>
           </p>
         </div>
 
@@ -137,7 +137,7 @@
         <dl class="stats" aria-label="RattleGPU key numbers">
           <div class="stat">
             <dt>Cargo tests</dt>
-            <dd><span class="stat-num">1935</span><span class="stat-note">passing · 0 failed · 4 ignored doc-tests</span></dd>
+            <dd><span class="stat-num">1974</span><span class="stat-note">passing · 0 failed · 4 ignored doc-tests</span></dd>
           </div>
           <div class="stat">
             <dt>Texture formats</dt>
@@ -149,7 +149,7 @@
           </div>
           <div class="stat stat-proof">
             <dt>Rattle verdict</dt>
-            <dd><span class="stat-num stat-num-code">--proved</span><span class="stat-note">1218 s · exit 0 · qemu exit 0</span></dd>
+            <dd><span class="stat-num stat-num-code">--proved</span><span class="stat-note">1279 s · exit 0 · qemu exit 0</span></dd>
           </div>
         </dl>
       </div>
@@ -280,8 +280,8 @@
           <div class="wgsl-callout-copy">
             <p class="eyebrow small"><span class="eyebrow-dot"></span> New · real WebAssembly compiler</p>
             <h3>WGSL Compiler Lab <span class="wgsl-callout-tag">standalone page</span></h3>
-            <p>Type WGSL and watch the <strong>actual Rust pipeline</strong> run in your browser through WebAssembly: tokens → AST → semantics → Naga-style IR → validate → emit → round-trip. No JavaScript mirror and no server.</p>
-            <p class="wgsl-callout-meta"><code>rattle_core.wasm</code> 883,796 B · SHA-256 <code>97de34da…</code> · built by <code>scripts/build-wasm.sh</code> from <code>tools/rattle-wasm</code> · 10 wasm Cargo tests</p>
+            <p>Type WGSL and watch the <strong>actual Rust pipeline</strong> run in your browser through WebAssembly: tokens → AST → semantics → Naga-style IR → validate → emit → round-trip. New in v0.8.0: module directives (<code>enable</code> / <code>requires</code> / <code>diagnostic</code>) and extension-gated built-ins — try the <code>directives</code> and <code>directive-gating</code> presets. No JavaScript mirror and no server.</p>
+            <p class="wgsl-callout-meta"><code>rattle_core.wasm</code> 905,608 B · SHA-256 <code>8f58dd32…</code> · 10 presets · built by <code>scripts/build-wasm.sh</code> from <code>tools/rattle-wasm</code> · 12 wasm Cargo tests</p>
           </div>
           <div class="wgsl-callout-actions">
             <a class="btn btn-primary" href="wgsl-lab.html">Open the WGSL Compiler Lab <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><use href="#rg-arrow"></use></svg></a>
@@ -966,57 +966,58 @@
           <li class="proof-card">
             <div class="proof-top"><span class="proof-index">01</span><span class="proof-tag">Cargo</span></div>
             <h3>Differential suite</h3>
-            <p class="proof-metric">1935 <span>pass</span> · 0 <span>fail</span></p>
-            <p>Cargo compares the Rust-dialect port against <code>wgpu-types 31.0.1</code> and hand-written independent oracles. All 118 texture-format values, all 61 <code>Limits</code> fields, and the validation rules from every batch — including format features, bind-group resources, render passes, copy commands, pipeline state, pipeline layouts, queries, command state, WGSL lexing/parsing (including switch/case/default), WGSL semantics, entry-point interface, constant evaluation, Naga-style IR, WGSL→IR lowering, IR validation, IR→WGSL emission, the round-trip pipeline, pass-query state and pipeline resource limits — are in the net.</p>
-            <p class="proof-foot">44 test targets · 10 passing doc-tests · 4 ignored doc-tests</p>
+            <p class="proof-metric">1974 <span>pass</span> · 0 <span>fail</span></p>
+            <p>Cargo compares the Rust-dialect port against <code>wgpu-types 31.0.1</code> and hand-written independent oracles. All 118 texture-format values, all 61 <code>Limits</code> fields, and the validation rules from every batch — including format features, bind-group resources, render passes, copy commands, pipeline state, pipeline layouts, queries, command state, WGSL lexing/parsing (including switch/case/default), WGSL module directives (enable/requires/diagnostic) and extension gating, WGSL semantics, entry-point interface, constant evaluation, Naga-style IR, WGSL→IR lowering, IR validation, IR→WGSL emission, the round-trip pipeline, pass-query state and pipeline resource limits — are in the net.</p>
+            <p class="proof-foot">45 test targets · 10 passing doc-tests · 4 ignored doc-tests</p>
           </li>
           <li class="proof-card">
             <div class="proof-top"><span class="proof-index">02</span><span class="proof-tag">Audit</span></div>
             <h3>Independent audit</h3>
-            <p class="proof-metric">8 defects <span>found → fixed</span></p>
-            <p>A separate auditor wrote its own oracles. Eight defects were found and fixed across the batches: B2-1 (bind-group error order), phase-5 F1/F10 (const-eval operator typing, <code>@must_use</code>), phase-6 F1/F2 (shadowed-<code>let</code> lowering, <code>Position { invariant }</code> loss), phase-7 F1/F2 (chained comparison/shift parentheses, module-scope <code>i32::MIN</code> drift), and phase-9 F1 (Render Pipeline Lab byte cost for four-byte colour formats: 4, not 8); all were re-audited. The phase-8 switch audit was clean; the phase-9 audit added 8 probes and 97 differential cases with 0 mismatches.</p>
-            <p class="proof-foot">0 open defects · 8 phase-9 audit tests</p>
+            <p class="proof-metric">9 defects <span>found → fixed</span></p>
+            <p>A separate auditor wrote its own oracles. Nine defects were found and fixed across the batches: B2-1 (bind-group error order), phase-5 F1/F10 (const-eval operator typing, <code>@must_use</code>), phase-6 F1/F2 (shadowed-<code>let</code> lowering, <code>Position { invariant }</code> loss), phase-7 F1/F2 (chained comparison/shift parentheses, module-scope <code>i32::MIN</code> drift), phase-9 F1 (Render Pipeline Lab byte cost for four-byte colour formats: 4, not 8), and phase-10 F1 (IR validator <code>Capabilities</code> lacked <code>SUBGROUP</code>); all were re-audited. The phase-10 audit's 12 probes also confirmed phase-5 F3 is fixed: <code>primitive_index</code> is now extension-gated.</p>
+            <p class="proof-foot">0 open defects · 12 phase-10 audit tests</p>
           </li>
           <li class="proof-card">
             <div class="proof-top"><span class="proof-index">03</span><span class="proof-tag">arm64</span></div>
             <h3>Native stage 1</h3>
             <p class="proof-metric">arm64 native <span>· exit 0</span></p>
-            <p>Rattle's <code>arm64-macos</code> stage-1 fork compiled all 35 modules, the test bodies and the smoke program on an Apple M1: a 145 s full rebuild (138 s wgpu_rattle + 5 s smoke, library steps cached). The 4,585,800 B smoke ELF ran under <code>qemu-x86_64</code> in an arm64 Alpine VM and exited 0.</p>
-            <p class="proof-foot">SHA <code>10e7e71a…</code> · BuildID <code>9d46ed9d…</code> · unproved compile path</p>
+            <p>Rattle's <code>arm64-macos</code> stage-1 fork compiled all 35 modules, the test bodies and the smoke program on an Apple M1: a 154 s full rebuild (143 s wgpu_rattle + 5 s smoke, library steps cached). The 4,674,264 B smoke ELF ran under <code>qemu-x86_64</code> in an arm64 Alpine VM and exited 0.</p>
+            <p class="proof-foot">SHA <code>bebefbd1…</code> · BuildID <code>6cec3bda…</code> · unproved compile path</p>
           </li>
           <li class="proof-card proof-card-key">
             <div class="proof-top"><span class="proof-index">04</span><span class="proof-tag">--proved</span></div>
             <h3>Full Rattle proof</h3>
-            <p class="proof-metric">1218 s <span>→ memory-safety verdict</span></p>
-            <p>v0.7.1 is a front-end/demo patch: <code>src/</code> is unchanged (<code>7ed15807…</code>), so this is the v0.7.0 proof carried forward — no rerun. Official prebuilt full Rattle ran the whole <code>--proved</code> pipeline on <code>src/</code> + the smoke main on the 12 GiB VM: exit 0, a Rust-dialect memory-safety verdict, and a proved x86-64 ELF. The extended smoke runs the round-trip pipeline — parse → <code>check_module</code> → lower → validate → <code>compile_wgsl</code> — on a two-entry shader, then <code>roundtrip_wgsl</code> on a switch shader (u32 multi-selector + default) and requires stability.</p>
-            <p class="proof-foot">proved ELF 2,362,336 B · <code>319ff44d…</code> · qemu exit 0</p>
+            <p class="proof-metric">1279 s <span>→ memory-safety verdict</span></p>
+            <p>Official prebuilt full Rattle ran the whole <code>--proved</code> pipeline on <code>src/</code> + the smoke main on the 12 GiB VM: exit 0, a Rust-dialect memory-safety verdict, and a proved x86-64 ELF. The extended smoke runs the round-trip pipeline — parse → <code>check_module</code> → lower → validate → <code>compile_wgsl</code> — on a two-entry shader, <code>roundtrip_wgsl</code> on a switch shader and on a directives shader (<code>enable primitive_index;</code> + <code>diagnostic(off, derivative_uniformity);</code>) requiring stability, and checks that an ungated <code>primitive_index</code> program is rejected.</p>
+            <p class="proof-foot">proved ELF 2,414,080 B · <code>6647c9ff…</code> · qemu exit 0</p>
           </li>
         </ol>
 
         <div class="verdict-panel">
           <div class="verdict-main">
-            <p class="eyebrow small"><span class="eyebrow-dot"></span> Current <code>--proved</code> run · v0.7.1 · carried forward from v0.7.0</p>
+            <p class="eyebrow small"><span class="eyebrow-dot"></span> Current <code>--proved</code> run · phase 10 · v0.8.0</p>
             <h3>Rust-dialect memory safety, stated exactly.</h3>
-            <p class="verdict-copy">A <code>rattle-run --proved</code> run over the 36-file proof crate (<code>src/</code>'s 35 modules + a smoke <code>main.rs</code>) returned exit 0 after 1218 s on the 12 GiB VM. v0.7.1 changes no proof-crate source: <code>src/</code> is still <code>7ed15807…</code>, so this is the v0.7.0 proof carried forward without rerun. That is Rattle's memory-safety verdict for the Rust dialect, not a functional-contract proof.</p>
+            <p class="verdict-copy">A <code>rattle-run --proved</code> run over the 36-file proof crate (<code>src/</code>'s 35 modules + a smoke <code>main.rs</code>) returned exit 0 after 1279 s on the 12 GiB VM. That is Rattle's memory-safety verdict for the Rust dialect, not a functional-contract proof.</p>
             <dl class="hash-grid">
               <div class="hash-item hash-wide">
                 <dt>proved ELF SHA-256</dt>
-                <dd><code>319ff44dbd03669888235819a402c2271370b4f08ba4e4f2fa35ad5f4e6c103d</code></dd>
+                <dd><code>6647c9fff87cb855d0b8a0dd51d371524380c0c8752ae8dfa300b4494343a1df</code></dd>
               </div>
-              <div class="hash-item"><dt>size</dt><dd>2,362,336 B</dd></div>
-              <div class="hash-item"><dt>BuildID</dt><dd><code>f2b15ae6d652d60c</code></dd></div>
-              <div class="hash-item"><dt>wall time</dt><dd>1218 s</dd></div>
+              <div class="hash-item"><dt>size</dt><dd>2,414,080 B</dd></div>
+              <div class="hash-item"><dt>BuildID</dt><dd><code>f22586f9ee1ae8db</code></dd></div>
+              <div class="hash-item"><dt>wall time</dt><dd>1279 s</dd></div>
               <div class="hash-item"><dt>execution</dt><dd>qemu-x86_64 · exit 0</dd></div>
-              <div class="hash-item"><dt>proof crate</dt><dd>36 files · <code>fb5e4bd3…</code></dd></div>
-              <div class="hash-item"><dt>proof main.rs</dt><dd>24,178 B</dd></div>
-              <div class="hash-item"><dt>smoke main</dt><dd>22,142 B</dd></div>
-              <div class="hash-item"><dt>source tree</dt><dd><code>7ed15807…</code></dd></div>
-              <div class="hash-item"><dt>smoke tree</dt><dd><code>efd5bcbc…</code></dd></div>
-              <div class="hash-item"><dt>smoke ELF</dt><dd>4,585,800 B · <code>10e7e71a…</code></dd></div>
-              <div class="hash-item"><dt>smoke BuildID</dt><dd><code>9d46ed9d…</code></dd></div>
+              <div class="hash-item"><dt>proof crate</dt><dd>36 files · <code>bed7330d…</code></dd></div>
+              <div class="hash-item"><dt>proof main.rs</dt><dd>24,737 B</dd></div>
+              <div class="hash-item"><dt>smoke main</dt><dd>22,701 B</dd></div>
+              <div class="hash-item"><dt>source tree</dt><dd><code>607d13dd…</code></dd></div>
+              <div class="hash-item"><dt>smoke tree</dt><dd><code>115eca05…</code></dd></div>
+              <div class="hash-item"><dt>smoke ELF</dt><dd>4,674,264 B · <code>bebefbd1…</code></dd></div>
+              <div class="hash-item"><dt>smoke BuildID</dt><dd><code>6cec3bda…</code></dd></div>
             </dl>
             <div class="verdict-links">
               <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/local-rattle-arm64.md" target="_blank" rel="noopener">Full commands, hashes &amp; caveats <span aria-hidden="true">↗</span></a>
+              <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase10-review.md" target="_blank" rel="noopener">Phase-10 review <span aria-hidden="true">↗</span></a>
               <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase9-review.md" target="_blank" rel="noopener">Phase-9 review <span aria-hidden="true">↗</span></a>
               <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase8-review.md" target="_blank" rel="noopener">Phase-8 review <span aria-hidden="true">↗</span></a>
               <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase7-review.md" target="_blank" rel="noopener">Phase-7 review <span aria-hidden="true">↗</span></a>
@@ -1034,9 +1035,8 @@
               <h4><span aria-hidden="true">✓</span> What it establishes</h4>
               <ul>
                 <li>Rattle's memory-safety verdict for the proof bundle: no data races or UB, checked arithmetic and indexing.</li>
-                <li>The proof crate is 36 files: 35 modules byte-identical to <code>src/</code> (<code>7ed15807…</code>) plus the generated smoke main; the ELF is <code>319ff44d…</code>.</li>
-                <li>The v0.7.1 patch changes no <code>src/</code> file: the v0.7.0 proof is carried forward unchanged, with no build or proof rerun.</li>
-                <li>The proved ELF exited 0 under qemu. The extended smoke runs <code>compile_wgsl</code> on the interface shader and <code>roundtrip_wgsl</code> on a switch shader (u32 multi-selector + default), requiring a stable round trip, plus the semantic and interface validators.</li>
+                <li>The proof crate is 36 files: 35 modules byte-identical to <code>src/</code> (<code>607d13dd…</code>) plus the generated smoke main; the ELF is <code>6647c9ff…</code>.</li>
+                <li>The proved ELF exited 0 under qemu. The extended smoke runs <code>compile_wgsl</code> on the interface shader, <code>roundtrip_wgsl</code> on switch and directives shaders requiring a stable round trip, and rejects an ungated <code>primitive_index</code> program; it also calls the semantic and interface validators.</li>
               </ul>
             </div>
             <div class="claim claim-no">
@@ -1044,8 +1044,9 @@
               <ul>
                 <li><strong>Not AnTT functional contracts.</strong> The proof is a safety verdict, not a correctness specification.</li>
                 <li><strong>Tests are not in the proof bundle.</strong> <code>src/tests.rs</code> and the Cargo tests run separately.</li>
-                <li><strong>Not full runtime coverage of the new WGSL/IR layers.</strong> The smoke calls <code>check_module</code>, <code>evaluate_module_constants</code>, <code>validate_shader_interface</code>, <code>lower_module</code>, <code>validate_module</code>, <code>compile_wgsl</code> and <code>roundtrip_wgsl</code> on small valid shaders only (one switch shader covers u32 multi-selectors + default); error paths and malformed IR are covered by Cargo and audit tests outside the proof bundle.</li>
+                <li><strong>Not full runtime coverage of the new WGSL/IR layers.</strong> The smoke calls <code>check_module</code>, <code>evaluate_module_constants</code>, <code>validate_shader_interface</code>, <code>lower_module</code>, <code>validate_module</code>, <code>compile_wgsl</code> and <code>roundtrip_wgsl</code> on small representative shaders only (switch; directives; one ungated-builtin rejection); other error paths and malformed IR are covered by Cargo and audit tests outside the proof bundle.</li>
                 <li><strong>Not full naga fidelity.</strong> The lowering and IR validator are documented subsets: <code>&amp;&amp;</code>/<code>||</code> do not short-circuit right-hand calls; uniformity/dominance analysis and layout re-derivation are out of scope. Round-trip fidelity is measured against this crate's own parser and semantics, not naga or Tint.</li>
+                <li><strong>Not every extension is enforced.</strong> Scalar <code>f16</code> / <code>f64</code> / <code>i64</code> / <code>u64</code> extension types remain ungated; <code>@blend_src</code> is not gated on <code>enable dual_source_blending</code>; <code>diagnostic</code> directives are recorded but do not filter diagnostics (there is no uniformity analysis).</li>
                 <li><strong>Not a native arm64 binary.</strong> Rattle still emits x86-64 Linux; execution is via qemu.</li>
                 <li><strong>Not all of wgpu.</strong> No device, queue, GPU backend, swapchain, async, FFI, or shader execution; emitted WGSL is text only, and the Naga-style IR is a validated data model.</li>
               </ul>
@@ -1056,7 +1057,7 @@
         <div class="audit-callout">
           <div class="audit-kicker">A real bug the audit caught — and clean batches since</div>
           <h3>B2-1 · whole-layout bind-group error ordering</h3>
-          <p><code>validate_bind_group_layout</code> validated entries in slice order; upstream validates them in <strong>ascending binding-index order</strong> after the duplicate pre-pass. Accept/reject never changed — but with two invalid entries the wrong error came back. The lead fixed it, the auditor re-read the diff and re-ran the suite plus its independent oracle: <strong>0 mismatches</strong>. The final-batch audit added 5 independent tests; the next-batch, phase-3 and phase-4 audits added 6, 7 and 10 probes, all with no accept/reject or payload defect. The phase-5 audit added 18 probes and found two defects (const-eval operator typing and <code>@must_use</code> enforcement); both were fixed and re-audited. The phase-6 audit added 26 probes and found two more — shadowed-<code>let</code> lowering and <code>Position { invariant }</code> loss — both fixed and re-audited. The phase-7 audit added 13 probes and found two emitter defects — chained comparison/shift parentheses and module-scope <code>i32::MIN</code> drift — both fixed and re-audited. The phase-8 audit added 12 probes and found no functional defect in switch parsing, semantics, lowering, emission or round-trip. The phase-9 audit added 8 probes and found one functional defect in the new Render Pipeline Lab — target pixel byte cost for four-byte colour formats was 4, not 8; fixed and re-audited with <strong>0 mismatches</strong> across 97 differential cases. It also verified the real wasm/native report parity (12 sources byte-identical) and 45/45 lab presets. It also caught this page's stale statistics, now refreshed to <strong>1935 tests</strong> and the <strong>1218 s / 2,362,336 B</strong> proof.</p>
+          <p><code>validate_bind_group_layout</code> validated entries in slice order; upstream validates them in <strong>ascending binding-index order</strong> after the duplicate pre-pass. Accept/reject never changed — but with two invalid entries the wrong error came back. The lead fixed it, the auditor re-read the diff and re-ran the suite plus its independent oracle: <strong>0 mismatches</strong>. The final-batch audit added 5 independent tests; the next-batch, phase-3 and phase-4 audits added 6, 7 and 10 probes, all with no accept/reject or payload defect. The phase-5 audit added 18 probes and found two defects (const-eval operator typing and <code>@must_use</code> enforcement); both were fixed and re-audited. The phase-6 audit added 26 probes and found two more — shadowed-<code>let</code> lowering and <code>Position { invariant }</code> loss — both fixed and re-audited. The phase-7 audit added 13 probes and found two emitter defects — chained comparison/shift parentheses and module-scope <code>i32::MIN</code> drift — both fixed and re-audited. The phase-8 audit added 12 probes and found no functional defect in switch parsing, semantics, lowering, emission or round-trip. The phase-9 audit added 8 probes and found one functional defect in the new Render Pipeline Lab — target pixel byte cost for four-byte colour formats was 4, not 8; fixed and re-audited with <strong>0 mismatches</strong> across 97 differential cases. The phase-10 audit added 12 probes and found one more defect — the IR validator's <code>Capabilities</code> had no <code>SUBGROUP</code> bit, so the subgroup built-ins were not capability-gated; fixed and re-audited. It also confirmed phase-5 F3 is fixed (<code>primitive_index</code> is gated on <code>enable primitive_index;</code>), and checked the rebuilt wasm (905,608 B, <code>8f58dd32…</code>), 10 lab presets, 12 wasm tests and 250 browser checks. It also caught this page's stale statistics, now refreshed to <strong>1974 tests</strong> and the <strong>1279 s / 2,414,080 B</strong> proof.</p>
           <div class="verdict-links">
             <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase1-batch2-review.md" target="_blank" rel="noopener">Read the batch-2 audit <span aria-hidden="true">↗</span></a>
             <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase1-final-review.md" target="_blank" rel="noopener">Read the final-batch review <span aria-hidden="true">↗</span></a>
@@ -1068,18 +1069,19 @@
             <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase7-review.md" target="_blank" rel="noopener">Read the phase-7 review <span aria-hidden="true">↗</span></a>
             <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase8-review.md" target="_blank" rel="noopener">Read the phase-8 review <span aria-hidden="true">↗</span></a>
             <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase9-review.md" target="_blank" rel="noopener">Read the phase-9 review <span aria-hidden="true">↗</span></a>
+            <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase10-review.md" target="_blank" rel="noopener">Read the phase-10 review <span aria-hidden="true">↗</span></a>
           </div>
         </div>
 
         <figure class="test-mix">
           <figcaption>
             <div>
-              <p class="eyebrow small">Test mix · 1935 passing, 0 failed</p>
-              <h3>Where the 1935 tests live.</h3>
+              <p class="eyebrow small">Test mix · 1974 passing, 0 failed</p>
+              <h3>Where the 1974 tests live.</h3>
             </div>
-            <p class="micro">Phase-9 breakdown: 43 integration test files + library unit target = 44 test targets, 1,925 tests; plus 10 passing doc-tests = 1,935. Mix: unit 14 · differential 69 · rules 1,697 · audits 145 · doc-tests 10. Audits include the 8 new <code>phase9_audit</code> probes. Four ignored doc-tests are not counted.</p>
+            <p class="micro">Phase-10 breakdown: 44 integration test files + library unit target = 45 test targets, 1,964 tests; plus 10 passing doc-tests = 1,974. Mix: unit 14 · differential 69 · rules 1,724 · audits 157 · doc-tests 10. Audits include the 12 new <code>phase10_audit</code> probes. Four ignored doc-tests are not counted.</p>
           </figcaption>
-          <div class="mixbar" role="img" aria-label="1935 Cargo tests: unit 14; bind-group layout 102; copy commands 53; copy oracle 19; copy range 26; extent 7; format 6; limits 15; phase-1 audit 10; batch-2 audit 9; final-batch audit 5; render pipeline 82; sampler 21; validation oracle 21; validation tests 80; vertex layouts 67; texture view 82; format features 22; bind-group resources 155; render pass 166; phase-2 audit 6; pipeline layout 49; query 35; command 73; attachment overlap 70; phase-3 audit 7; pass query 50; pipeline limits 11; phase-4 audit 10; WGSL lexer 80; WGSL parser 67; WGSL semantics 74; WGSL interface 57; WGSL const eval 109; phase-5 audit 18; naga IR 41; WGSL lower 24; naga validate 70; phase-6 audit 26; WGSL emit 35; WGSL pipeline 18; phase-7 audit 13; phase-8 audit 12; phase-9 audit 8; doc-tests 10.">
+          <div class="mixbar" role="img" aria-label="1974 Cargo tests: unit 14; bind-group layout 102; copy commands 53; copy oracle 19; copy range 26; extent 7; format 6; limits 15; phase-1 audit 10; batch-2 audit 9; final-batch audit 5; render pipeline 82; sampler 21; validation oracle 21; validation tests 80; vertex layouts 67; texture view 82; format features 22; bind-group resources 155; render pass 166; phase-2 audit 6; pipeline layout 49; query 35; command 73; attachment overlap 70; phase-3 audit 7; pass query 50; pipeline limits 11; phase-4 audit 10; WGSL lexer 80; WGSL parser 71; WGSL semantics 78; WGSL interface 59; WGSL const eval 109; phase-5 audit 18; naga IR 43; WGSL lower 27; naga validate 74; phase-6 audit 26; WGSL emit 39; WGSL pipeline 22; phase-7 audit 13; phase-8 audit 12; phase-9 audit 8; phase-10 audit 12; doc-tests 10.">
             <span class="mix-seg mix-unit" style="flex-grow:14" title="unit · 14"></span>
             <span class="mix-seg mix-bind-group" style="flex-grow:102" title="bind-group layout · 102"></span>
             <span class="mix-seg mix-copy-command" style="flex-grow:53" title="copy commands · 53"></span>
@@ -1110,20 +1112,21 @@
             <span class="mix-seg mix-pipeline-limits" style="flex-grow:11" title="pipeline limits · 11"></span>
             <span class="mix-seg mix-phase4-audit" style="flex-grow:10" title="phase-4 audit · 10"></span>
             <span class="mix-seg mix-wgsl-lexer" style="flex-grow:80" title="WGSL lexer · 80"></span>
-            <span class="mix-seg mix-wgsl-parser" style="flex-grow:67" title="WGSL parser · 67"></span>
-            <span class="mix-seg mix-wgsl-semantics" style="flex-grow:74" title="WGSL semantics · 74"></span>
-            <span class="mix-seg mix-wgsl-interface" style="flex-grow:57" title="WGSL interface · 57"></span>
+            <span class="mix-seg mix-wgsl-parser" style="flex-grow:71" title="WGSL parser · 71"></span>
+            <span class="mix-seg mix-wgsl-semantics" style="flex-grow:78" title="WGSL semantics · 78"></span>
+            <span class="mix-seg mix-wgsl-interface" style="flex-grow:59" title="WGSL interface · 59"></span>
             <span class="mix-seg mix-wgsl-const-eval" style="flex-grow:109" title="WGSL const eval · 109"></span>
             <span class="mix-seg mix-phase5-audit" style="flex-grow:18" title="phase-5 audit · 18"></span>
-            <span class="mix-seg mix-naga-ir" style="flex-grow:41" title="naga IR · 41"></span>
-            <span class="mix-seg mix-wgsl-lower" style="flex-grow:24" title="WGSL lower · 24"></span>
-            <span class="mix-seg mix-naga-validate" style="flex-grow:70" title="naga validate · 70"></span>
+            <span class="mix-seg mix-naga-ir" style="flex-grow:43" title="naga IR · 43"></span>
+            <span class="mix-seg mix-wgsl-lower" style="flex-grow:27" title="WGSL lower · 27"></span>
+            <span class="mix-seg mix-naga-validate" style="flex-grow:74" title="naga validate · 74"></span>
             <span class="mix-seg mix-phase6-audit" style="flex-grow:26" title="phase-6 audit · 26"></span>
-            <span class="mix-seg mix-wgsl-emit" style="flex-grow:35" title="WGSL emit · 35"></span>
-            <span class="mix-seg mix-wgsl-pipeline" style="flex-grow:18" title="WGSL pipeline · 18"></span>
+            <span class="mix-seg mix-wgsl-emit" style="flex-grow:39" title="WGSL emit · 39"></span>
+            <span class="mix-seg mix-wgsl-pipeline" style="flex-grow:22" title="WGSL pipeline · 22"></span>
             <span class="mix-seg mix-phase7-audit" style="flex-grow:13" title="phase-7 audit · 13"></span>
             <span class="mix-seg mix-phase8-audit" style="flex-grow:12" title="phase-8 audit · 12"></span>
             <span class="mix-seg mix-phase9-audit" style="flex-grow:8" title="phase-9 audit · 8"></span>
+            <span class="mix-seg mix-phase10-audit" style="flex-grow:12" title="phase-10 audit · 12"></span>
             <span class="mix-seg mix-doctests" style="flex-grow:10" title="doc-tests · 10"></span>
           </div>
           <ul class="mix-legend" aria-hidden="true">
@@ -1157,20 +1160,21 @@
             <li><i class="mix-dot mix-pipeline-limits"></i>pipeline limits <b>11</b></li>
             <li><i class="mix-dot mix-phase4-audit"></i>phase-4 audit <b>10</b></li>
             <li><i class="mix-dot mix-wgsl-lexer"></i>WGSL lexer <b>80</b></li>
-            <li><i class="mix-dot mix-wgsl-parser"></i>WGSL parser <b>67</b></li>
-            <li><i class="mix-dot mix-wgsl-semantics"></i>WGSL semantics <b>74</b></li>
-            <li><i class="mix-dot mix-wgsl-interface"></i>WGSL interface <b>57</b></li>
+            <li><i class="mix-dot mix-wgsl-parser"></i>WGSL parser <b>71</b></li>
+            <li><i class="mix-dot mix-wgsl-semantics"></i>WGSL semantics <b>78</b></li>
+            <li><i class="mix-dot mix-wgsl-interface"></i>WGSL interface <b>59</b></li>
             <li><i class="mix-dot mix-wgsl-const-eval"></i>WGSL const eval <b>109</b></li>
             <li><i class="mix-dot mix-phase5-audit"></i>phase-5 audit <b>18</b></li>
-            <li><i class="mix-dot mix-naga-ir"></i>naga IR <b>41</b></li>
-            <li><i class="mix-dot mix-wgsl-lower"></i>WGSL lower <b>24</b></li>
-            <li><i class="mix-dot mix-naga-validate"></i>naga validate <b>70</b></li>
+            <li><i class="mix-dot mix-naga-ir"></i>naga IR <b>43</b></li>
+            <li><i class="mix-dot mix-wgsl-lower"></i>WGSL lower <b>27</b></li>
+            <li><i class="mix-dot mix-naga-validate"></i>naga validate <b>74</b></li>
             <li><i class="mix-dot mix-phase6-audit"></i>phase-6 audit <b>26</b></li>
-            <li><i class="mix-dot mix-wgsl-emit"></i>WGSL emit <b>35</b></li>
-            <li><i class="mix-dot mix-wgsl-pipeline"></i>WGSL pipeline <b>18</b></li>
+            <li><i class="mix-dot mix-wgsl-emit"></i>WGSL emit <b>39</b></li>
+            <li><i class="mix-dot mix-wgsl-pipeline"></i>WGSL pipeline <b>22</b></li>
             <li><i class="mix-dot mix-phase7-audit"></i>phase-7 audit <b>13</b></li>
             <li><i class="mix-dot mix-phase8-audit"></i>phase-8 audit <b>12</b></li>
             <li><i class="mix-dot mix-phase9-audit"></i>phase-9 audit <b>8</b></li>
+            <li><i class="mix-dot mix-phase10-audit"></i>phase-10 audit <b>12</b></li>
             <li><i class="mix-dot mix-doctests"></i>doc-tests <b>10</b></li>
           </ul>
         </figure>
@@ -1287,23 +1291,23 @@
                 <div class="arch-out">
                   <span class="arch-out-tag">smoke</span>
                   <b>stage-1 ELF</b>
-                  <span>4,585,800 B · qemu exit 0</span>
-                  <em>SHA 10e7e71a… · BuildID 9d46ed9d…</em>
+                  <span>4,674,264 B · qemu exit 0</span>
+                  <em>SHA bebefbd1… · BuildID 6cec3bda…</em>
                   <em>native arm64 compile · unproved</em>
                 </div>
                 <span class="arch-out-arrow" aria-hidden="true">→</span>
                 <div class="arch-out">
                   <span class="arch-out-tag">--proved</span>
-                  <b>1218 s · exit 0</b>
+                  <b>1279 s · exit 0</b>
                   <span>memory-safety verdict</span>
                   <em>36-file proof crate · 35 modules + smoke main</em>
                 </div>
                 <span class="arch-out-arrow" aria-hidden="true">→</span>
                 <div class="arch-out arch-out-key">
                   <span class="arch-out-tag">proved ELF</span>
-                  <b>2,362,336 B</b>
-                  <span><code>319ff44d…</code></span>
-                  <em>qemu exit 0 · BuildID f2b15ae6d652d60c</em>
+                  <b>2,414,080 B</b>
+                  <span><code>6647c9ff…</code></span>
+                  <em>qemu exit 0 · BuildID f22586f9ee1ae8db</em>
                 </div>
               </div>
             </div>
@@ -1336,6 +1340,8 @@
               <li>IR→WGSL emission: precedence-safe, deterministic WGSL text for the supported IR subset (<code>emit_module</code> / <code>emit_validated</code>)</li>
               <li>Round-trip pipeline: WGSL → parse → check → lower → validate → emit (<code>compile_wgsl</code>, <code>roundtrip_wgsl</code>)</li>
               <li><code>switch</code> / <code>case</code> / <code>default</code> end-to-end: parser, semantic validation, lowering to IR <code>Statement::Switch</code> (multi-selector expansion), emission with clause-local temporaries, and stable round-trip</li>
+              <li>WGSL module directives (<code>enable</code> / <code>requires</code> / <code>diagnostic</code>) end-to-end — parser, semantics, IR <code>Module::directives</code>, validator, emission and stable round-trip</li>
+              <li>Extension-gated built-ins: <code>primitive_index</code>, <code>clip_distances</code>, <code>linear_indexing</code> and <code>subgroups</code> require the matching <code>enable</code> (<code>BuiltinRequiresExtension</code>), fixing phase-5 F3; validator capability masks and <code>Capabilities::SUBGROUP</code> are checked too</li>
               <li>Pass-query state machine: begin/end, timestamps, resolve and finish checks</li>
             </ul>
           </div>
@@ -1348,6 +1354,7 @@
               <li>Not a drop-in wgpu API and not a complete wgpu replacement</li>
               <li>No AnTT functional contracts yet — see the verification plan</li>
               <li>Documented gaps: WGSL/Naga coverage is a documented subset (uniformity/dominance analysis, override-expression tracking, short-circuiting of <code>&amp;&amp;</code>/<code>||</code> RHS calls, several layout and inter-stage limit rules); the emitter rejects compare-exchange, fall-through, sub-group barriers and some literals; round-trip fidelity is measured against this crate's own front end; query reset runs/HAL writes; command resource state and indirect readback validation; exclusive-pipeline layouts</li>
+              <li>Documented gating limits: scalar <code>f16</code> / <code>f64</code> / <code>i64</code> / <code>u64</code> extension types remain ungated; <code>@blend_src</code> is not gated on <code>enable dual_source_blending</code>; <code>diagnostic</code> directives do not filter diagnostics; duplicate <code>enable</code> entries are rejected though WGSL permits redundancy</li>
             </ul>
             <a class="text-link" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/porting-roadmap.md" target="_blank" rel="noopener">The honest roadmap <span aria-hidden="true">↗</span></a>
           </div>
@@ -1381,17 +1388,17 @@
             <a class="doc-card" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/README.zh-CN.md" target="_blank" rel="noopener">
               <span class="doc-tag">中文</span>
               <h3>中文 README <span class="doc-arrow" aria-hidden="true">↗</span></h3>
-              <p>完整中文说明：35 个模块、1935 个测试、Rattle 证据与四场景 Render Lab。</p>
+              <p>完整中文说明：35 个模块、1974 个测试、WGSL 指令与扩展门控、Rattle 证据与四场景 Render Lab。</p>
             </a>
             <a class="doc-card" href="wgsl-lab.html">
               <span class="doc-tag">live · real wasm</span>
               <h3>WGSL Compiler Lab <span class="doc-arrow" aria-hidden="true">↗</span></h3>
-              <p>The actual Rust pipeline in WebAssembly: 7 stages, 8 presets, real errors. <code>rattle_core.wasm</code> 883,796 B · SHA-256 <code>97de34da…</code>.</p>
+              <p>The actual Rust pipeline in WebAssembly: 7 stages, 10 presets (v0.8.0 directives + gating), real errors. <code>rattle_core.wasm</code> 905,608 B · SHA-256 <code>8f58dd32…</code>.</p>
             </a>
             <a class="doc-card" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/wgsl-lab.md" target="_blank" rel="noopener">
               <span class="doc-tag">guide</span>
               <h3>WGSL Lab guide <span class="doc-arrow" aria-hidden="true">↗</span></h3>
-              <p>wasm ABI, 7-stage artifacts, presets, browser checks, <code>tools/rattle-wasm</code> and <code>scripts/build-wasm.sh</code>.</p>
+              <p>wasm ABI, 7-stage artifacts, 10 presets, 12 tests, 250 browser checks, <code>tools/rattle-wasm</code> and <code>scripts/build-wasm.sh</code>.</p>
             </a>
             <a class="doc-card" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/porting-roadmap.md" target="_blank" rel="noopener">
               <span class="doc-tag">scope</span>
@@ -1437,6 +1444,11 @@
               <span class="doc-tag">audit · phase 9</span>
               <h3>Phase-9 review <span class="doc-arrow" aria-hidden="true">↗</span></h3>
               <p>Real-wasm WGSL Compiler Lab, 3 new Validation Labs and 45 presets; one byte-cost defect found and fixed; proof carried forward unchanged.</p>
+            </a>
+            <a class="doc-card" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase10-review.md" target="_blank" rel="noopener">
+              <span class="doc-tag">audit · phase 10</span>
+              <h3>Phase-10 review <span class="doc-arrow" aria-hidden="true">↗</span></h3>
+              <p>12 probes; module directives and extension gating end-to-end; one SUBGROUP-capability defect found and fixed; phase-5 F3 confirmed fixed.</p>
             </a>
             <a class="doc-card" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase1-final-review.md" target="_blank" rel="noopener">
               <span class="doc-tag">audit · final</span>
@@ -1486,7 +1498,7 @@
             <a class="doc-card" href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/versioning.md" target="_blank" rel="noopener">
               <span class="doc-tag">release</span>
               <h3>Versioning &amp; releases <span class="doc-arrow" aria-hidden="true">↗</span></h3>
-              <p>Pre-1.0 0.x policy, VERSION as the source of truth, release checklist and the v0.7.1 front-end series.</p>
+              <p>Pre-1.0 0.x policy, VERSION as the source of truth, release checklist and the v0.8.0 directives series.</p>
             </a>
           </div>
 
@@ -1520,7 +1532,7 @@
           <span class="brand-name">Rattle<span>GPU</span></span>
         </a>
         <p>A Rattle rewrite of wgpu's host-independent validation core.</p>
-        <p class="footer-version">v0.7.1 · pre-1.0 · <a href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/VERSION" target="_blank" rel="noopener">VERSION 0.7.1 <span aria-hidden="true">↗</span></a></p>
+        <p class="footer-version">v0.8.0 · pre-1.0 · <a href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/VERSION" target="_blank" rel="noopener">VERSION 0.8.0 <span aria-hidden="true">↗</span></a></p>
         <p class="footer-small">An independent, unofficial project. Not affiliated with, or endorsed by, the wgpu or Rattle projects.</p>
       </div>
       <div class="footer-col">
@@ -1537,6 +1549,7 @@
       <div class="footer-col">
         <h4>Evidence</h4>
         <a href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/local-rattle-arm64.md" target="_blank" rel="noopener">Local Rattle arm64 <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase10-review.md" target="_blank" rel="noopener">Phase-10 directives &amp; gating review <span aria-hidden="true">↗</span></a>
         <a href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase9-review.md" target="_blank" rel="noopener">Phase-9 wasm &amp; labs review <span aria-hidden="true">↗</span></a>
         <a href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase8-review.md" target="_blank" rel="noopener">Phase-8 switch end-to-end review <span aria-hidden="true">↗</span></a>
         <a href="https://github.com/WmjXiaoJun/rattlegpu/blob/main/docs/phase7-review.md" target="_blank" rel="noopener">Phase-7 emitter &amp; round-trip review <span aria-hidden="true">↗</span></a>

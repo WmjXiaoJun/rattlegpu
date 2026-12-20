@@ -663,6 +663,18 @@ fn main() -> u8 {
         }
         Err(_) => return 124,
     }
+    let directive_source = "enable primitive_index;\ndiagnostic(off, derivative_uniformity);\n@fragment fn fs_dir(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> { return vec4<f32>(f32(p)); }";
+    match roundtrip_wgsl(directive_source) {
+        Ok(rt) => {
+            if !rt.is_stable() {
+                return 125;
+            }
+        }
+        Err(_) => return 125,
+    }
+    if compile_wgsl("@fragment fn fs_gate(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> { return vec4<f32>(1.0); }").is_ok() {
+        return 126;
+    }
     let mut pass_query_state = PassQueryState::new_compute(QueryFeatureToggles::NONE);
     if pass_query_state.finish().is_err() {
         return 113;

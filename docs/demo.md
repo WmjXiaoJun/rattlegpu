@@ -17,7 +17,7 @@ RattleGPU has three small front ends:
 - **`docs/wgsl-lab.html`** — the standalone **WGSL Compiler Lab**: the actual
   Rust WGSL pipeline compiled to WebAssembly (`docs/rattle_core.wasm`), showing
   seven real stages (tokens → AST → semantics → IR → validate → emit →
-  round-trip), eight presets and edited WGSL, with no JavaScript compiler
+  round-trip), ten presets and edited WGSL, with no JavaScript compiler
   mirror. See [`docs/wgsl-lab.md`](./wgsl-lab.md).
 
 Everything here works without Rattle installed and without any network
@@ -34,29 +34,29 @@ its own `wgsl-lab.css`, `wgsl-lab.js` and `rattle_core.wasm`.
 | [`docs/demo.css`](./demo.css) | All page styles, including the Render Lab stage/controls; dark technical theme, responsive, reduced-motion aware |
 | [`docs/demo.js`](./demo.js) | Validation Lab core + models/UI for texture descriptor, copy layout and limits (shared tabs, state, presets and permalink); exports the pure model for Node |
 | [`docs/labs.js`](./labs.js) | Three newer Validation Lab models + UI wiring: texture view, vertex layout and render pipeline; registers its tabs with `demo.js`; exports the pure model as `window.RattleLabs` / a Node module |
-| [`docs/wgsl-lab.html`](./wgsl-lab.html) | Standalone WGSL Compiler Lab: real wasm compiler, 7 stage artifacts, 8 presets, error stages/spans, round-trip stability |
+| [`docs/wgsl-lab.html`](./wgsl-lab.html) | Standalone WGSL Compiler Lab: real wasm compiler, 7 stage artifacts, 10 presets, error stages/spans, round-trip stability |
 | [`docs/wgsl-lab.md`](./wgsl-lab.md) | Guide to the Compiler Lab: wasm ABI, stage artifacts, presets, build script, browser checks and screenshots |
-| [`docs/rattle_core.wasm`](./rattle_core.wasm) | Real wasm build of `tools/rattle-wasm` / `wgpu-rattle` 0.7.1 — 883,796 B, SHA-256 `97de34da…` |
-| [`tools/rattle-wasm/`](../tools/rattle-wasm/) | cdylib bridge, report serializers, native CLI, 10 Cargo tests, 195-check browser test, evidence screenshots |
+| [`docs/rattle_core.wasm`](./rattle_core.wasm) | Real wasm build of `tools/rattle-wasm` / `wgpu-rattle` 0.8.0 — 905,608 B, SHA-256 `8f58dd32…` |
+| [`tools/rattle-wasm/`](../tools/rattle-wasm/) | cdylib bridge, report serializers, native CLI, 12 Cargo tests, 250-check browser test, evidence screenshots |
 | [`scripts/build-wasm.sh`](../scripts/build-wasm.sh) | Reproducible wasm build → `docs/rattle_core.wasm`; verifies header/exports and prints size + SHA-256 |
 | [`docs/demo.md`](./demo.md) | This guide |
 | [`docs/screenshot.png`](./screenshot.png) | 1440×2600 page capture: hero + live Render Lab gallery (WebGPU, Wave grid tab selected, 60 fps) |
-| [`docs/versioning.md`](./versioning.md) | Pre-1.0 release policy, `VERSION` as source of truth, release checklist; `VERSION` is `0.7.1` |
+| [`docs/versioning.md`](./versioning.md) | Pre-1.0 release policy, `VERSION` as source of truth, release checklist; `VERSION` is `0.8.0` |
 
 Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages enabled from `main` / `docs`; HTTP 200).
 
-> **Current v0.7.1 — front-end release (phase-9 real-wasm compiler + labs) evidence (2026-12-20):**
-> 1935 Cargo tests passing (1925 unit/integration + 10 passing doc-tests; 0
-> failed; 4 ignored doc-tests; 44 test targets); `src/` is 35 modules and the
-> proof crate is 36 files. The v0.7.0 Rattle proof is **carried forward
-> unchanged** — `src/` is still `7ed15807…`, so no build/proof rerun was done:
-> 1218 s, 2,362,336 B proved ELF (SHA-256 `319ff44d…`, BuildID
-> `f2b15ae6d652d60c`), 145 s stage-1 rebuild (138 s wgpu_rattle + 5 s smoke),
-> smoke ELF 4,585,800 B (`10e7e71a…`). New in v0.7.1: the standalone **WGSL
-> Compiler Lab** (`docs/wgsl-lab.html`; real wasm `docs/rattle_core.wasm`
-> 883,796 B, SHA-256 `97de34da…`), three new Validation Labs (45 presets) and
-> the wasm bridge (`tools/rattle-wasm`, `scripts/build-wasm.sh`, 10 wasm
-> tests). See [`docs/phase9-review.md`](./phase9-review.md),
+> **Current v0.8.0 — directives + extension-gating release (phase-10 batch) evidence (2026-12-21):**
+> 1974 Cargo tests passing (1964 unit/integration + 10 passing doc-tests; 0
+> failed; 4 ignored doc-tests; 45 test targets); `src/` is 35 modules and the
+> proof crate is 36 files; a full Rattle `--proved` run exited 0 after
+> 1279 s on the 12 GiB VM with a 2,414,080 B proved ELF (SHA-256
+> `6647c9ff…`, BuildID `f22586f9ee1ae8db`). The smoke ELF is 4,674,264 B
+> (`bebefbd1…`, BuildID `6cec3bda…`), from a 154 s stage-1 full rebuild
+> (143 s wgpu_rattle + 5 s smoke). New in v0.8.0: WGSL module directives
+> (`enable` / `requires` / `diagnostic`) and extension-gated built-ins
+> end-to-end; rebuilt real wasm `docs/rattle_core.wasm` 905,608 B
+> (`8f58dd32…`), 10 WGSL Lab presets, 12 wasm tests and 250 browser checks.
+> See [`docs/phase10-review.md`](./phase10-review.md),
 > [`docs/wgsl-lab.md`](./wgsl-lab.md), [`docs/versioning.md`](./versioning.md)
 > and [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
 
@@ -275,20 +275,46 @@ Rust run.
 does not mirror the compiler in JavaScript: it loads `docs/rattle_core.wasm` —
 the actual `wgpu-rattle` crate built for `wasm32-unknown-unknown` — and shows
 the real 7-stage report (tokens → AST → semantics → IR → validate → emit →
-round-trip) for 8 presets and edited WGSL. Serve the folder over HTTP and open
-<http://localhost:8000/wgsl-lab.html> (`file://` cannot fetch the wasm).
+round-trip) for 10 presets and edited WGSL. v0.8.0 adds module directives:
+the `directives` preset compiles `enable primitive_index;` +
+`diagnostic(off, derivative_uniformity);` end-to-end and the
+`directive-gating` preset shows the same fragment rejected with
+`BuiltinRequiresExtension` when the `enable` is missing. Serve the folder over
+HTTP and open <http://localhost:8000/wgsl-lab.html> (`file://` cannot fetch
+the wasm).
 
-The module is 883,796 B, SHA-256 `97de34da83db5c169c22e13e8d74795b1319751a2982b247ae851a73fee3203b`;
+The module is 905,608 B, SHA-256 `8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa`;
 rebuild it with `scripts/build-wasm.sh`, which builds `tools/rattle-wasm`. That
-crate has 10 Cargo tests (`cargo test --manifest-path tools/rattle-wasm/Cargo.toml`)
-and a 195-check headless browser test (`tools/rattle-wasm/tests/browser_check.py`).
+crate has 12 Cargo tests (`cargo test --manifest-path tools/rattle-wasm/Cargo.toml`)
+and a 250-check headless browser test (`tools/rattle-wasm/tests/browser_check.py`).
 The [WGSL Lab guide](./wgsl-lab.md) documents the ABI, presets, stage views
 and evidence; screenshots live in
 [`tools/rattle-wasm/screenshots/`](../tools/rattle-wasm/screenshots/) (for
 example [`desktop-full.png`](../tools/rattle-wasm/screenshots/desktop-full.png)).
-The wasm compiler and the three new Validation Labs are **front-end demos**:
-they are not part of the proof crate and the core `src/` is unchanged from
-v0.7.0.
+The wasm bridge and the three Validation Labs are **front-end demos**; the
+wasm module is built from `src/` but is not part of the Rattle proof crate.
+
+### Module directives and extension gating (v0.8.0)
+
+The WGSL front end now takes module-level directives end-to-end. `enable` and
+`requires` directives are parsed (first, as the grammar requires) into the AST,
+validated against the extension registry — aliases canonicalised, duplicates
+and `enable`/`requires` conflicts rejected — carried through `naga_ir::Module`
+(`directives` without spans), emitted first in canonical order, and preserved on
+the round trip. `diagnostic(off|warning|info|error, rule)` is parsed and
+round-tripped, but has no filtering effect because the crate has no uniformity
+analysis.
+
+The semantics and interface layers gate the extension-only built-ins:
+`primitive_index`, `clip_distances`, `linear_indexing`
+(`global_invocation_index` / `workgroup_index`) and the four `subgroups`
+built-ins require the matching `enable`, otherwise they fail with
+`BuiltinRequiresExtension` at the `@builtin(...)` span. This closes phase-5 F3
+(`primitive_index` was treated as a core fragment input before); the validator
+also carries matching capability bits, including `Capabilities::SUBGROUP`.
+Documented limits: scalar `f16` / `f64` / `i64` / `u64` extension types remain
+ungated, `@blend_src` is not gated on `enable dual_source_blending`, and
+duplicate `enable` entries are rejected even though WGSL permits redundancy.
 
 Requirements for the page: a modern evergreen browser. It uses CSS custom
 properties, grid/flex, `clamp()`, `backdrop-filter` (progressively enhanced; the
@@ -1167,12 +1193,12 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 | Render Lab — layout (gallery) | no horizontal page overflow at 1440, 1200, 1000, 900, 820, 768, 760, 700, 600, 480, 390, 360, 320 px for each of the four scenes; scene tabs 4 columns → 2×2 below 760 px; hints and legends fit inside the shell |
 | Interactive checks | preset clicks flip verdicts; editing fields updates live; feature toggle flips `UnalignedBytesPerRow` → accepted; limits override defaults; keyboard tab roving; URL hash restores tab/controls/verdict and scrolls to the lab |
 | Link check | every `github.com/.../blob/main/...` path referenced by the page exists in the repo (at time of writing); `demo.md` is linked via GitHub because Pages may transform `.md` |
-| Phase-9 audit (2026-12-20) | [`docs/phase9-review.md`](./phase9-review.md): `cargo test --locked` → 1935 passed (1925 unit/integration + 10 doc-tests), 0 failed, 4 ignored, 44 targets; 8 new independent probes; found and fixed one functional defect in the new Render Pipeline Lab (`target_pixel_byte_cost` for 4-byte colour formats 4→8); 97 differential cases and 45/45 presets after the fix; 12 wasm-vs-native reports byte-identical; 195 headless checks; proof carried forward unchanged (no rerun; `src/` `7ed15807…`); CLI still PASS 16/16. |
-| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU (`apple · metal-3`), Wave grid tab selected, 60 fps, drawing buffer 1158×622, 0 console/page errors; shows the v0.7.1 front-end banner, the WGSL Compiler Lab callout, refreshed 1935-test stats, the scene selector and the animated wave terrain. |
+| Phase-10 audit (2026-12-21) | [`docs/phase10-review.md`](./phase10-review.md): `cargo test --locked` → 1974 passed (1964 unit/integration + 10 doc-tests), 0 failed, 4 ignored, 45 targets; 12 new independent probes; found and fixed one functional defect (`Capabilities::SUBGROUP` missing from the IR validator, so subgroup built-ins were not capability-gated); confirmed phase-5 F3 fixed (`primitive_index` is now extension-gated); directives (`enable` / `requires` / `diagnostic`), lowering, IR, emit, round-trip and documented gating limits audited; rebuilt wasm 905,608 B, 10 WGSL Lab presets, 12 wasm tests, 250 Chrome checks; `--proved` exit 0 in 1279 s with the 2,414,080 B ELF (`6647c9ff…`); CLI still PASS 16/16. |
+| `docs/screenshot.png` recapture (2026-12-21) | 1440×2600 with Chrome 159 headless: WebGPU (`apple · metal-3`), Wave grid tab selected, 60 fps, drawing buffer 1158×622, 0 console/page errors; shows the v0.8.0 directives + gating banner, the WGSL Compiler Lab callout, refreshed 1974-test stats, the scene selector and the animated wave terrain. |
 
 The page is fully static. The only browser artifact checked in is
 [`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab
-gallery with Wave grid selected at 60 fps), recaptured for v0.7.1 (phase 9).
+gallery with Wave grid selected at 60 fps), recaptured for v0.8.0 (phase 10).
 
 ---
 
@@ -1243,8 +1269,8 @@ gallery with Wave grid selected at 60 fps), recaptured for v0.7.1 (phase 9).
 - **WGSL Compiler Lab maintenance.** The standalone page is
   `docs/wgsl-lab.html` + `wgsl-lab.css` + `wgsl-lab.js`; its compiler is
   `docs/rattle_core.wasm`, built from `tools/rattle-wasm` by
-  `scripts/build-wasm.sh`. The 8 presets live in `wgsl-lab.js` and are pinned by
-  `tools/rattle-wasm/tests/presets.rs`; the 195-check browser acceptance lives
+  `scripts/build-wasm.sh`. The 10 presets live in `wgsl-lab.js` and are pinned by
+  `tools/rattle-wasm/tests/presets.rs`; the 250-check browser acceptance lives
   in `tools/rattle-wasm/tests/browser_check.py`. Rebuild the wasm after any
   `src/` or bridge change (`scripts/build-wasm.sh`), and recheck
   `docs/rattle_core.wasm`'s size/SHA against `docs/wgsl-lab.md` and the page's
@@ -1255,6 +1281,7 @@ gallery with Wave grid selected at 60 fps), recaptured for v0.7.1 (phase 9).
   per-format table shown above for every scenario; the CLI is not a general
   fuzzer. The JS lab mirrors only the subset listed in §5/§6. Neither replaces
   the Cargo differential suite or an audit (see
+  [`docs/phase10-review.md`](./phase10-review.md),
   [`docs/phase9-review.md`](./phase9-review.md),
   [`docs/phase8-review.md`](./phase8-review.md),
   [`docs/phase7-review.md`](./phase7-review.md),

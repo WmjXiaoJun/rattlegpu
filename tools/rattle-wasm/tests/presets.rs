@@ -11,11 +11,13 @@
 
 use rattle_wasm::report::{run_report, run_summary};
 
-const PRESET_IDS: [&str; 8] = [
+const PRESET_IDS: [&str; 10] = [
     "particles",
     "textured",
     "switch",
     "overrides",
+    "directives",
+    "directive-gating",
     "parse-error",
     "semantic-error",
     "validate-error",
@@ -65,7 +67,7 @@ fn assert_has(haystack: &str, needle: &str, context: &str) {
 // ===========================================================================
 
 #[test]
-fn all_eight_presets_are_extractable_from_the_page() {
+fn all_ten_presets_are_extractable_from_the_page() {
     let js = presets_js();
     let mut total_bytes = 0;
     for id in PRESET_IDS {
@@ -83,7 +85,7 @@ fn all_eight_presets_are_extractable_from_the_page() {
 #[test]
 fn compiled_presets_report_all_seven_ok_stages_and_stable_roundtrip() {
     let js = presets_js();
-    for id in ["particles", "textured", "switch", "overrides"] {
+    for id in ["particles", "textured", "switch", "overrides", "directives"] {
         let report = report_for(id, &js);
         let summary = run_summary(&preset_source(&js, id));
         assert_has(&report, "\"ok\":true", id);
@@ -101,7 +103,7 @@ fn compiled_presets_report_all_seven_ok_stages_and_stable_roundtrip() {
                 "{id}: stage `{stage}` should appear exactly once"
             );
         }
-        assert_has(&report, "\"version\":\"0.7.1\"", id);
+        assert_has(&report, "\"version\":\"0.8.0\"", id);
         assert_has(&report, "\"tokens\":[", id);
         assert_has(&report, "\"ast\":{", id);
         assert_has(&report, "\"semantics\":{", id);
@@ -140,6 +142,146 @@ fn presets_exercise_the_advertised_features() {
     assert_has(&overrides, "\"id\":7", "overrides @id");
     assert_has(&overrides, "\"hasWorkgroupOverrides\":true", "overrides workgroup size");
     assert_has(&overrides, "@workgroup_size(WORKGROUP, 2, 1)", "overrides emitted");
+}
+
+// ===========================================================================
+// Module directives (v0.8.0)
+// ===========================================================================
+
+#[test]
+fn directives_are_serialized_and_round_trip_in_order() {
+    let js = presets_js();
+    let source = preset_source(&js, "directives");
+    let report = report_for("directives", &js);
+    let summary = run_summary(&source);
+
+    assert_has(&report, "\"ok\":true", "directives");
+    assert_has(&report, "\"roundtripStable\":true", "directives");
+    assert_has(&report, "\"stable\":true", "directives");
+
+    // AST: both directives appear before the function declaration.
+    assert_has(&report, "\"kind\":\"directive.enable\"", "directives AST enable kind");
+    assert_has(&report, "\"tag\":\"Enable\"", "directives AST enable tag");
+    assert_has(&report, "\"kind\":\"directive.diagnostic\"", "directives AST diagnostic kind");
+    assert_has(&report, "\"tag\":\"Diagnostic\"", "directives AST diagnostic tag");
+    assert_has(&report, "enable primitive_index;", "directives AST detail");
+    assert_has(
+        &report,
+        "severity off · diagnostic(off, derivative_uniformity);",
+        "directives AST diagnostic detail",
+    );
+    assert_has(&report, "\"directives\":2", "directives summary count");
+    assert_has(&report, "\"astNodes\":28,\"directives\":2", "directives AST count");
+
+    // Semantics: directives + canonical enabled extensions.
+    assert_has(
+        &report,
+        "\"directives\":[{\"kind\":\"enable\",\"name\":\"primitive_index\",\"severity\":null,\"rule\":null},{\"kind\":\"diagnostic\",\"name\":\"derivative_uniformity\",\"severity\":\"off\",\"rule\":\"derivative_uniformity\"}]",
+        "directives semantics list",
+    );
+    assert_has(
+        &report,
+        "\"enabledExtensions\":[\"primitive_index\"]",
+        "directives enabled extensions",
+    );
+
+    // IR: directives are carried through lowering (without spans).
+    assert_has(
+        &report,
+        "\"directives\":[{\"kind\":\"enable\",\"name\":\"primitive_index\",\"severity\":null},{\"kind\":\"diagnostic\",\"name\":\"derivative_uniformity\",\"severity\":\"off\"}]",
+        "directives IR list",
+    );
+    assert_has(
+        &report,
+        "\"enabledExtensions\":[\"primitive_index\"],\"requiredExtensions\":[]",
+        "directives IR extension lists",
+    );
+
+    // Validation: the directive count and extension lists reach ModuleInfo.
+    assert_has(
+        &report,
+        "\"directives\":2,\"enabledExtensions\":1,\"requiredExtensions\":0",
+        "directives validation counts",
+    );
+
+    // Emission: directives precede declarations, in source order.
+    assert_has(
+        &report,
+        "\"emitted\":\"enable primitive_index;\\ndiagnostic(off, derivative_uniformity);\\n@fragment fn fs(@builtin(primitive_index)",
+        "directives emission order",
+    );
+
+    // The stage summaries surface the directive count.
+    assert_has(
+        &report,
+        "\"summary\":\"2 directives · 1 item · 28 nodes\"",
+        "directives AST summary",
+    );
+    assert_has(
+        &report,
+        "\"summary\":\"2 directives · 0 structs · 0 globals · 1 fn · 1 entry point\"",
+        "directives semantics summary",
+    );
+    assert_has(
+        &report,
+        "\"summary\":\"2 directives · 2 types · 0 globals · 0 fns · 1 entry point\"",
+        "directives IR summary",
+    );
+    assert_has(&report, "\"tag\":\"Param\"", "directives fragment parameter");
+    assert_has(&report, "@builtin(primitive_index)", "directives primitive_index binding");
+
+    assert!(summary.contains("status: COMPILED"), "{summary}");
+    assert!(summary.contains("roundtrip: stable"), "{summary}");
+}
+
+#[test]
+fn directive_gating_is_a_semantics_error_on_the_builtin_span() {
+    let js = presets_js();
+    let source = preset_source(&js, "directive-gating");
+    let report = report_for("directive-gating", &js);
+    let summary = run_summary(&source);
+
+    assert_has(&report, "\"ok\":false", "directive-gating");
+    assert_has(&report, "\"stage\":\"semantics\"", "directive-gating stage");
+    assert_has(&report, "\"kind\":\"BuiltinRequiresExtension\"", "directive-gating kind");
+    assert_has(&report, "\"line\":4,\"column\":7", "directive-gating span start");
+    assert_has(&report, "\"endLine\":4,\"endColumn\":32", "directive-gating span end");
+    assert_has(
+        &report,
+        "requires the `primitive_index` language extension",
+        "directive-gating message",
+    );
+    assert_has(
+        &report,
+        "add `enable primitive_index;` to the module",
+        "directive-gating fix hint",
+    );
+    assert_has(&report, "\"summary\":\"1 semantic error\"", "directive-gating stage summary");
+    // The AST survives: the function is there, but no directive node exists.
+    assert_has(&report, "\"ast\":{\"kind\":\"module\"", "directive-gating AST");
+    assert_has(&report, "\"tag\":\"FunctionDecl\"", "directive-gating AST function");
+    assert_has(&report, "@builtin(primitive_index)", "directive-gating AST param detail");
+    assert!(
+        !report.contains("\"tag\":\"Enable\""),
+        "gating preset must not contain an Enable directive node"
+    );
+    assert!(
+        !report.contains("\"kind\":\"directive.enable\""),
+        "gating preset must not contain a directive node"
+    );
+    assert_has(&report, "\"semantics\":null", "directive-gating semantics null");
+    assert_has(&report, "\"ir\":null", "directive-gating IR null");
+    assert_has(&report, "\"validation\":null", "directive-gating validation null");
+    assert_has(&report, "\"emitted\":null", "directive-gating emitted null");
+    assert_has(
+        &report,
+        "\"id\":\"ir\",\"label\":\"IR\",\"tag\":\"LOWER\",\"method\":\"wgsl_lower::lower_module\",\"status\":\"skipped\"",
+        "directive-gating IR skipped",
+    );
+    assert!(summary.contains("stage: semantics"), "{summary}");
+    assert!(summary.contains("location: line 4, column 7"), "{summary}");
+    assert!(summary.contains("BuiltinRequiresExtension"), "{summary}");
+    assert!(summary.contains("semantic_errors: 1"), "{summary}");
 }
 
 // ===========================================================================
@@ -290,7 +432,7 @@ fn raw_alloc_compile_result_len_free_result_roundtrip() {
     let bytes = unsafe { std::slice::from_raw_parts(output, length) };
     let text = std::str::from_utf8(bytes).expect("report is UTF-8");
     assert!(text.contains("\"ok\":true"));
-    assert!(text.contains("\"version\":\"0.7.1\""));
+    assert!(text.contains("\"version\":\"0.8.0\""));
     assert!(text.contains("\"emitted\":\"@compute @workgroup_size(1, 1, 1)"));
     assert!(text.contains("\"roundtripStable\":true"));
     rattle_wasm::free_result(output, length);
@@ -335,5 +477,5 @@ fn version_is_exported_as_utf8_without_a_nul() {
     let ptr = rattle_wasm::version_ptr();
     assert!(!ptr.is_null());
     let bytes = unsafe { std::slice::from_raw_parts(ptr, length) };
-    assert_eq!(std::str::from_utf8(bytes).unwrap(), "0.7.1");
+    assert_eq!(std::str::from_utf8(bytes).unwrap(), "0.8.0");
 }

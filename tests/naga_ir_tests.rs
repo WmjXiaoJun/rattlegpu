@@ -19,11 +19,12 @@
 use wgpu_rattle::naga_ir::{
     AddressSpace, Arena, ArraySize, AtomicFunction, Barrier, BinaryOperator, Binding, Block,
     BuiltIn, Constant, ConstantHandle, DerivativeAxis, DerivativeControl, EntryPoint,
-    EntryPointHandle, Expression, ExpressionHandle, Function, FunctionArgument, FunctionHandle,
-    FunctionResult, GlobalVariable, GlobalVariableHandle, ImageClass, ImageDimension, ImageQuery,
-    Interpolation, Literal, LocalVariable, LocalVariableHandle, MathFunction, MemoryDecorations,
-    Module, NamedExpression, Override, OverrideHandle, RelationalFunction, ResourceBinding,
-    SampleLevel, Sampling,
+    DiagnosticSeverity, EntryPointHandle, Expression, ExpressionHandle, Function,
+    FunctionArgument, FunctionHandle, FunctionResult, GlobalVariable, GlobalVariableHandle,
+    ImageClass, ImageDimension, ImageQuery, Interpolation, Literal, LocalVariable,
+    LocalVariableHandle, MathFunction, MemoryDecorations, Module, ModuleDirective,
+    ModuleDirectiveKind, NamedExpression, Override, OverrideHandle, RelationalFunction,
+    ResourceBinding, SampleLevel, Sampling,
     Scalar, ScalarKind, ShaderStage, Statement, StorageAccess, StorageFormat, StructMember,
     SwizzleComponent, SwitchCase, SwitchValue, Type, TypeHandle, TypeInner, UnaryOperator,
     VectorSize, F16,
@@ -3961,4 +3962,78 @@ fn source_stays_rattle_friendly() {
     assert!(source.contains("pub enum Statement"));
     assert!(source.contains("pub enum Expression"));
     assert!(source.contains("pub struct EntryPoint"));
+}
+
+// ---------------------------------------------------------------------------
+// Module directives and linear-indexing builtins (v0.8.0)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn module_directives_are_structured_and_alias_aware() {
+    let mut module = Module::new();
+    assert!(module.directives.is_empty());
+    assert!(module.enabled_extensions().is_empty());
+    assert!(module.required_extensions().is_empty());
+    assert!(!module.is_extension_enabled("f16"));
+
+    module
+        .directives
+        .push(ModuleDirective::enable("primitive-index"));
+    module.directives.push(ModuleDirective::enable("f16"));
+    module.directives.push(ModuleDirective::enable("f16"));
+    module
+        .directives
+        .push(ModuleDirective::requires("unrestricted-pointer-parameters"));
+    module.directives.push(ModuleDirective::diagnostic(
+        DiagnosticSeverity::Off,
+        "derivative_uniformity",
+    ));
+
+    assert_eq!(module.directives.len(), 5);
+    assert_eq!(module.directives[0].kind, ModuleDirectiveKind::Enable);
+    assert_eq!(module.directives[0].name, "primitive-index");
+    assert_eq!(module.directives[0].severity, None);
+    assert!(module.directives[0].is_enable());
+    assert_eq!(module.directives[3].kind, ModuleDirectiveKind::Requires);
+    assert!(module.directives[3].is_requires());
+    assert_eq!(module.directives[4].kind, ModuleDirectiveKind::Diagnostic);
+    assert!(module.directives[4].is_diagnostic());
+    assert_eq!(module.directives[4].name, "derivative_uniformity");
+    assert_eq!(module.directives[4].severity, Some(DiagnosticSeverity::Off));
+
+    assert_eq!(
+        module.enabled_extensions(),
+        vec!["primitive_index".to_string(), "f16".to_string()]
+    );
+    assert_eq!(
+        module.required_extensions(),
+        vec!["unrestricted_pointer_parameters".to_string()]
+    );
+    assert!(module.is_extension_enabled("primitive_index"));
+    assert!(module.is_extension_enabled("primitive-index"));
+    assert!(module.is_extension_enabled("f16"));
+    assert!(!module.is_extension_enabled("subgroups"));
+    assert!(module.is_extension_required("unrestricted_pointer_parameters"));
+    assert!(module.is_extension_required("unrestricted-pointer-parameters"));
+    assert!(!module.is_extension_required("f16"));
+
+    assert_eq!(DiagnosticSeverity::from_name("warning"), Some(DiagnosticSeverity::Warning));
+    assert_eq!(DiagnosticSeverity::from_name("info"), Some(DiagnosticSeverity::Info));
+    assert_eq!(DiagnosticSeverity::from_name("error"), Some(DiagnosticSeverity::Error));
+    assert_eq!(DiagnosticSeverity::from_name("bogus"), None);
+    assert_eq!(DiagnosticSeverity::Off.as_str(), "off");
+    assert_eq!(ModuleDirectiveKind::Enable.as_str(), "enable");
+    assert_eq!(ModuleDirectiveKind::Requires.as_str(), "requires");
+    assert_eq!(ModuleDirectiveKind::Diagnostic.as_str(), "diagnostic");
+}
+
+#[test]
+fn linear_indexing_builtins_have_wgsl_names() {
+    assert_eq!(
+        BuiltIn::GlobalInvocationIndex.wgsl_name(),
+        "global_invocation_index"
+    );
+    assert_eq!(BuiltIn::WorkgroupIndex.wgsl_name(), "workgroup_index");
+    assert_eq!(BuiltIn::PrimitiveIndex.wgsl_name(), "primitive_index");
+    assert_eq!(BuiltIn::ClipDistances.wgsl_name(), "clip_distances");
 }

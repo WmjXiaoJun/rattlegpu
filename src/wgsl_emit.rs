@@ -29,12 +29,14 @@
 //!   are emitted whenever a member's stored alignment/size differs from the
 //!   natural layout, and an unrepresentable layout is a clear
 //!   [`EmitErrorKind::UnsupportedLayout`] error.
-//! * **Module scope**: `const`, `override` (with `@id(n)` when present),
-//!   global `var<...>` declarations with `@group`/`@binding`, initializers and
-//!   (for `private` variables) initializer expressions. Memory decorations
-//!   (`@coherent` / `@volatile`) have no parseable WGSL spelling in this
-//!   crate's parser subset and are reported as
-//!   [`EmitErrorKind::UnsupportedMemoryDecoration`].
+//! * **Module scope**: module directives (`enable ext;`, `requires ext;`,
+//!   `diagnostic(severity, rule);`) in `Module::directives` order, emitted on
+//!   their own lines before every declaration; `const`, `override` (with
+//!   `@id(n)` when present), global `var<...>` declarations with
+//!   `@group`/`@binding`, initializers and (for `private` variables)
+//!   initializer expressions. Memory decorations (`@coherent` / `@volatile`)
+//!   have no parseable WGSL spelling in this crate's parser subset and are
+//!   reported as [`EmitErrorKind::UnsupportedMemoryDecoration`].
 //! * **Functions and entry points**: helper functions, `@vertex` /
 //!   `@fragment` / `@compute` entry points, `@workgroup_size` (constants and
 //!   override expressions from `workgroup_size_overrides`), argument/result
@@ -119,6 +121,10 @@
 //!   into scalar `AccessIndex` expressions when it re-lowers the constructor,
 //!   so a second emission may contain additional column temporaries. The
 //!   statement tree, types and values are unchanged.
+//! * **Module directives.** Directives are preserved in source order and
+//!   re-emitted verbatim (the extension/rule spelling is kept). A
+//!   comma-separated `enable a, b;` list is emitted as one directive per
+//!   name; re-emitting the result is textually stable.
 //! * **A `let` immediately before a loop whose condition captures it.** For
 //!   example `let t = x; while (t > 0) { x = x - 1; }`: the first emission
 //!   correctly loads `t` before the loop (the source-level value is
@@ -204,9 +210,9 @@ use crate::naga_ir::{
     AddressSpace, ArraySize, AtomicFunction, Barrier, BinaryOperator, Binding, BuiltIn,
     ConstantHandle, EntryPoint, Expression, ExpressionHandle, Function, FunctionHandle,
     GlobalVariableHandle, ImageClass, ImageDimension, ImageQuery, Literal, LocalVariableHandle,
-    MathFunction, MemoryDecorations, Module, OverrideHandle, RelationalFunction, SampleLevel,
-    Scalar, ScalarKind, ShaderStage, Statement, StorageAccess, SwizzleComponent, TypeHandle,
-    TypeInner, UnaryOperator, VectorSize,
+    MathFunction, MemoryDecorations, Module, ModuleDirectiveKind, OverrideHandle,
+    RelationalFunction, SampleLevel, Scalar, ScalarKind, ShaderStage, Statement, StorageAccess,
+    SwizzleComponent, TypeHandle, TypeInner, UnaryOperator, VectorSize,
 };
 use crate::naga_validate::{
     validate_module, FunctionInfo, ModuleInfo, ResolvedBase, ResolvedType, ValidationOptions,
@@ -1774,6 +1780,10 @@ impl<'a> Emitter<'a> {
         let mut out = String::new();
         let mut first = true;
 
+        // Module directives come before every declaration, in the order they
+        // are stored in the IR.
+        self.emit_directives(&mut out, &mut first)?;
+
         let mut i = 0;
         while i < self.names.struct_decls.len() {
             let type_index = self.names.struct_decls[i];
@@ -1844,6 +1854,68 @@ impl<'a> Emitter<'a> {
             i += 1;
         }
         Ok(out)
+    }
+
+    /// Emit the module directives (`enable`, `requires`, `diagnostic`).
+    ///
+    /// Each directive is written on its own line in source order, before all
+    /// declarations. A flattened comma-separated source list (`enable a, b;`)
+    /// therefore re-emits as two directives; re-parsing and re-emitting that
+    /// form is textually stable.
+    fn emit_directives(&self, out: &mut String, first: &mut bool) -> Result<(), EmitError> {
+        let mut i = 0;
+        while i < self.module.directives.len() {
+            let directive = &self.module.directives[i];
+            self.separator(out, first);
+            match directive.kind {
+                ModuleDirectiveKind::Enable => {
+                    if directive.name.is_empty() {
+                        return Err(error(
+                            EmitErrorKind::InvalidIr,
+                            "an `enable` directive has no extension name",
+                        ));
+                    }
+                    out.push_str("enable ");
+                    out.push_str(directive.name.as_str());
+                    out.push(';');
+                }
+                ModuleDirectiveKind::Requires => {
+                    if directive.name.is_empty() {
+                        return Err(error(
+                            EmitErrorKind::InvalidIr,
+                            "a `requires` directive has no extension name",
+                        ));
+                    }
+                    out.push_str("requires ");
+                    out.push_str(directive.name.as_str());
+                    out.push(';');
+                }
+                ModuleDirectiveKind::Diagnostic => {
+                    let severity = match directive.severity {
+                        Some(value) => value,
+                        None => {
+                            return Err(error(
+                                EmitErrorKind::InvalidIr,
+                                "a `diagnostic` directive has no severity",
+                            ))
+                        }
+                    };
+                    if directive.name.is_empty() {
+                        return Err(error(
+                            EmitErrorKind::InvalidIr,
+                            "a `diagnostic` directive has no rule name",
+                        ));
+                    }
+                    out.push_str("diagnostic(");
+                    out.push_str(severity.as_str());
+                    out.push_str(", ");
+                    out.push_str(directive.name.as_str());
+                    out.push_str(");");
+                }
+            }
+            i += 1;
+        }
+        Ok(())
     }
 
     fn separator(&self, out: &mut String, first: &mut bool) {

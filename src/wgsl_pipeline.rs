@@ -25,6 +25,12 @@
 //!   whether re-emission was textually identical).
 //! * [`parse_and_check`] runs only the parse and semantics stages (useful for
 //!   callers that want to inspect the [`SemanticProgram`]).
+//! * Module directives (`enable`, `requires`, `diagnostic`) are carried
+//!   through every stage: the semantic program exposes `enabled_extensions`
+//!   and `required_extensions`, the lowered IR keeps `Module::directives`,
+//!   and emission re-emits them before all declarations. Directive shaders
+//!   (including extension-gated built-ins such as `enable primitive_index;`)
+//!   therefore compile and round-trip through [`roundtrip_wgsl`].
 //!
 //! # Errors
 //!

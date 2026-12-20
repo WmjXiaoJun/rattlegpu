@@ -574,3 +574,209 @@ fn module_info_type_is_the_validator_result() {
     assert!(info.type_layouts.len() >= 2);
     let _ = validate_module(&compiled.module, &ValidationOptions::default()).unwrap();
 }
+
+// ---------------------------------------------------------------------------
+// Module directives (v0.8.0)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn compile_wgsl_carries_module_directives_through_every_stage() {
+    let source = r#"
+enable primitive_index, f16;
+requires packed_4x8_integer_dot_product;
+diagnostic(off, derivative_uniformity);
+@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+"#;
+    let compiled = compile_wgsl(source).expect("directive shader compiles");
+    // AST: 4 flattened directives from 3 source directives.
+    assert_eq!(compiled.ast.directives.len(), 4);
+    // Semantics: enabled / required extension sets and per-directive data.
+    assert_eq!(
+        compiled.semantics.enabled_extensions,
+        vec!["primitive_index".to_string(), "f16".to_string()]
+    );
+    assert_eq!(
+        compiled.semantics.required_extensions,
+        vec!["packed_4x8_integer_dot_product".to_string()]
+    );
+    assert!(compiled.semantics.is_extension_enabled("primitive_index"));
+    assert!(compiled.semantics.is_extension_enabled("f16"));
+    assert!(!compiled.semantics.is_extension_enabled("subgroups"));
+    assert!(compiled.semantics.is_extension_required("packed_4x8_integer_dot_product"));
+    assert_eq!(compiled.semantics.directives.len(), 4);
+    assert_eq!(compiled.semantics.directives[2].name, "packed_4x8_integer_dot_product");
+    // IR: directives copied in source order.
+    assert_eq!(compiled.module.directives.len(), 4);
+    assert!(compiled.module.is_extension_enabled("primitive_index"));
+    assert_eq!(
+        compiled.info.enabled_extensions,
+        vec!["primitive_index".to_string(), "f16".to_string()]
+    );
+    assert_eq!(
+        compiled.info.required_extensions,
+        vec!["packed_4x8_integer_dot_product".to_string()]
+    );
+    // Emission: directives precede every declaration in source order.
+    assert!(compiled.wgsl.starts_with(
+        "enable primitive_index;\nenable f16;\nrequires packed_4x8_integer_dot_product;\ndiagnostic(off, derivative_uniformity);\n"
+    ));
+    assert!(compiled.wgsl.contains("@fragment fn fs("));
+}
+
+#[test]
+fn directive_shaders_roundtrip_stably() {
+    let cases: [(&str, &str); 7] = [
+        (
+            "primitive_index",
+            "enable primitive_index;\n@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }",
+        ),
+        (
+            "primitive_index_struct_io",
+            "enable primitive_index;\nstruct FsIn { @builtin(primitive_index) p: u32, @location(0) uv: vec2<f32>, }\n@fragment fn fs(i: FsIn) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }",
+        ),
+        (
+            "clip_distances",
+            "enable clip_distances;\nstruct VsOut {\n    @builtin(position) position: vec4<f32>,\n    @builtin(clip_distances) clip: array<f32, 4>,\n}\n@vertex fn vs() -> VsOut { var out: VsOut; return out; }",
+        ),
+        (
+            "linear_indexing",
+            "enable linear_indexing;\n@compute @workgroup_size(1) fn cs(@builtin(global_invocation_index) gi: u32, @builtin(workgroup_index) wi: u32) {}",
+        ),
+        (
+            "subgroups",
+            "enable subgroups;\n@compute @workgroup_size(1) fn cs(@builtin(subgroup_invocation_id) i: u32, @builtin(subgroup_size) s: u32, @builtin(subgroup_id) g: u32, @builtin(num_subgroups) n: u32) {}",
+        ),
+        (
+            "diagnostic_only",
+            "diagnostic(off, derivative_uniformity);\n@compute @workgroup_size(1) fn cs() {}",
+        ),
+        (
+            "requires_only",
+            "requires packed_4x8_integer_dot_product;\n@compute @workgroup_size(1) fn cs() {}",
+        ),
+    ];
+    for (label, source) in cases {
+        let rt = roundtrip_wgsl(source).unwrap_or_else(|error| {
+            panic!("{label}: pipeline failed at {:?}: {}", error.stage, error.message)
+        });
+        assert!(rt.wgsl_stable(), "{label}: emission is not textually stable");
+        assert_eq!(
+            rt.first.module.directives, rt.second.module.directives,
+            "{label}: directives changed across the round trip"
+        );
+        assert_eq!(
+            rt.first.semantics.enabled_extensions, rt.second.semantics.enabled_extensions,
+            "{label}: enabled extensions changed across the round trip"
+        );
+        assert_eq!(
+            rt.first.wgsl, rt.second.wgsl,
+            "{label}: emitted text changed across the round trip"
+        );
+        // Directives are at the very start of the emitted module.
+        assert!(
+            rt.first.wgsl.starts_with("enable ") || rt.first.wgsl.starts_with("requires ") || rt.first.wgsl.starts_with("diagnostic("),
+            "{label}: directives must precede declarations; got:\n{}",
+            rt.first.wgsl
+        );
+    }
+}
+
+#[test]
+fn directive_lists_are_flattened_and_roundtrip_stably() {
+    let source = "enable primitive-index, f16,;\nrequires packed_4x8_integer_dot_product, unrestricted_pointer_parameters;\ndiagnostic(warning, my_ns.my_rule);\n@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }";
+    let rt = roundtrip_wgsl(source).expect("list shader round-trips");
+    assert!(rt.wgsl_stable());
+    assert!(rt.first.wgsl.starts_with(
+        "enable primitive-index;\nenable f16;\nrequires packed_4x8_integer_dot_product;\nrequires unrestricted_pointer_parameters;\ndiagnostic(warning, my_ns.my_rule);\n"
+    ));
+    assert_eq!(
+        rt.first.semantics.enabled_extensions,
+        vec!["primitive_index".to_string(), "f16".to_string()]
+    );
+    assert_eq!(
+        rt.first.semantics.required_extensions,
+        vec![
+            "packed_4x8_integer_dot_product".to_string(),
+            "unrestricted_pointer_parameters".to_string()
+        ]
+    );
+    assert_eq!(rt.first.module.directives.len(), 5);
+}
+
+#[test]
+fn missing_or_bad_directives_fail_at_the_expected_pipeline_stage() {
+    // No `enable primitive_index`: now rejected by the semantic layer, so the
+    // lowering pipeline cannot bypass interface gating (phase-5 audit F3).
+    let source = "@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }";
+    let error = compile_wgsl(source).expect_err("primitive_index needs enable");
+    assert_eq!(error.stage, PipelineStage::Semantics);
+    assert!(error.span.is_some());
+    let errors = error.semantic_errors().expect("semantic errors");
+    assert_eq!(errors[0].kind, SemanticErrorKind::BuiltinRequiresExtension);
+    assert!(errors[0].message.contains("primitive_index"));
+    assert!(errors[0].message.contains("enable primitive_index;"));
+
+    for (builtin, extension) in [
+        ("clip_distances", "clip_distances"),
+        ("global_invocation_index", "linear_indexing"),
+        ("workgroup_index", "linear_indexing"),
+        ("subgroup_size", "subgroups"),
+        ("subgroup_invocation_id", "subgroups"),
+        ("subgroup_id", "subgroups"),
+        ("num_subgroups", "subgroups"),
+    ] {
+        let mut source = String::new();
+        source.push_str("@compute @workgroup_size(1) fn cs(@builtin(");
+        source.push_str(builtin);
+        source.push_str(") x: u32) {}");
+        let error = compile_wgsl(source.as_str()).expect_err("extension builtin needs enable");
+        assert_eq!(error.stage, PipelineStage::Semantics, "builtin {builtin}");
+        assert!(
+            error.message.contains(extension),
+            "builtin {builtin}: message {}",
+            error.message
+        );
+    }
+
+    // Unknown extension name: semantic error at the directive name span.
+    let source = "enable not_an_extension;\n@compute @workgroup_size(1) fn cs() {}";
+    let error = compile_wgsl(source).expect_err("unknown extension");
+    assert_eq!(error.stage, PipelineStage::Semantics);
+    let errors = error.semantic_errors().unwrap();
+    assert_eq!(errors[0].kind, SemanticErrorKind::UnknownExtension);
+    assert_eq!(errors[0].span.text(source), "not_an_extension");
+
+    // Duplicate and conflicting directives.
+    let source = "enable f16;\nenable shader-f16;\n@compute @workgroup_size(1) fn cs() {}";
+    let error = compile_wgsl(source).expect_err("duplicate enable");
+    assert_eq!(error.stage, PipelineStage::Semantics);
+    assert_eq!(
+        error.semantic_errors().unwrap()[0].kind,
+        SemanticErrorKind::DuplicateExtensionDirective
+    );
+    let source = "enable f16;\nrequires shader-f16;\n@compute @workgroup_size(1) fn cs() {}";
+    let error = compile_wgsl(source).expect_err("enable/requires conflict");
+    assert_eq!(error.stage, PipelineStage::Semantics);
+    assert_eq!(
+        error.semantic_errors().unwrap()[0].kind,
+        SemanticErrorKind::ConflictingExtensionDirectives
+    );
+    let source = "diagnostic(info, bogus_rule);\n@compute @workgroup_size(1) fn cs() {}";
+    let error = compile_wgsl(source).expect_err("unknown diagnostic rule");
+    assert_eq!(error.stage, PipelineStage::Semantics);
+    assert_eq!(
+        error.semantic_errors().unwrap()[0].kind,
+        SemanticErrorKind::InvalidDiagnosticDirective
+    );
+
+    // Ordering and directive syntax are parse-stage failures.
+    let source = "@compute @workgroup_size(1) fn cs() {}\nenable f16;";
+    let error = compile_wgsl(source).expect_err("misplaced directive");
+    assert_eq!(error.stage, PipelineStage::Parse);
+    assert!(matches!(error.error, PipelineErrorDetail::Parse(_)));
+    let source = "diagnostic(silly, derivative_uniformity);\n@compute @workgroup_size(1) fn cs() {}";
+    let error = compile_wgsl(source).expect_err("bad severity");
+    assert_eq!(error.stage, PipelineStage::Parse);
+}

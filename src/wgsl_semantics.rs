@@ -18,7 +18,9 @@
 //!   queries (`function_by_name`, `struct_by_name`, `global_by_name`,
 //!   `const_by_name`, `override_by_name`, `alias_by_name`,
 //!   `entry_point_by_name`, `type_name`, `layout_of`, `is_constructible`,
-//!   `is_host_shareable`, `is_creation_fixed`, `is_fixed_footprint`).
+//!   `is_host_shareable`, `is_creation_fixed`, `is_fixed_footprint`,
+//!   `is_extension_enabled`, `is_extension_required`), the module directives
+//!   and the resolved `enabled_extensions` / `required_extensions` name sets.
 //! * [`SemanticError`] follows the parser error style: public `kind`,
 //!   `message` and `span` fields, plus [`SemanticError::position`] for a
 //!   1-based line/column. Like `ParseError`, it deliberately does not
@@ -41,6 +43,43 @@
 //! ```
 //!
 //! # What is checked
+//!
+//! ## Module directives
+//!
+//! `enable`, `requires` and `diagnostic` directives are parsed (see
+//! [`crate::wgsl_parser::ModuleDirective`]) and recorded in
+//! [`SemanticProgram::directives`]. Directive syntax and ordering are enforced
+//! by the parser; the semantic layer validates names and consistency:
+//!
+//! * `enable` / `requires` must name a known extension from the extension
+//!   registry ([`crate::wgsl_parser::ENABLE_EXTENSIONS`],
+//!   [`crate::wgsl_parser::LANGUAGE_EXTENSIONS`]); aliases such as
+//!   `dual-source-blending` are accepted and normalized. An unknown name is
+//!   [`SemanticErrorKind::UnknownExtension`].
+//! * The same extension may not be enabled twice or required twice
+//!   ([`SemanticErrorKind::DuplicateExtensionDirective`]).
+//! * An extension may not be both enabled and required
+//!   ([`SemanticErrorKind::ConflictingExtensionDirectives`]).
+//! * A `diagnostic` directive must carry a severity and a valid rule name: one
+//!   of the standard rules (`derivative_uniformity`, `subgroup_uniformity`) or
+//!   a namespaced `namespace.rule` pair. Invalid ones are
+//!   [`SemanticErrorKind::InvalidDiagnosticDirective`]. Diagnostic
+//!   directives otherwise have **no effect** on checking (there is no
+//!   uniformity analysis).
+//!
+//! The canonical enabled / required extension names are exposed as
+//! [`SemanticProgram::enabled_extensions`] and
+//! [`SemanticProgram::required_extensions`]; [`SemanticProgram::is_extension_enabled`]
+//! is the query used by [`crate::wgsl_interface`] to gate extension-only
+//! built-ins. This layer also rejects extension-only `@builtin(...)` value
+//! names (`primitive_index`, `clip_distances`, `global_invocation_index`,
+//! `workgroup_index`, the `subgroups` built-ins) with
+//! [`SemanticErrorKind::BuiltinRequiresExtension`]
+//! when the matching `enable` directive is missing, so the lowering pipeline
+//! rejects them even without the separate interface validator. This layer
+//! deliberately does **not** gate scalar types (`f16`, `f64`, `i64`, `u64`) on
+//! `enable` directives, nor does it enforce extension requirements for other
+//! syntax.
 //!
 //! ## Type model and type resolution
 //!
@@ -212,6 +251,15 @@
 //!
 //! # Assumptions and deliberate omissions
 //!
+//! * **Module directives**: duplicate `enable` / `requires` entries and an
+//!   extension that is both enabled and required are rejected even though the
+//!   WGSL spec permits a redundant `enable` directive. Any known extension
+//!   name is accepted in either directive even though WGSL's enable-extension
+//!   and language-extension name sets are disjoint. Unknown extension names
+//!   are rejected (rather than treated as an unsupported implementation
+//!   extension). Diagnostic directives are validated but do not filter any
+//!   diagnostics. Extension scalar types (`f16`, `f64`, `i64`, `u64`) are not
+//!   gated on `enable` directives.
 //! * **Override declarations** are approximated by their default
 //!   initializer where one exists: an `override` with a default is treated
 //!   as its default value for constant evaluation, and override-expression-
@@ -261,9 +309,11 @@
 //!   Texture builtin overload checking is approximate: the texture/sampler
 //!   kinds and argument counts are checked, coordinate dimensions/offsets
 //!   are only loosely validated.
-//! * **No uniformity/behavior analysis**, no pipeline-creation rules, no
-//!   module directives (the parser rejects them), no PHI/pointer alias
-//!   analysis, no full naga validation.
+//! * **No uniformity/behavior analysis**, no pipeline-creation rules, no PHI/
+//!   pointer alias analysis, no full naga validation. `diagnostic` directives
+//!   are validated syntactically but do not change diagnostics; extension
+//!   scalar types (`f16`, `f64`, `i64`, `u64`) are accepted whether or not
+//!   the matching extension is enabled.
 //! * **`switch` case selectors** are evaluated with the small internal
 //!   constant evaluator (the same one used for `const_assert` and array
 //!   lengths), so a case selector whose value the mini evaluator cannot
@@ -288,10 +338,11 @@
 
 use crate::wgsl_lexer::{Number, SourcePosition, Span};
 use crate::wgsl_parser::{
-    find_attribute, AliasDecl, Attribute, BinaryOp, Block, ConstDecl, Expr, ExprKind, FunctionDecl,
-    Literal, Module, ModuleItem, OverrideDecl, Scalar, ShaderStage, Statement, StatementKind,
-    StructDecl, SwitchCase, SwitchSelector, TemplateArg, Type as AstType, TypeKind, UnaryOp,
-    VarDecl,
+    canonical_extension_name, find_attribute, is_valid_diagnostic_rule, normalize_extension_name,
+    AliasDecl, Attribute, BinaryOp, Block, ConstDecl, Expr, ExprKind, FunctionDecl, Literal, Module,
+    ModuleDirective, ModuleDirectiveKind, ModuleItem, OverrideDecl, Scalar, ShaderStage, Statement,
+    StatementKind, StructDecl, SwitchCase, SwitchSelector, TemplateArg, Type as AstType, TypeKind,
+    UnaryOp, VarDecl,
 };
 
 /// Upper bound on the number of diagnostics collected for one module.
@@ -937,6 +988,22 @@ pub enum SemanticErrorKind {
     /// `discard` appears in a function reachable from a non-fragment entry
     /// point.
     DiscardOutsideFragment,
+    /// An `enable` / `requires` module directive names an extension that is
+    /// not in the known extension table.
+    UnknownExtension,
+    /// The same extension is enabled (or required) by more than one
+    /// directive.
+    DuplicateExtensionDirective,
+    /// The same extension appears in both an `enable` and a `requires`
+    /// directive.
+    ConflictingExtensionDirectives,
+    /// A `diagnostic` directive has an invalid shape (for example a missing
+    /// severity) or names an unknown diagnostic rule.
+    InvalidDiagnosticDirective,
+    /// An `@builtin(...)` value name requires a language extension that no
+    /// `enable` directive in the module enables (for example
+    /// `@builtin(primitive_index)` without `enable primitive_index;`).
+    BuiltinRequiresExtension,
 }
 
 /// A semantic error with a source span.
@@ -1212,6 +1279,14 @@ pub struct EntryPointInfo {
 /// function order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticProgram {
+    /// Module directives (`enable`, `requires`, `diagnostic`) in source order.
+    pub directives: Vec<ModuleDirective>,
+    /// Canonical names of the extensions enabled by `enable` directives, in
+    /// directive order (aliases normalized, duplicates already rejected).
+    pub enabled_extensions: Vec<String>,
+    /// Canonical names of the extensions named by `requires` directives, in
+    /// directive order (aliases normalized).
+    pub required_extensions: Vec<String>,
     pub structs: Vec<StructInfo>,
     pub aliases: Vec<AliasInfo>,
     pub globals: Vec<GlobalInfo>,
@@ -1233,6 +1308,35 @@ impl SemanticProgram {
             return Ok(checker.into_program());
         }
         Err(checker.errors)
+    }
+
+    /// Whether an `enable` directive in this module enables `name`.
+    ///
+    /// Aliases are accepted on both sides (`enable dual-source-blending;`
+    /// enables queries for `dual_source_blending`).
+    pub fn is_extension_enabled(&self, name: &str) -> bool {
+        let wanted = normalize_extension_name(name);
+        let mut i = 0;
+        while i < self.enabled_extensions.len() {
+            if normalize_extension_name(self.enabled_extensions[i].as_str()) == wanted {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Whether a `requires` directive in this module names `name`.
+    pub fn is_extension_required(&self, name: &str) -> bool {
+        let wanted = normalize_extension_name(name);
+        let mut i = 0;
+        while i < self.required_extensions.len() {
+            if normalize_extension_name(self.required_extensions[i].as_str()) == wanted {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// Find a structure by name.
@@ -2343,7 +2447,211 @@ impl<'a> Checker<'a> {
     // Top-level driver
     // ------------------------------------------------------------------
 
+    /// Validate the module's `enable` / `requires` / `diagnostic` directives.
+    ///
+    /// The parser has already checked directive syntax and ordering. Here we
+    /// check the names and cross-directive consistency:
+    ///
+    /// * `enable` / `requires` must name a known extension (aliases accepted);
+    /// * the same extension may not be enabled (or required) twice;
+    /// * an extension may not be both enabled and required;
+    /// * a `diagnostic` directive must carry a severity and a valid rule name
+    ///   (a standard rule or a namespaced `namespace.rule` name).
+    ///
+    /// Duplicate `diagnostic` directives for the same rule are allowed: they
+    /// have no effect in this subset (there is no uniformity analysis to
+    /// filter), and the WGSL spec does not forbid them.
+    fn check_module_directives(&mut self) {
+        let mut enabled: Vec<String> = Vec::new();
+        let mut required: Vec<String> = Vec::new();
+        let mut i: usize = 0;
+        while i < self.module.directives.len() {
+            let directive = &self.module.directives[i];
+            match directive.kind {
+                ModuleDirectiveKind::Enable | ModuleDirectiveKind::Requires => {
+                    let kind = directive.kind;
+                    let canonical = match canonical_extension_name(directive.name.as_str()) {
+                        Some(value) => value,
+                        None => {
+                            let mut message = String::new();
+                            message.push_str("unknown extension name `");
+                            message.push_str(directive.name.as_str());
+                            message.push_str("` in `");
+                            message.push_str(kind.as_str());
+                            message.push_str("` directive; known extensions: ");
+                            let mut k = 0;
+                            while k < crate::wgsl_parser::ENABLE_EXTENSIONS.len() {
+                                if k > 0 {
+                                    message.push_str(", ");
+                                }
+                                message.push_str(crate::wgsl_parser::ENABLE_EXTENSIONS[k]);
+                                k += 1;
+                            }
+                            k = 0;
+                            while k < crate::wgsl_parser::LANGUAGE_EXTENSIONS.len() {
+                                message.push_str(", ");
+                                message.push_str(crate::wgsl_parser::LANGUAGE_EXTENSIONS[k]);
+                                k += 1;
+                            }
+                            self.err(
+                                SemanticErrorKind::UnknownExtension,
+                                directive.name_span,
+                                message.as_str(),
+                            );
+                            i += 1;
+                            continue;
+                        }
+                    };
+                    let mut owned = String::new();
+                    owned.push_str(canonical);
+                    if kind == ModuleDirectiveKind::Enable {
+                        if enabled.contains(&owned) {
+                            let mut message = String::new();
+                            message.push_str("extension `");
+                            message.push_str(canonical);
+                            message.push_str("` is enabled by more than one `enable` directive");
+                            self.err(
+                                SemanticErrorKind::DuplicateExtensionDirective,
+                                directive.name_span,
+                                message.as_str(),
+                            );
+                        } else if required.contains(&owned) {
+                            let mut message = String::new();
+                            message.push_str("extension `");
+                            message.push_str(canonical);
+                            message.push_str("` is both enabled and required");
+                            self.err(
+                                SemanticErrorKind::ConflictingExtensionDirectives,
+                                directive.name_span,
+                                message.as_str(),
+                            );
+                        } else {
+                            enabled.push(owned);
+                        }
+                    } else if required.contains(&owned) {
+                        let mut message = String::new();
+                        message.push_str("extension `");
+                        message.push_str(canonical);
+                        message.push_str("` is required by more than one `requires` directive");
+                        self.err(
+                            SemanticErrorKind::DuplicateExtensionDirective,
+                            directive.name_span,
+                            message.as_str(),
+                        );
+                    } else if enabled.contains(&owned) {
+                        let mut message = String::new();
+                        message.push_str("extension `");
+                        message.push_str(canonical);
+                        message.push_str("` is both enabled and required");
+                        self.err(
+                            SemanticErrorKind::ConflictingExtensionDirectives,
+                            directive.name_span,
+                            message.as_str(),
+                        );
+                    } else {
+                        required.push(owned);
+                    }
+                }
+                ModuleDirectiveKind::Diagnostic => {
+                    if directive.severity.is_none() {
+                        self.err(
+                            SemanticErrorKind::InvalidDiagnosticDirective,
+                            directive.span,
+                            "a `diagnostic` directive requires a severity (`error`, `warning`, `info` or `off`)",
+                        );
+                    }
+                    let rule = match &directive.rule {
+                        Some(value) => value.as_str(),
+                        None => directive.name.as_str(),
+                    };
+                    if !is_valid_diagnostic_rule(rule) {
+                        let mut message = String::new();
+                        message.push_str("unknown diagnostic rule `");
+                        message.push_str(rule);
+                        message.push_str("`; expected `derivative_uniformity`, `subgroup_uniformity` or a namespaced `namespace.rule` name");
+                        self.err(
+                            SemanticErrorKind::InvalidDiagnosticDirective,
+                            directive.name_span,
+                            message.as_str(),
+                        );
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
+    /// Gate extension-only `@builtin(...)` value names on `enable` directives.
+    ///
+    /// This mirrors [`crate::wgsl_interface`]'s built-in table at the semantic
+    /// layer so that modules going straight to lowering (without the separate
+    /// interface validator) still reject a built-in whose extension is not
+    /// enabled. Every `@builtin` attribute in the module is inspected: entry
+    /// point parameters/results and structure members (including structures
+    /// that are not used as entry-point IO).
+    fn check_builtin_extensions(&mut self) {
+        let mut i: usize = 0;
+        while i < self.struct_ast.len() {
+            let decl = self.struct_ast[i];
+            let mut m = 0;
+            while m < decl.members.len() {
+                self.check_builtin_attributes(&decl.members[m].attributes);
+                m += 1;
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < self.function_ast.len() {
+            let decl = self.function_ast[i];
+            let mut p = 0;
+            while p < decl.params.len() {
+                self.check_builtin_attributes(&decl.params[p].attributes);
+                p += 1;
+            }
+            if let Some(result) = &decl.result {
+                self.check_builtin_attributes(&result.attributes);
+            }
+            i += 1;
+        }
+    }
+
+    fn check_builtin_attributes(&mut self, attributes: &[Attribute]) {
+        let attr = match find_attribute(attributes, "builtin") {
+            Some(value) => value,
+            None => return,
+        };
+        if attr.args.len() == 0 {
+            return;
+        }
+        let name = match expr_ident_name(&attr.args[0]) {
+            Some(value) => copy_text(value),
+            None => return,
+        };
+        let extension = match crate::wgsl_parser::builtin_required_extension(name.as_str()) {
+            Some(value) => value,
+            None => return,
+        };
+        if self.module.is_extension_enabled(extension) {
+            return;
+        }
+        let mut message = String::new();
+        message.push_str("@builtin(");
+        message.push_str(name.as_str());
+        message.push_str(") requires the `");
+        message.push_str(extension);
+        message.push_str("` language extension; add `enable ");
+        message.push_str(extension);
+        message.push_str(";` to the module");
+        self.err_owned(
+            SemanticErrorKind::BuiltinRequiresExtension,
+            attr.span,
+            message,
+        );
+    }
+
     fn run(&mut self) {
+        self.check_module_directives();
+        self.check_builtin_extensions();
         self.resolve_all_aliases();
         self.resolve_all_constants_and_overrides();
         self.resolve_all_structs();
@@ -2357,6 +2665,9 @@ impl<'a> Checker<'a> {
 
     fn into_program(self) -> SemanticProgram {
         SemanticProgram {
+            directives: self.module.directives.clone(),
+            enabled_extensions: self.module.enabled_extensions(),
+            required_extensions: self.module.required_extensions(),
             structs: self.structs,
             aliases: self.aliases,
             globals: self.globals,

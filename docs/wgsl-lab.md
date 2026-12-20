@@ -12,6 +12,12 @@ verdict, the seven-stage rail (Tokens → AST → Semantics → IR → Validate 
 Round-trip), the selected stage's real artifact, and the exact error stage,
 message, kind, line and column from the Rust `PipelineError` / `Span`.
 
+v0.8.0 adds WGSL module directives (`enable`, `requires`, `diagnostic`). The
+`directives` and `directive-gating` presets show a valid `enable
+primitive_index;` + `diagnostic(off, derivative_uniformity);` module and the
+same fragment rejected with `BuiltinRequiresExtension` when the `enable`
+directive is missing.
+
 No CDN, no external fonts, no analytics, no server round-trip: one HTML file,
 one CSS file, one JS file and one wasm module.
 
@@ -20,11 +26,11 @@ one CSS file, one JS file and one wasm module.
 | [`docs/wgsl-lab.html`](./wgsl-lab.html) | The page: hero, compiler lab, pipeline cards, "what is real" fine print, raw-report drawer |
 | [`docs/wgsl-lab.css`](./wgsl-lab.css) | All styles: RattleGPU ink + mint/cyan palette, two-pane workbench, syntax colours, responsive layout, reduced-motion |
 | [`docs/wgsl-lab.js`](./wgsl-lab.js) | Presets, wasm ABI client, report renderers, syntax-highlight **presentation**, editor overlay, diff view, interactions. No compiler logic |
-| [`docs/rattle_core.wasm`](./rattle_core.wasm) | The release wasm build of `tools/rattle-wasm` (883,796 B, SHA-256 `97de34da…`, wgpu-rattle 0.7.1) |
+| [`docs/rattle_core.wasm`](./rattle_core.wasm) | The v0.8.0 release wasm build of `tools/rattle-wasm` (905,608 B, SHA-256 `8f58dd32…`, wgpu-rattle 0.8.0, module directives) |
 | [`docs/wgsl-lab.md`](./wgsl-lab.md) | This guide |
 | [`tools/rattle-wasm/`](../tools/rattle-wasm/) | The `cdylib` bridge: raw exports, manual JSON writer, AST/IR/validation serializers, native CLI, tests |
 | [`scripts/build-wasm.sh`](../scripts/build-wasm.sh) | Reproducible wasm build → `docs/rattle_core.wasm`; verifies header + exports, prints size/SHA-256 |
-| [`tools/rattle-wasm/tests/`](../tools/rattle-wasm/tests/) | `presets.rs` (10 Cargo tests) and `browser_check.py` (headless-Chrome acceptance) |
+| [`tools/rattle-wasm/tests/`](../tools/rattle-wasm/tests/) | `presets.rs` (12 Cargo tests) and `browser_check.py` (250-check headless-Chrome acceptance) |
 | [`tools/rattle-wasm/screenshots/`](../tools/rattle-wasm/screenshots/) | Captured evidence: desktop lab, every stage, all failure presets, mobile, no-wasm state |
 
 ## Quick start
@@ -46,7 +52,7 @@ refuses to fall back to JavaScript: if `rattle_core.wasm` is missing it shows
 
 | Area | What it is |
 |---|---|
-| **Preset bar** | 8 WGSL presets. Clicking one replaces the editor source, updates `?preset=<id>` in the URL and runs the pipeline. `?preset=switch` deep-links. |
+| **Preset bar** | 10 WGSL presets. Clicking one replaces the editor source, updates `?preset=<id>` in the URL and runs the pipeline. `?preset=directives` and `?preset=directive-gating` deep-link to the v0.8.0 directive pair. |
 | **Editor** | A real `<textarea>` (so selection, undo, IME and keyboard all work) over a syntax-highlight *overlay* and a line-number gutter. Tab inserts two spaces; ⌘/Ctrl+Enter runs; auto-run debounces edits by 340 ms and can be switched off. Errors are underlined in the overlay and marked in the gutter. |
 | **Verdict** | `Compiled` / `Compiled · drift` / `Lex error` / `Parse error` / `Semantics error` / `Lowering error` / `Validation error` / `Emit error`. Shows stage, message, kind, line & column, snippet + caret, all diagnostics, IR context, and the round-trip **STABLE / UNSTABLE** stamp. |
 | **Stage rail** | 7 buttons with live statuses (`ok`, `error`, `warn` for round-trip drift, `skipped`) and per-stage summaries. A failed stage auto-selects; skipped stages explain which stage stopped the pipeline. |
@@ -66,10 +72,12 @@ exact sources out of the JS file, so the shipped presets are the tested ones.
 | 02 | `textured` | `@vertex` + `@fragment`, `@builtin(position)`, `@location` IO, sampled texture + sampler, uniforms | Compiles · **stable** · 2.3 KB emitted |
 | 03 | `switch` | `switch`/`case`/`default` end-to-end: u32 multi-selectors, `const` case values, returns inside a switch | Compiles · **stable** · 2.5 KB emitted |
 | 04 | `overrides` | `override` constants, `@id(7)`, override-sized workgroup array, `@workgroup_size(WORKGROUP, 2, 1)`, `workgroupBarrier`, loop | Compiles · **stable** · 1.1 KB emitted |
-| 05 | `parse-error` | Missing semicolon; parser stops at the next token | **Parse error** at stage 02 · line **13**, column **5** · `UnexpectedToken` |
-| 06 | `semantic-error` | Two type mismatches collected in one run | **Semantics error** at stage 03 · **2 diagnostics** (13:23 and 14:21) · `TypeMismatch` |
-| 07 | `validate-error` | Semantically valid, validator-rejected: float depth sample level | **Validation error** at stage 05 · no source span · IR context `entry point fs · expression #4 · operand #3` |
-| 08 | `roundtrip-drift` | Valid twice, text differs once: a hoisted `let` temporary moves into the loop on pass 2 | Compiles · round-trip **unstable** (`Roundtrip::wgsl_stable() == false`) |
+| 05 | `directives` | Module directives (v0.8.0): `enable primitive_index;` + `diagnostic(off, derivative_uniformity);`; a fragment using `@builtin(primitive_index)`; directives are parsed, gated, lowered, emitted first and re-parsed in the round trip | Compiles · **stable** · 475 B emitted · 2 directives · 28 AST nodes · `enabledExtensions: ["primitive_index"]` |
+| 06 | `directive-gating` | The same fragment **without** `enable primitive_index;` — the semantics layer rejects the extension-gated built-in | **Semantics error** at stage 03 · line **4**, column **7** · `BuiltinRequiresExtension` (span = `@builtin(primitive_index)`) |
+| 07 | `parse-error` | Missing semicolon; parser stops at the next token | **Parse error** at stage 02 · line **13**, column **5** · `UnexpectedToken` |
+| 08 | `semantic-error` | Two type mismatches collected in one run | **Semantics error** at stage 03 · **2 diagnostics** (13:23 and 14:21) · `TypeMismatch` |
+| 09 | `validate-error` | Semantically valid, validator-rejected: float depth sample level | **Validation error** at stage 05 · no source span · IR context `entry point fs · expression #4 · operand #3` |
+| 10 | `roundtrip-drift` | Valid twice, text differs once: a hoisted `let` temporary moves into the loop on pass 2 | Compiles · round-trip **unstable** (`Roundtrip::wgsl_stable() == false`) |
 
 Stage prefixes: 01 Tokens (lex), 02 AST (parse), 03 Semantics, 04 IR (lower),
 05 Validate, 06 Emit, 07 Round-trip.
@@ -95,12 +103,12 @@ and a line diff for the round-trip panel. None of it decides validity.
 | Stage | Rust call in `wgpu-rattle` | Artifact the page shows |
 |---|---|---|
 | 01 Tokens | `wgsl_lexer::lex` | Every token's text, kind, byte span → line:column, plus kind totals |
-| 02 AST | `wgsl_parser::parse_module` | Real `wgsl_parser` nodes: structs, globals, attrs, params, statements, expressions (`FunctionDecl`, `If`, `Switch`, `Binary`, …). Node labels are source-span slices |
-| 03 Semantics | `wgsl_semantics::SemanticProgram::check` | Resolved structs + layouts (offset/size/align), functions/signatures, globals + address space/access, folded constants, overrides, entry points |
-| 04 IR | `wgsl_lower::lower_module` | Naga-style arenas: types (typed handles), constants, overrides, globals + bindings, helper functions, entry points (args, bindings, workgroup size, named lets, called functions, used globals) |
-| 05 Validate | `naga_validate::validate_module` | `ModuleInfo` summary: per-entry-point interface (locations, built-ins, stage mask, used globals, calls), expression typing count, helper-function stage masks; or the `ValidationError` + `ValidationContext` |
-| 06 Emit | `wgsl_emit::emit_validated` | Canonical WGSL text, re-emittable SSA-style temporaries, hex float literals |
-| 07 Round-trip | `wgsl_pipeline::roundtrip_wgsl` | Pass 1 + pass 2 emissions, FNV-1a-64 hashes, byte/line counts, `Roundtrip::wgsl_stable()`, and a line diff when unstable |
+| 02 AST | `wgsl_parser::parse_module` | Real `wgsl_parser` nodes: module directives (`Enable`, `Requires`, `Diagnostic` — first, as in the grammar), structs, globals, attrs, params, statements, expressions (`FunctionDecl`, `If`, `Switch`, `Binary`, …). Node labels are source-span slices |
+| 03 Semantics | `wgsl_semantics::SemanticProgram::check` | Directives + canonical enabled/required extensions, extension gating (`BuiltinRequiresExtension`), resolved structs + layouts (offset/size/align), functions/signatures, globals + address space/access, folded constants, overrides, entry points |
+| 04 IR | `wgsl_lower::lower_module` | Directives carried through lowering (no spans, spelling preserved) + Naga-style arenas: types (typed handles), constants, overrides, globals + bindings, helper functions, entry points (args, bindings, workgroup size, named lets, called functions, used globals) |
+| 05 Validate | `naga_validate::validate_module` | `ModuleInfo` summary: enabled/required extension lists, per-entry-point interface (locations, built-ins, stage mask, used globals, calls), expression typing count, helper-function stage masks; or the `ValidationError` + `ValidationContext` |
+| 06 Emit | `wgsl_emit::emit_validated` | Canonical WGSL text: directives first (in source order), then declarations; re-emittable SSA-style temporaries, hex float literals |
+| 07 Round-trip | `wgsl_pipeline::roundtrip_wgsl` | Pass 1 + pass 2 emissions (directive order included), FNV-1a-64 hashes, byte/line counts, `Roundtrip::wgsl_stable()`, and a line diff when unstable |
 
 `roundtrip_wgsl(source)` internally calls `compile_wgsl` for the source and
 again for the emitted WGSL. On success its `first: Compilation` is the single
@@ -129,6 +137,13 @@ artifacts are still available to inspect. Nothing is guessed from the source.
 * Lexical errors surface as `Parse` stage failures with a span
   (`lexical error: invalid character`) and mark the **Tokens** stage as the
   error.
+* Extension gating is a **semantics** error: `@builtin(primitive_index)`
+  without `enable primitive_index;` yields `kind: "BuiltinRequiresExtension"`,
+  a span on the `@builtin(...)` attribute (for `directive-gating`: line 4,
+  column 7 → 4:32) and a message that names the missing `enable` directive.
+  Unknown extension names (`UnknownExtension`), duplicate/conflicting
+  directives and invalid diagnostic rules are semantic errors too; misplaced
+  directives and bad directive syntax are parse-stage errors.
 
 ### Round-trip stability
 
@@ -139,6 +154,11 @@ only means re-emitting changed text (for `roundtrip-drift`, the emitter hoists
 `let _emit_t0 = x;` before the loop on pass 1 and the re-lowered emission
 places it inside the loop). The badge and the round-trip tab surface exactly
 that distinction. The page never treats text drift as a compile error.
+
+Module directives take part in the round trip: pass 1 emits them first (before
+every declaration) in source order, and pass 2 re-parses that emission; the
+`directives` preset is stable and its emitted WGSL begins with the same
+`enable primitive_index;` / `diagnostic(off, derivative_uniformity);` pair.
 
 ## WebAssembly bridge
 
@@ -154,7 +174,7 @@ Exports are plain `extern "C"` functions in
 | `compile` | `(src_ptr: *const u8, src_len: usize) -> *mut u8` | run the WGSL pipeline and return a UTF-8 JSON report |
 | `result_len` | `() -> usize` | byte length of the most recent report |
 | `free_result` | `(ptr: *mut u8, len: usize)` | release a report buffer |
-| `version_ptr` / `version_len` | `() -> *const u8` / `() -> usize` | static UTF-8 `wgpu-rattle` version (`0.7.1`) |
+| `version_ptr` / `version_len` | `() -> *const u8` / `() -> usize` | static UTF-8 `wgpu-rattle` version (`0.8.0`) |
 | `memory` | `WebAssembly.Memory` | shared linear memory |
 
 The page uses them like this (`docs/wgsl-lab.js`, `compileInWasm`):
@@ -214,25 +234,48 @@ Top-level keys, in order: `version`, `ok`, `stage`, `source`, `summary`,
   (`kind`: `ident | keyword | number | punct | reserved | string | doc`).
 * `ast` — `null` or a generic tree `{kind, tag, label, detail, children[]}`
   derived by walking the parsed AST (node `kind` drives the tag colour family:
-  `module`, `decl.*`, `stmt.*`, `expr.*`).
-* `semantics` — resolved program: `counts`, `structs[]` (layout + members with
-  offset/size/align), `aliases[]`, `globals[]`, `constants[]` (folded value),
-  `overrides[]`, `functions[]`, `entryPoints[]`.
-* `ir` — `counts`, `types[]` (handle, kind, display, detail, struct members),
-  `constants[]`, `overrides[]` (incl. `@id`), `globals[]` (space, binding,
-  type), `functions[]`, `entryPoints[]` (workgroup size, args/bindings,
-  named expressions, used globals, called functions, stage mask, input/output
-  locations & built-ins). Writable storage's IR access bits include `ATOMIC`
-  as a permission superset; the page displays that as `read_write (+atomic)`.
-* `validation` — `counts` and per-entry-point/helper-function interface info
-  from `ModuleInfo`; `null` when validation failed.
+  `module`, `directive.*`, `decl.*`, `stmt.*`, `expr.*`). `enable` / `requires`
+  / `diagnostic` directives are `directive.enable` / `directive.requires` /
+  `directive.diagnostic` nodes with tags `Enable` / `Requires` / `Diagnostic`,
+  placed before the declarations; a `diagnostic` node's detail carries its
+  severity. A module with directives has the detail
+  `"2 directives · 1 item"` and their count is included in `summary.directives`.
+* `semantics` — resolved program: `counts` (incl. `directives`), `directives[]`
+  (`{kind, name, severity, rule}` in source order), `enabledExtensions[]`,
+  `requiredExtensions[]`, `structs[]` (layout + members with offset/size/align),
+  `aliases[]`, `globals[]`, `constants[]` (folded value), `overrides[]`,
+  `functions[]`, `entryPoints[]`.
+  For the `directives` preset:
+
+  ```json
+  "directives": [
+    {"kind": "enable", "name": "primitive_index", "severity": null, "rule": null},
+    {"kind": "diagnostic", "name": "derivative_uniformity", "severity": "off", "rule": "derivative_uniformity"}
+  ],
+  "enabledExtensions": ["primitive_index"],
+  "requiredExtensions": []
+  ```
+
+* `ir` — `counts` (incl. `directives`), `directives[]` (`{kind, name, severity}`
+  — the IR directive has no spans and keeps the source spelling),
+  `enabledExtensions[]`, `requiredExtensions[]`, `types[]` (handle, kind,
+  display, detail, struct members), `constants[]`, `overrides[]` (incl.
+  `@id`), `globals[]` (space, binding, type), `functions[]`, `entryPoints[]`
+  (workgroup size, args/bindings, named expressions, used globals, called
+  functions, stage mask, input/output locations & built-ins). Writable
+  storage's IR access bits include `ATOMIC` as a permission superset; the page
+  displays that as `read_write (+atomic)`.
+* `validation` — `counts` (incl. `directives`, `enabledExtensions`,
+  `requiredExtensions`), `enabledExtensions[]`, `requiredExtensions[]` and
+  per-entry-point/helper-function interface info from `ModuleInfo`; `null`
+  when validation failed.
 * `emitted` — the pass-1 WGSL string (or `null`).
 * `roundtrip` — `{stable, passes, firstLength, secondLength, firstLines,
   secondLines, firstHash, secondHash, second, error}`; `firstHash` /
   `secondHash` are FNV-1a-64 hex; `second` is the pass-2 WGSL.
 * `summary` — flat numbers for quick checks (`tokens`, `astNodes`,
-  `irTypes`, `emittedBytes`, `roundtripStable`, …; `null` where the stage
-  never ran).
+  `directives`, `enabledExtensions`, `irTypes`, `emittedBytes`,
+  `roundtripStable`, …; `null` where the stage never ran).
 
 `offset` / `length` are UTF-8 byte offsets, matching Rust `Span`. The page
 uses `line` / `column` (Unicode-scalar columns) for editor ranges.
@@ -258,15 +301,16 @@ scripts/build-wasm.sh --check    # build only, leave docs/ untouched
   lint rejects that shift; the build script allows only that lint and leaves
   the root source untouched (no `src/` edits). On native 64-bit builds the
   branch is reachable and correct.
-* Current artifact (`VERSION` = 0.7.1):
+* Current artifact (`VERSION` = 0.8.0; rebuilt from the final v0.8.0 `src/` tree `607d13dd…`, including audit F1 `Capabilities::SUBGROUP`, with module directives):
 
   | | |
   |---|---|
   | file | `docs/rattle_core.wasm` |
-  | bytes | **883,796** (863.1 KB) |
-  | SHA-256 | `97de34da83db5c169c22e13e8d74795b1319751a2982b247ae851a73fee3203b` |
+  | bytes | **905,608** (884.4 KB) |
+  | SHA-256 | `8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa` |
   | exports | `alloc`, `dealloc`, `compile`, `result_len`, `free_result`, `version_ptr`, `version_len`, `memory` |
   | metadata | no name/debug custom sections (`strip = true`); imports: none |
+  | crate versions | `rattle-wasm` 0.8.0 → `wgpu-rattle` 0.8.0 (`tools/rattle-wasm/Cargo.toml` + `Cargo.lock` bumped from 0.1.0/0.7.1) |
 
   The SHA-256 is for this checkout's wasm; rebuilds with another rustc version
   may produce different bytes. The page computes the SHA-256 of the fetched
@@ -288,14 +332,14 @@ headless). The wasm build is deterministic for a given rustc.
 
 ```sh
 cargo test --manifest-path tools/rattle-wasm/Cargo.toml
-# 10 passed; 0 failed
+# 12 passed; 0 failed
 ```
 
 [`tools/rattle-wasm/tests/presets.rs`](../tools/rattle-wasm/tests/presets.rs)
-extracts all 8 preset sources out of `docs/wgsl-lab.js` and checks:
+extracts all 10 preset sources out of `docs/wgsl-lab.js` and checks:
 
 * every compiled preset reports 7 `ok` stages and `roundtripStable: true`;
-  `version: 0.7.1`; `tokens`, `ast`, `semantics`, `ir`, `validation`,
+  `version: 0.8.0`; `tokens`, `ast`, `semantics`, `ir`, `validation`,
   `emitted`, `roundtrip` serialized;
 * parse error → `ok:false`, `stage:"parse"`, `line:13,column:5`,
   `UnexpectedToken`, Tokens ok / AST error / rest skipped, AST & semantic
@@ -307,18 +351,34 @@ extracts all 8 preset sources out of `docs/wgsl-lab.js` and checks:
   retained, validation/emitted `null`;
 * round-trip drift → `ok:true`, `stable:false`, `roundtrip:warn`,
   `roundtripStable:false`, both hashes and the pass-2 emission present;
+* directives (v0.8.0) → `ok:true`, `roundtripStable:true`; AST has
+  `directive.enable` (`Enable`) and `directive.diagnostic` (`Diagnostic`)
+  nodes before the function; semantics carries the two directives plus
+  `enabledExtensions:["primitive_index"]`; IR carries the same directives
+  without spans; validation counts are `directives:2, enabledExtensions:1`;
+  emitted WGSL begins `enable primitive_index;\ndiagnostic(off,
+  derivative_uniformity);\n@fragment fn fs(@builtin(primitive_index)`; stage
+  summaries say `2 directives · 1 item · 28 nodes` / `2 directives · 2 types`;
+* directive gating → `ok:false`, `stage:"semantics"`,
+  `kind:"BuiltinRequiresExtension"`, span `line:4,column:7` → `4:32`; the
+  message says `@builtin(primitive_index)` requires the `primitive_index`
+  language extension and suggests adding `enable primitive_index;`. AST is
+  retained without any directive node, IR/validation/emitted are `null` and
+  later stages are skipped; only once the enable directive is added does it
+  compile;
 * presets cover the advertised features (`@workgroup_size(8, 8, 1)`,
   `arrayLength`, vertex+fragment IO locations `[0,1]`, switch/case/default
-  AST nodes, `@id(7)`/override dims, `@workgroup_size(WORKGROUP, 2, 1)`);
+  AST nodes, `@id(7)`/override dims, `@workgroup_size(WORKGROUP, 2, 1)`,
+  `enable primitive_index;` + `diagnostic(off, derivative_uniformity);`);
 * the raw `alloc → compile → result_len → free_result` ABI round-trips a
   compiling shader, a failing shader and an empty source; the version export
-  is exactly `0.7.1`.
+  is exactly `0.8.0`.
 
 ### 2. Headless Chrome acceptance test
 
 ```sh
 python3 tools/rattle-wasm/tests/browser_check.py
-# 195 checks passed, 0 failed
+# 250 checks passed, 0 failed
 # screenshots → tools/rattle-wasm/screenshots/
 ```
 
@@ -327,15 +387,23 @@ is stdlib-only: it starts a local HTTP server for `docs/`, finds Chrome
 (`--chrome` or `CHROME` env), drives it over the DevTools Protocol using a
 tiny raw-WebSocket client, and asserts:
 
-* the page boots, the wasm size/SHA-256 it computes match the file on disk,
-  the required raw exports exist, `version == 0.7.1`;
+* the page boots, the wasm size/SHA-256 it computes match the file on disk
+  (905,608 B / `8f58dd32…`), the required raw exports exist,
+  `version == 0.8.0`, and the preset bar has **10** presets;
 * only `wgsl-lab.html`, `wgsl-lab.css`, `wgsl-lab.js` and `rattle_core.wasm`
   are requested — all from `127.0.0.1`; **no console errors, warnings or
   exceptions** on load or through every interaction;
-* all 8 presets via real button clicks: `ok`, error stage, stage status list,
+* all 10 presets via real button clicks: `ok`, error stage, stage status list,
   round-trip stable/unstable, verdict heading, auto-selected stage, error
   line/column/kind/count/context, and rendered output text (message, snippet,
   emitted WGSL, local diff);
+* directive artifacts (v0.8.0): the AST tab shows `Enable` + `Diagnostic`
+  nodes (`primitive_index`, `derivative_uniformity`, `severity off`); the
+  semantics tab shows the `Module directives` block + `enabled` extension; the
+  IR tab shows the carried-through directives; the validation tab shows
+  `Module directives — 2 directives checked`; `directive-gating` shows
+  `BuiltinRequiresExtension`, `line 4, column 7`, the suggested
+  `enable primitive_index;`, and exactly one error stage;
 * all 7 stage tabs for `particles`: content renders, active state, stage
   title, artifact text (token table, AST tree, semantic program, IR, validation,
   emit, round-trip);
@@ -356,8 +424,14 @@ The same test run saved the evidence screenshots (in
 
 | File | Shows |
 |---|---|
-| `desktop-full.png` | 1440-wide full page: hero, lab, pipeline cards, what's-real, footer |
+| `desktop-full.png` | 1440-wide full page: hero, lab (v0.8.0 + 10 presets), pipeline cards, what's-real, footer |
 | `lab-particles.png` | Default preset: Compiled, STABLE, all 7 stages ok, Emit tab |
+| `lab-directives.png` | v0.8.0 `directives` preset: Compiled, STABLE, emit starts with `enable primitive_index;` + `diagnostic(off, derivative_uniformity);` |
+| `stage-directives-ast.png` | AST: `Enable` + `Diagnostic` nodes (pink) before the fragment |
+| `stage-directives-semantics.png` | `Module directives` block (enable / diagnostic severity off) + `enabled primitive_index` |
+| `stage-directives-ir.png` | IR `Module directives` carried through lowering + `enabled primitive_index` |
+| `stage-directives-validation.png` | Validation checklist: `Module directives — 2 directives checked; enabled: primitive_index` |
+| `lab-directive-gating.png` | `BuiltinRequiresExtension` at 4:7 with the span on `@builtin(primitive_index)` + suggestion to add the enable directive |
 | `stage-tokens.png` | Token table with kinds, lexemes, line:col |
 | `stage-ast.png` | AST tree (156 nodes for `particles`) |
 | `stage-semantics.png` | Resolved program: entry points, functions, struct layouts |
@@ -392,6 +466,8 @@ browser.
 | `textured` | true | — | true | vertex + fragment; locations 0,1; 2.3 KB emitted |
 | `switch` | true | — | true | `Switch`/`Case` nodes; default case; 2.5 KB emitted |
 | `overrides` | true | — | true | `@id(7)`, override dims, `@workgroup_size(WORKGROUP, 2, 1)` |
+| `directives` | true | — | true | 69 tokens; 2 directives; 28 AST nodes; 475 B emitted; `fnv1a-64 934e99a5b62ee0c`; `enabledExtensions:["primitive_index"]` |
+| `directive-gating` | false | semantics | — | `BuiltinRequiresExtension` on `@builtin(primitive_index)` at 4:7 → 4:32; AST retained; message suggests `enable primitive_index;` |
 | `parse-error` | false | parse | — | 13:05 `UnexpectedToken`; tokens ok; AST/IR/semantics null |
 | `semantic-error` | false | semantics | — | 2 × `TypeMismatch` at 13:23 & 14:21; AST retained |
 | `validate-error` | false | validate | — | `InvalidImageOperation`, no span, IR context; semantics+IR retained |
@@ -437,6 +513,15 @@ this guide and the "current artifact" table.
 * **Round-trip stability is textual.** `wgsl_stable()` compares bytes. An
   unstable result is a valid pair of compilations that canonicalize
   differently; the badge explains that and the Round-trip tab shows the diff.
+* **Directives are recorded, not enforced in full (v0.8.0).** The parser
+  enforces directive syntax/ordering; semantics validates registry names,
+  duplicates/conflicts, diagnostic rules and gates the listed extension-only
+  built-ins (`primitive_index`, `clip_distances`, `linear_indexing` pair,
+  `subgroups`). `diagnostic(off, derivative_uniformity)` is parsed, validated
+  and round-tripped, but the crate has no uniformity analysis, so it does not
+  silence or filter any diagnostic. Scalar extension types (`f16`, `f64`,
+  `i64`, `u64`) are not gated on `enable`, and duplicate `enable` entries are
+  rejected even though WGSL permits redundancy. IR directives carry no spans.
 * **Wasm SHA-256 is build-specific.** It is printed by `scripts/build-wasm.sh`
   and shown at runtime from the fetched bytes; a mismatch after a rebuild is a
   signal to refresh the guide (and the page will still report the true hash).
@@ -454,6 +539,7 @@ this guide and the "current artifact" table.
 * [`docs/index.html`](./index.html) — main showcase: Render Lab, six-tab Validation Lab and evidence
 * [`docs/demo.md`](./demo.md) — main showcase, CLI report and Render Lab
 * [`docs/porting-roadmap.md`](./porting-roadmap.md) — WGSL front-end/IR scope
+* [`docs/phase10-review.md`](./phase10-review.md) — independent review of module directives, extension gating and the v0.8.0 wasm pipeline
 * [`docs/phase9-review.md`](./phase9-review.md) — independent review of this lab, the wasm bridge and the three new Validation Labs
 * [`docs/phase8-review.md`](./phase8-review.md) — switch end-to-end review
 * [`docs/phase7-review.md`](./phase7-review.md) — emitter & round-trip review

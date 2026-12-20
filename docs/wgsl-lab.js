@@ -217,6 +217,42 @@ fn reduce(@builtin(local_invocation_index) li: u32) {
 `,
     },
     {
+      id: 'directives',
+      name: 'Directives',
+      title: 'Module directives · enable + diagnostic',
+      expect: 'compiles · stable',
+      tone: 'ok',
+      focus: 'emit',
+      blurb: 'Module directives (v0.8.0): enable primitive_index; and diagnostic(off, derivative_uniformity);. The fragment uses @builtin(primitive_index) and both directives survive parse, semantics, IR, emit and round-trip.',
+      source: `// Module directives — enable the primitive_index extension and silence a derivative rule.
+enable primitive_index;
+diagnostic(off, derivative_uniformity);
+
+@fragment
+fn fs(@builtin(primitive_index) pid: u32) -> @location(0) vec4<f32> {
+    let hue = f32(pid & 7u) / 8.0;
+    return vec4<f32>(hue, 1.0 - hue, 0.5 + 0.25 * hue, 1.0);
+}
+`,
+    },
+    {
+      id: 'directive-gating',
+      name: 'Directive gating',
+      title: 'Directive gating · primitive_index without enable',
+      expect: 'semantics error · BuiltinRequiresExtension',
+      tone: 'error',
+      focus: 'semantics',
+      blurb: 'The same fragment without the enable directive. The extension-gated @builtin(primitive_index) is rejected at the Semantics stage with a span on the builtin attribute; add enable primitive_index; and it compiles.',
+      source: `// Directive gating: without the enable directive the same fragment is rejected.
+// Add "enable primitive_index;" above it and this module compiles.
+@fragment
+fn fs(@builtin(primitive_index) pid: u32) -> @location(0) vec4<f32> {
+    let hue = f32(pid & 7u) / 8.0;
+    return vec4<f32>(hue, 1.0 - hue, 0.5 + 0.25 * hue, 1.0);
+}
+`,
+    },
+    {
       id: 'parse-error',
       name: 'Parse error',
       title: 'Parse error · missing semicolon',
@@ -322,17 +358,17 @@ fn cs() {
     ast: {
       index: '02',
       title: 'Syntax tree',
-      blurb: 'The parsed module: declarations, attributes, types, statements and expressions. Every node is a real wgsl_parser AST node; labels are source-span slices.',
+      blurb: 'The parsed module: module directives (enable / requires / diagnostic), declarations, attributes, types, statements and expressions. Every node is a real wgsl_parser AST node; labels are source-span slices.',
     },
     semantics: {
       index: '03',
       title: 'Resolved program',
-      blurb: 'Name resolution, type checking, structure layout and constant folding from SemanticProgram::check — the checked program the lowerer consumes.',
+      blurb: 'Name resolution, module directives (and extension gating), type checking, structure layout and constant folding from SemanticProgram::check — the checked program the lowerer consumes.',
     },
     ir: {
       index: '04',
       title: 'Naga-style IR module',
-      blurb: 'Typed arenas and handle-indexed functions from wgsl_lower::lower_module: types, globals, expressions, named temporaries and entry points.',
+      blurb: 'Directives plus typed arenas and handle-indexed functions from wgsl_lower::lower_module: types, globals, expressions, named temporaries and entry points.',
     },
     validation: {
       index: '05',
@@ -476,6 +512,10 @@ fn cs() {
 
   function pad2(n) {
     return String(n).padStart(2, '0');
+  }
+
+  function pluralWord(count, singular, plural) {
+    return count === 1 ? singular : plural;
   }
 
   function countLines(text) {
@@ -893,7 +933,7 @@ fn cs() {
         return decoder.decode(new Uint8Array(ex.memory.buffer, ptr, n));
       }
     } catch (error) { /* fall through */ }
-    return '0.7.1';
+    return '0.8.0';
   }
 
   function sha256Hex(buffer) {
@@ -1462,7 +1502,7 @@ fn cs() {
   // 11. AST stage
   // ------------------------------------------------------------------------
 
-  var AST_FAMILY = { module: 'module', decl: 'decl', stmt: 'stmt', expr: 'expr' };
+  var AST_FAMILY = { module: 'module', directive: 'directive', decl: 'decl', stmt: 'stmt', expr: 'expr' };
 
   function astFamily(kind) {
     var dot = kind.indexOf('.');
@@ -1495,8 +1535,11 @@ fn cs() {
     }
     var nodes = report.summary && report.summary.astNodes != null ? report.summary.astNodes : '—';
     var items = report.summary && report.summary.astItems != null ? report.summary.astItems : '—';
+    var directiveCount = report.summary && report.summary.directives != null ? report.summary.directives : 0;
+    var directivePart = directiveCount > 0 ? '<b>' + directiveCount + '</b> ' + pluralWord(directiveCount, 'directive', 'directives') + ' · ' : '';
+    var itemWord = items === 1 ? 'item' : 'items';
     return '<div class="stage-toolbar">' +
-      '<div class="toolbar-meta"><b>' + nodes + '</b> AST nodes · <b>' + items + '</b> module items · every node is a parsed <code>wgsl_parser</code> node</div>' +
+      '<div class="toolbar-meta"><b>' + nodes + '</b> AST nodes · ' + directivePart + '<b>' + items + '</b> module ' + itemWord + ' · every node is a parsed <code>wgsl_parser</code> node</div>' +
       '<div class="toolbar-actions">' +
       '<button type="button" class="btn btn-xs" data-ast-action="expand">Expand all</button>' +
       '<button type="button" class="btn btn-xs" data-ast-action="collapse">Collapse all</button>' +
@@ -1525,10 +1568,38 @@ fn cs() {
     if (!sem) return '<div class="empty-state">No semantic program was serialized.</div>';
     var c = sem.counts || {};
     var html = statChips([
-      ['structs', c.structs || 0], ['aliases', c.aliases || 0], ['globals', c.globals || 0],
-      ['constants', c.constants || 0], ['overrides', c.overrides || 0],
-      ['functions', c.functions || 0], ['entry points', c.entryPoints || 0],
+      [pluralWord(c.directives || 0, 'directive', 'directives'), c.directives || 0],
+      [pluralWord(c.structs || 0, 'struct', 'structs'), c.structs || 0],
+      [pluralWord(c.aliases || 0, 'alias', 'aliases'), c.aliases || 0],
+      [pluralWord(c.globals || 0, 'global', 'globals'), c.globals || 0],
+      [pluralWord(c.constants || 0, 'constant', 'constants'), c.constants || 0],
+      [pluralWord(c.overrides || 0, 'override', 'overrides'), c.overrides || 0],
+      [pluralWord(c.functions || 0, 'function', 'functions'), c.functions || 0],
+      [pluralWord(c.entryPoints || 0, 'entry point', 'entry points'), c.entryPoints || 0],
     ]);
+
+    if (sem.directives && sem.directives.length) {
+      html += blockHead('Module directives', sem.directives.length, 'enable · requires · diagnostic');
+      html += '<div class="decl-table">';
+      for (var di = 0; di < sem.directives.length; di++) {
+        var dir = sem.directives[di];
+        var dirName = dir.kind === 'diagnostic' ? (dir.rule || dir.name) : dir.name;
+        var dirTags = '';
+        if (dir.kind === 'diagnostic') {
+          dirTags = '<span class="decl-value">severity ' + esc(dir.severity || '?') + '</span><span class="chip">global diagnostic filter</span>';
+        } else if (dir.kind === 'requires') {
+          dirTags = '<span class="chip">language extension</span>';
+        } else {
+          dirTags = '<span class="chip">extension enabled</span>';
+        }
+        html += '<div class="decl-row"><code class="decl-name">' + esc(dir.kind) + '</code><span class="decl-type">' + esc(dirName) + '</span><span class="decl-tags">' + dirTags + '</span></div>';
+      }
+      html += '</div>';
+      var extChips = '';
+      if (sem.enabledExtensions && sem.enabledExtensions.length) extChips += '<span class="stat-chip"><b>enabled</b> ' + esc(sem.enabledExtensions.join(', ')) + '</span>';
+      if (sem.requiredExtensions && sem.requiredExtensions.length) extChips += '<span class="stat-chip"><b>required</b> ' + esc(sem.requiredExtensions.join(', ')) + '</span>';
+      if (extChips) html += '<div class="stat-strip" style="margin-top:6px">' + extChips + '</div>';
+    }
 
     if (sem.entryPoints && sem.entryPoints.length) {
       html += blockHead('Entry points', sem.entryPoints.length, 'resolved @vertex / @fragment / @compute');
@@ -1712,6 +1783,22 @@ fn cs() {
       arenaHtml('functions', c.functions) + arenaHtml('entry points', c.entryPoints) +
       '</div>';
 
+    if (ir.directives && ir.directives.length) {
+      html += blockHead('Module directives', ir.directives.length, 'carried through lowering · emitted before declarations');
+      html += '<div class="decl-table">';
+      for (var di = 0; di < ir.directives.length; di++) {
+        var dir = ir.directives[di];
+        html += '<div class="decl-row"><code class="decl-name">' + esc(dir.kind) + '</code><span class="decl-type">' + esc(dir.name) + '</span><span class="decl-tags">' +
+          (dir.severity ? '<span class="decl-value">' + esc(dir.severity) + '</span>' : '') +
+          '<span class="chip">directive</span></span></div>';
+      }
+      html += '</div>';
+      var irExt = '';
+      if (ir.enabledExtensions && ir.enabledExtensions.length) irExt += '<span class="stat-chip"><b>enabled</b> ' + esc(ir.enabledExtensions.join(', ')) + '</span>';
+      if (ir.requiredExtensions && ir.requiredExtensions.length) irExt += '<span class="stat-chip"><b>required</b> ' + esc(ir.requiredExtensions.join(', ')) + '</span>';
+      if (irExt) html += '<div class="stat-strip" style="margin-top:6px">' + irExt + '</div>';
+    }
+
     if (ir.entryPoints && ir.entryPoints.length) {
       html += blockHead('Entry points', ir.entryPoints.length, 'externally visible entry points');
       for (var e = 0; e < ir.entryPoints.length; e++) html += irFunctionCardHtml(ir.entryPoints[e], true);
@@ -1808,13 +1895,19 @@ fn cs() {
     var c = v.counts || {};
     var html = '';
     html += '<div class="val-checks">' +
-      valCheck('Type registry', c.types + ' types typed; ' + c.typeLayouts + ' natural layouts computed; capability flags checked.') +
-      valCheck('Global expressions', c.globalExpressions + ' global expressions resolved and classified as const / override / runtime.') +
-      valCheck('Declarations', c.constants + ' constants · ' + c.overrides + ' overrides · ' + c.globalVariables + ' global variables checked.') +
-      valCheck('Functions', c.functions + ' helper functions checked for stage masks, calls and global use.') +
-      valCheck('Entry points', c.entryPoints + ' entry points: bindings, locations, built-ins, workgroup size and stage compatibility.') +
-      valCheck('Expressions', c.expressionTypesResolved + ' expression types resolved across functions and entry points.') +
+      valCheck('Type registry', c.types + ' ' + pluralWord(c.types, 'type', 'types') + ' typed; ' + c.typeLayouts + ' ' + pluralWord(c.typeLayouts, 'natural layout', 'natural layouts') + ' computed; capability flags checked.') +
+      valCheck('Global expressions', c.globalExpressions + ' ' + pluralWord(c.globalExpressions, 'global expression', 'global expressions') + ' resolved and classified as const / override / runtime.') +
+      valCheck('Declarations', c.constants + ' ' + pluralWord(c.constants, 'constant', 'constants') + ' · ' + c.overrides + ' ' + pluralWord(c.overrides, 'override', 'overrides') + ' · ' + c.globalVariables + ' ' + pluralWord(c.globalVariables, 'global variable', 'global variables') + ' checked.') +
+      valCheck('Functions', c.functions + ' ' + pluralWord(c.functions, 'helper function', 'helper functions') + ' checked for stage masks, calls and global use.') +
+      valCheck('Entry points', c.entryPoints + ' ' + pluralWord(c.entryPoints, 'entry point', 'entry points') + ': bindings, locations, built-ins, workgroup size and stage compatibility.') +
+      valCheck('Expressions', c.expressionTypesResolved + ' ' + pluralWord(c.expressionTypesResolved, 'expression type', 'expression types') + ' resolved across functions and entry points.') +
       '</div>';
+
+    if (c.directives) {
+      var enabledList = (v.enabledExtensions || []).join(', ') || 'none';
+      var requiredList = (v.requiredExtensions || []).join(', ') || 'none';
+      html += '<div class="val-check"><span class="vicon" aria-hidden="true">✓</span><span><b>Module directives</b> — ' + c.directives + ' directive' + (c.directives === 1 ? '' : 's') + ' checked; enabled: <code>' + esc(enabledList) + '</code> · required: <code>' + esc(requiredList) + '</code>.</span></div>';
+    }
 
     html += '<div class="val-check"><span class="vicon">✓</span><span><b>Verdict</b> — <code>naga_validate::validate_module</code> accepted the module with <code>ValidationOptions::default()</code>.</span></div>';
 

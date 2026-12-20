@@ -21,11 +21,12 @@
 
 use wgpu_rattle::naga_ir::{
     AddressSpace, ArraySize, AtomicFunction, Barrier, BinaryOperator, Binding, Block, BuiltIn,
-    Constant, ConstantHandle, DerivativeAxis, DerivativeControl, EntryPoint, EntryPointHandle, Expression, ExpressionHandle,
-    Function, FunctionArgument, FunctionHandle, FunctionResult, GlobalVariable,
-    GlobalVariableHandle, ImageClass, ImageDimension, ImageQuery, Interpolation, Literal,
-    LocalVariable, LocalVariableHandle, MathFunction, MemoryDecorations, Module, Override,
-    OverrideHandle, RelationalFunction, SampleLevel, Sampling, Scalar,
+    Constant, ConstantHandle, DerivativeAxis, DerivativeControl, DiagnosticSeverity, EntryPoint,
+    EntryPointHandle, Expression, ExpressionHandle, Function, FunctionArgument, FunctionHandle,
+    FunctionResult, GlobalVariable, GlobalVariableHandle, ImageClass, ImageDimension, ImageQuery,
+    Interpolation, Literal, LocalVariable, LocalVariableHandle, MathFunction, MemoryDecorations,
+    Module, ModuleDirective, Override, OverrideHandle, RelationalFunction, SampleLevel, Sampling,
+    Scalar,
     ScalarKind, ShaderStage, Statement, StorageAccess, StorageFormat, StructMember,
     SwizzleComponent, SwitchCase, SwitchValue, TypeHandle, TypeInner, UnaryOperator, VectorSize,
     F16,
@@ -7396,4 +7397,298 @@ fn lowered_shadowed_let_names_validate() {
             i += 1;
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Module directives and linear_indexing capability (v0.8.0)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn module_directives_validate_and_are_reported_in_module_info() {
+    let mut module = Module::new();
+    module.directives.push(ModuleDirective::enable("primitive_index"));
+    module.directives.push(ModuleDirective::enable("shader-f16"));
+    module
+        .directives
+        .push(ModuleDirective::requires("unrestricted-pointer-parameters"));
+    module.directives.push(ModuleDirective::diagnostic(
+        DiagnosticSeverity::Warning,
+        "my_ns.my_rule",
+    ));
+    let info = validate(&module);
+    assert_eq!(
+        info.enabled_extensions,
+        vec!["primitive_index".to_string(), "f16".to_string()]
+    );
+    assert_eq!(
+        info.required_extensions,
+        vec!["unrestricted_pointer_parameters".to_string()]
+    );
+
+    // Unknown extension name.
+    let mut module = Module::new();
+    module.directives.push(ModuleDirective::enable("bogus_ext"));
+    let error = expect_error(&module, ValidationErrorKind::UnknownExtension);
+    assert_eq!(error.context.directive_index, Some(0));
+    assert!(error.message.contains("bogus_ext"));
+    assert_eq!(error.message, error.message());
+
+    // Unknown `requires` name.
+    let mut module = Module::new();
+    module.directives.push(ModuleDirective::requires("bogus_ext"));
+    let error = expect_error(&module, ValidationErrorKind::UnknownExtension);
+    assert_eq!(error.context.directive_index, Some(0));
+
+    // Duplicate enable (including via an alias) and duplicate requires.
+    let mut module = Module::new();
+    module.directives.push(ModuleDirective::enable("f16"));
+    module.directives.push(ModuleDirective::enable("shader-f16"));
+    let error = expect_error(&module, ValidationErrorKind::DuplicateExtension);
+    assert_eq!(error.context.directive_index, Some(1));
+    let mut module = Module::new();
+    module
+        .directives
+        .push(ModuleDirective::requires("unrestricted_pointer_parameters"));
+    module
+        .directives
+        .push(ModuleDirective::requires("unrestricted-pointer-parameters"));
+    let error = expect_error(&module, ValidationErrorKind::DuplicateExtension);
+    assert_eq!(error.context.directive_index, Some(1));
+
+    // An extension cannot be both enabled and required.
+    let mut module = Module::new();
+    module.directives.push(ModuleDirective::enable("f16"));
+    module.directives.push(ModuleDirective::requires("shader-f16"));
+    let error = expect_error(&module, ValidationErrorKind::ConflictingExtension);
+    assert_eq!(error.context.directive_index, Some(1));
+    assert!(error.message.contains("both enabled and required"));
+
+    // Diagnostic directives: missing severity / unknown rule.
+    let mut module = Module::new();
+    module.directives.push(ModuleDirective {
+        kind: wgpu_rattle::naga_ir::ModuleDirectiveKind::Diagnostic,
+        name: "derivative_uniformity".to_string(),
+        severity: None,
+    });
+    expect_error(&module, ValidationErrorKind::InvalidDirective);
+    let mut module = Module::new();
+    module.directives.push(ModuleDirective::diagnostic(
+        DiagnosticSeverity::Info,
+        "not_a_rule",
+    ));
+    let error = expect_error(&module, ValidationErrorKind::InvalidDirective);
+    assert!(error.message.contains("not_a_rule"));
+    let mut module = Module::new();
+    module.directives.push(ModuleDirective {
+        kind: wgpu_rattle::naga_ir::ModuleDirectiveKind::Enable,
+        name: "f16".to_string(),
+        severity: Some(DiagnosticSeverity::Off),
+    });
+    expect_error(&module, ValidationErrorKind::InvalidDirective);
+
+    // Directive validation runs before type validation.
+    let mut module = Module::new();
+    module.directives.push(ModuleDirective::enable("bogus_ext"));
+    module.add_unnamed_type(TypeInner::Pointer {
+        base: TypeHandle(99),
+        space: AddressSpace::Function,
+    });
+    let error = expect_error(&module, ValidationErrorKind::UnknownExtension);
+    assert_eq!(error.context.directive_index, Some(0));
+}
+
+#[test]
+fn linear_indexing_capability_gates_linear_builtins() {
+    let build = |builtin: BuiltIn, stage: ShaderStage, ty: u32| -> Module {
+        let mut module = Module::new();
+        let t = std_types(&mut module);
+        let arg_ty = if ty == 0 { t.u32 } else { t.bool_ };
+        let mut f = Function::new(Some("main"));
+        f.add_argument(
+            FunctionArgument::new(Some("arg"), arg_ty).with_binding(Binding::built_in(builtin)),
+        );
+        let size = if stage == ShaderStage::Compute {
+            [1, 1, 1]
+        } else {
+            [0, 0, 0]
+        };
+        module.add_entry_point(EntryPoint::new("main", stage, size, f));
+        module
+    };
+
+    assert!(Capabilities::ALL.contains(Capabilities::LINEAR_INDEXING));
+    assert!(Capabilities::default().contains(Capabilities::LINEAR_INDEXING));
+
+    let global = build(
+        BuiltIn::GlobalInvocationIndex,
+        ShaderStage::Compute,
+        0,
+    );
+    let info = validate(&global);
+    assert_eq!(
+        info.entry_point(0).unwrap().input_builtins,
+        vec![BuiltIn::GlobalInvocationIndex]
+    );
+    // Default capabilities allow it; a narrow mask rejects it with
+    // MissingCapability, and adding LINEAR_INDEXING back allows it again.
+    let core = ValidationOptions::default().with_capabilities(Capabilities::NONE);
+    let error = expect_error_with(&global, &core, ValidationErrorKind::MissingCapability);
+    assert!(error.message.contains("LINEAR_INDEXING"), "{}", error.message);
+    let linear = ValidationOptions::default().with_capabilities(Capabilities::LINEAR_INDEXING);
+    let info = validate_with(&global, &linear).expect("LINEAR_INDEXING is enough");
+    assert_eq!(
+        info.entry_point(0).unwrap().input_builtins,
+        vec![BuiltIn::GlobalInvocationIndex]
+    );
+
+    let workgroup = build(BuiltIn::WorkgroupIndex, ShaderStage::Compute, 0);
+    let info = validate(&workgroup);
+    assert_eq!(
+        info.entry_point(0).unwrap().input_builtins,
+        vec![BuiltIn::WorkgroupIndex]
+    );
+
+    // Compute inputs only.
+    let fragment = build(BuiltIn::GlobalInvocationIndex, ShaderStage::Fragment, 0);
+    expect_error(&fragment, ValidationErrorKind::InvalidBuiltInStage);
+    let fragment = build(BuiltIn::WorkgroupIndex, ShaderStage::Fragment, 0);
+    expect_error(&fragment, ValidationErrorKind::InvalidBuiltInStage);
+
+    // u32 expected; bool is rejected.
+    let wrong = build(BuiltIn::GlobalInvocationIndex, ShaderStage::Compute, 1);
+    expect_error(&wrong, ValidationErrorKind::InvalidBuiltInType);
+    let wrong = build(BuiltIn::WorkgroupIndex, ShaderStage::Compute, 1);
+    expect_error(&wrong, ValidationErrorKind::InvalidBuiltInType);
+}
+
+#[test]
+fn subgroup_capability_gates_subgroup_builtins() {
+    assert!(Capabilities::ALL.contains(Capabilities::SUBGROUP));
+    assert!(Capabilities::default().contains(Capabilities::SUBGROUP));
+    assert!(!Capabilities::NONE.contains(Capabilities::SUBGROUP));
+    assert_eq!(Capabilities::ALL.0, 0xf_ffff);
+
+    let builtins = [
+        BuiltIn::SubgroupSize,
+        BuiltIn::SubgroupInvocationId,
+        BuiltIn::SubgroupId,
+        BuiltIn::NumSubgroups,
+    ];
+    let mut b = 0;
+    while b < builtins.len() {
+        let builtin = builtins[b];
+        let mut module = Module::new();
+        let t = std_types(&mut module);
+        let mut f = Function::new(Some("cs"));
+        f.add_argument(
+            FunctionArgument::new(Some("arg"), t.u32).with_binding(Binding::built_in(builtin)),
+        );
+        module.add_entry_point(EntryPoint::new("cs", ShaderStage::Compute, [1, 1, 1], f));
+
+        // Default options (all capabilities) accept the builtin.
+        let info = validate(&module);
+        assert_eq!(info.entry_point(0).unwrap().input_builtins, vec![builtin]);
+
+        // Strict WGSL-core options (no capabilities) reject it with
+        // MissingCapability naming SUBGROUP, and so does an explicit NONE mask.
+        let error = expect_error_with(
+            &module,
+            &ValidationOptions::wgsl_core(),
+            ValidationErrorKind::MissingCapability,
+        );
+        assert!(error.message.contains("SUBGROUP"), "{}", error.message);
+        let error = expect_error_with(
+            &module,
+            &ValidationOptions::default().with_capabilities(Capabilities::NONE),
+            ValidationErrorKind::MissingCapability,
+        );
+        assert!(error.message.contains("SUBGROUP"), "{}", error.message);
+
+        // SUBGROUP alone is sufficient.
+        let subgroup = ValidationOptions::default().with_capabilities(Capabilities::SUBGROUP);
+        let info =
+            validate_with(&module, &subgroup).expect("SUBGROUP allows the subgroup builtin");
+        assert_eq!(info.entry_point(0).unwrap().input_builtins, vec![builtin]);
+        b += 1;
+    }
+
+    // subgroup_size is also a fragment input; it is still gated on SUBGROUP
+    // and accepted when SUBGROUP is enabled.
+    let mut module = Module::new();
+    let t = std_types(&mut module);
+    let mut f = Function::new(Some("fs"));
+    f.add_argument(
+        FunctionArgument::new(Some("s"), t.u32)
+            .with_binding(Binding::built_in(BuiltIn::SubgroupSize)),
+    );
+    module.add_entry_point(EntryPoint::new("fs", ShaderStage::Fragment, [0, 0, 0], f));
+    let error = expect_error_with(
+        &module,
+        &ValidationOptions::wgsl_core(),
+        ValidationErrorKind::MissingCapability,
+    );
+    assert!(error.message.contains("SUBGROUP"));
+    validate_with(
+        &module,
+        &ValidationOptions::default().with_capabilities(Capabilities::SUBGROUP),
+    )
+    .expect("fragment subgroup_size allowed with SUBGROUP");
+
+    // Stage rules are checked before capability gating: subgroup_id is a
+    // compute-only input and is rejected as InvalidBuiltInStage even with
+    // SUBGROUP enabled.
+    let mut module = Module::new();
+    let t = std_types(&mut module);
+    let mut f = Function::new(Some("fs"));
+    f.add_argument(
+        FunctionArgument::new(Some("g"), t.u32)
+            .with_binding(Binding::built_in(BuiltIn::SubgroupId)),
+    );
+    module.add_entry_point(EntryPoint::new("fs", ShaderStage::Fragment, [0, 0, 0], f));
+    expect_error_with(
+        &module,
+        &ValidationOptions::default().with_capabilities(Capabilities::SUBGROUP),
+        ValidationErrorKind::InvalidBuiltInStage,
+    );
+
+    // SUBGROUP alone does not allow a different extension builtin.
+    let mut module = Module::new();
+    let t = std_types(&mut module);
+    let mut f = Function::new(Some("cs"));
+    f.add_argument(
+        FunctionArgument::new(Some("g"), t.u32)
+            .with_binding(Binding::built_in(BuiltIn::GlobalInvocationIndex)),
+    );
+    module.add_entry_point(EntryPoint::new("cs", ShaderStage::Compute, [1, 1, 1], f));
+    let error = expect_error_with(
+        &module,
+        &ValidationOptions::default().with_capabilities(Capabilities::SUBGROUP),
+        ValidationErrorKind::MissingCapability,
+    );
+    assert!(error.message.contains("LINEAR_INDEXING"), "{}", error.message);
+}
+
+#[test]
+fn subgroup_capability_applies_to_lowered_wgsl() {
+    // Regression for audit F1: a WGSL module with `enable subgroups;` lowers
+    // to the subgroup builtins and must be capability-gated by the validator.
+    let lowered = lower_wgsl_for_validation(
+        "enable subgroups; @compute @workgroup_size(1) fn cs(@builtin(subgroup_size) s: u32, @builtin(subgroup_invocation_id) i: u32) {}",
+    );
+    let info = validate(&lowered);
+    assert_eq!(
+        info.entry_point(0).unwrap().input_builtins,
+        vec![BuiltIn::SubgroupSize, BuiltIn::SubgroupInvocationId]
+    );
+    let error = expect_error_with(
+        &lowered,
+        &ValidationOptions::wgsl_core(),
+        ValidationErrorKind::MissingCapability,
+    );
+    assert!(error.message.contains("SUBGROUP"), "{}", error.message);
+    validate_with(
+        &lowered,
+        &ValidationOptions::default().with_capabilities(Capabilities::SUBGROUP),
+    )
+    .expect("SUBGROUP alone allows the lowered subgroup module");
 }

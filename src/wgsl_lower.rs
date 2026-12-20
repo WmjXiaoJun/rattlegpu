@@ -39,7 +39,9 @@
 //!   composite constant initializers), global `var<...>` declarations with
 //!   `@group`/`@binding` resource bindings and initializers, `@id` on
 //!   overrides, memory decorations (`@coherent` / `@volatile` when present in
-//!   the AST). All initializers live in [`naga_ir::Module::global_expressions`];
+//!   the AST), and the module directives (`enable`, `requires`, `diagnostic`)
+//!   copied in source order to [`naga_ir::Module::directives`]. All
+//!   initializers live in [`naga_ir::Module::global_expressions`];
 //!   constants/overrides are emitted lazily in dependency order so operands
 //!   always precede their users.
 //! * **Functions**: helper function signatures first (so forward calls work),
@@ -1118,6 +1120,8 @@ fn builtin_from_name(name: &str, invariant: bool) -> Option<ir::BuiltIn> {
         "local_invocation_index" => Some(ir::BuiltIn::LocalInvocationIndex),
         "workgroup_id" => Some(ir::BuiltIn::WorkGroupId),
         "num_workgroups" => Some(ir::BuiltIn::NumWorkGroups),
+        "global_invocation_index" => Some(ir::BuiltIn::GlobalInvocationIndex),
+        "workgroup_index" => Some(ir::BuiltIn::WorkgroupIndex),
         "subgroup_size" => Some(ir::BuiltIn::SubgroupSize),
         "subgroup_invocation_id" => Some(ir::BuiltIn::SubgroupInvocationId),
         "subgroup_id" => Some(ir::BuiltIn::SubgroupId),
@@ -2799,6 +2803,7 @@ impl ExprVal {
 
 impl<'a> Lowerer<'a> {
     fn run(&mut self, module: &mut ir::Module) -> Result<(), LowerError> {
+        self.copy_module_directives(module);
         self.prepare_structs(module)?;
         self.prepare_overrides(module)?;
         self.prepare_globals(module)?;
@@ -2808,6 +2813,39 @@ impl<'a> Lowerer<'a> {
         self.lower_function_bodies(module)?;
         self.lower_entry_points(module)?;
         Ok(())
+    }
+
+    /// Copy the AST module directives into the IR module, preserving source
+    /// order and the extension/rule spelling.
+    fn copy_module_directives(&self, module: &mut ir::Module) {
+        module.directives.clear();
+        let count = self.ast_module.directives.len();
+        let mut i: usize = 0;
+        while i < count {
+            let directive = &self.ast_module.directives[i];
+            let kind = match directive.kind {
+                ast::ModuleDirectiveKind::Enable => ir::ModuleDirectiveKind::Enable,
+                ast::ModuleDirectiveKind::Requires => ir::ModuleDirectiveKind::Requires,
+                ast::ModuleDirectiveKind::Diagnostic => ir::ModuleDirectiveKind::Diagnostic,
+            };
+            let severity = match directive.severity {
+                Some(value) => Some(match value {
+                    ast::DiagnosticSeverity::Error => ir::DiagnosticSeverity::Error,
+                    ast::DiagnosticSeverity::Warning => ir::DiagnosticSeverity::Warning,
+                    ast::DiagnosticSeverity::Info => ir::DiagnosticSeverity::Info,
+                    ast::DiagnosticSeverity::Off => ir::DiagnosticSeverity::Off,
+                }),
+                None => None,
+            };
+            let mut name = String::new();
+            name.push_str(directive.name.as_str());
+            module.directives.push(ir::ModuleDirective {
+                kind,
+                name,
+                severity,
+            });
+            i += 1;
+        }
     }
 
     fn lower_global_value(

@@ -73,10 +73,10 @@
 
       <div class="wrap hero-grid">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-dot"></span> <span id="version-eyebrow">RattleGPU v0.7.1</span> · WGSL front end · Rust → WebAssembly</p>
+          <p class="eyebrow"><span class="eyebrow-dot"></span> <span id="version-eyebrow">RattleGPU v0.8.0</span> · WGSL front end · module directives · Rust → WebAssembly</p>
           <h1 class="hero-title" id="hero-title">WGSL <span class="grad">Compiler</span> <em>Lab</em></h1>
           <p class="hero-tagline">Type WGSL. Watch the <em>real</em> Rust compiler run.</p>
-          <p class="hero-lede">No JavaScript mirror, no server round-trip. This page loads <code>rattle_core.wasm</code> — the actual <code>wgpu-rattle</code> crate compiled to <code>wasm32-unknown-unknown</code> — and shows every stage of its pipeline: tokens, AST, semantics, Naga-style IR, validation, canonical WGSL emission and the round-trip verdict.</p>
+          <p class="hero-lede">No JavaScript mirror, no server round-trip. This page loads <code>rattle_core.wasm</code> — the actual <code>wgpu-rattle</code> crate compiled to <code>wasm32-unknown-unknown</code> — and shows every stage of its pipeline: tokens, module directives + AST, semantics, Naga-style IR, validation, canonical WGSL emission and the round-trip verdict.</p>
           <p class="hero-zh" lang="zh-CN">在浏览器里运行真实的 Rust WGSL 编译管线：词法、AST、语义、Naga 风格 IR、校验、规范化输出与往返稳定性，逐阶段可见。</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#lab">
@@ -260,7 +260,7 @@
             <span class="pipe-top"><span class="pipe-index">02</span><span class="pipe-tag">PARSE</span><span class="pipe-live" data-pipe-live="ast">—</span></span>
             <span class="pipe-title">AST</span>
             <code class="pipe-method">wgsl_parser::parse_module</code>
-            <span class="pipe-copy">A full syntax tree: module items, attributes, types, statements and expressions, every node span-tagged for diagnostics and reuse.</span>
+            <span class="pipe-copy">A full syntax tree: <code>enable</code> / <code>requires</code> / <code>diagnostic</code> directives, module items, attributes, types, statements and expressions, every node span-tagged for diagnostics and reuse.</span>
             <span class="pipe-go">Open the syntax tree <span aria-hidden="true">→</span></span>
           </button>
         </li>
@@ -269,7 +269,7 @@
             <span class="pipe-top"><span class="pipe-index">03</span><span class="pipe-tag">CHECK</span><span class="pipe-live" data-pipe-live="semantics">—</span></span>
             <span class="pipe-title">Semantics</span>
             <code class="pipe-method">SemanticProgram::check</code>
-            <span class="pipe-copy">Name resolution, the type system, structure layout and constant folding — a resolved <code>SemanticProgram</code>, or every semantic error with its span.</span>
+            <span class="pipe-copy">Name resolution, module directives and extension gating, the type system, structure layout and constant folding — a resolved <code>SemanticProgram</code>, or every semantic error with its span.</span>
             <span class="pipe-go">Open the resolved program <span aria-hidden="true">→</span></span>
           </button>
         </li>
@@ -278,7 +278,7 @@
             <span class="pipe-top"><span class="pipe-index">04</span><span class="pipe-tag">LOWER</span><span class="pipe-live" data-pipe-live="ir">—</span></span>
             <span class="pipe-title">IR</span>
             <code class="pipe-method">wgsl_lower::lower_module</code>
-            <span class="pipe-copy">Lowers the checked AST to a Naga-style IR: typed arenas, handle-indexed expressions, explicit pointers and SSA-style temporaries.</span>
+            <span class="pipe-copy">Lowers the checked AST to a Naga-style IR: directives, typed arenas, handle-indexed expressions, explicit pointers and SSA-style temporaries.</span>
             <span class="pipe-go">Open the IR module <span aria-hidden="true">→</span></span>
           </button>
         </li>
@@ -328,7 +328,7 @@
             <li>The whole WGSL front end and Naga-style back end is <code>wgpu-rattle</code>&rsquo;s own Rust code — lexed, parsed, checked, lowered, validated and emitted by <code>compile_wgsl</code> / <code>roundtrip_wgsl</code>.</li>
             <li><code>tools/rattle-wasm</code> is a thin <code>cdylib</code>: it serializes those real artifacts and <code>PipelineError</code> diagnostics to JSON by hand. No compiler logic lives in JavaScript.</li>
             <li>Error stage, message, kind and line/column are the real ones: the byte <code>Span</code> from the failing stage is mapped by <code>wgsl_lexer::Span::start_position</code>.</li>
-            <li>The round-trip badge is <code>Roundtrip::wgsl_stable()</code> — pass 1 emits WGSL, pass 2 recompiles that emission and compares bytes.</li>
+            <li>The round-trip badge is <code>Roundtrip::wgsl_stable()</code> — pass 1 emits WGSL, pass 2 recompiles that emission and compares bytes. Module directives are emitted first and re-parsed in order.</li>
             <li>Shaders are only compiled, never executed: there is no GPU call anywhere on this page.</li>
           </ul>
         </article>
@@ -399,7 +399,7 @@
       </div>
     </div>
     <div class="wrap footer-bottom">
-      <p>WGSL Compiler Lab · <span id="footer-version">RattleGPU v0.7.1</span> · real Rust, compiled to wasm32-unknown-unknown.</p>
+      <p>WGSL Compiler Lab · <span id="footer-version">RattleGPU v0.8.0</span> · real Rust, compiled to wasm32-unknown-unknown.</p>
       <p><a href="#top">Back to top <span aria-hidden="true">↑</span></a></p>
     </div>
   </footer>

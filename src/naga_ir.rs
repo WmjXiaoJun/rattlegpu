@@ -47,6 +47,11 @@
 //! * [`Arena`] is a `Vec`-backed arena; [`Module`] owns one arena per
 //!   module-level entity plus `Vec<EntryPoint>`. There is no deduplication or
 //!   interning: the front end decides which handles to reuse.
+//! * [`Module::directives`] carries the WGSL module directives (`enable`,
+//!   `requires`, `diagnostic`) in source order as [`ModuleDirective`] values.
+//!   They are preserved for emission and validated for known names; they do
+//!   not enable capabilities by themselves (see
+//!   [`crate::naga_validate::Capabilities`]).
 //! * [`Type`] = optional name + [`TypeInner`]: scalars (boolean, 16/32/64-bit
 //!   integers and floats, abstract numerics), vectors, matrices, atomics,
 //!   pointers, arrays (constant / override / dynamic size, explicit stride),
@@ -83,7 +88,12 @@
 //!   handle are [`Module::get_type`], [`Module::get_constant`], ... and
 //!   [`Function::get_expression`], ...
 //! * Source spans (naga's `Block` span side-table and `WithSpan`) are omitted;
-//!   this crate's diagnostics use the WGSL AST spans before lowering.
+//!   this crate's diagnostics use the WGSL AST spans before lowering. Module
+//!   directives likewise drop their spans in the IR.
+//! * Naga's `Module::enable_extensions` bitflags and diagnostic-filter arenas
+//!   are replaced by the ordered, name-based [`Module::directives`] list,
+//!   which mirrors the WGSL source directives (including `requires` and
+//!   `diagnostic`) and round-trips through emission.
 //! * `Module::special_types`, `diagnostic_filters`, `diagnostic_filter_leaf`
 //!   and `doc_comments` are omitted.
 //! * `Statement::Emit(Range<Expression>)` is **omitted**. Naga uses `Emit`
@@ -890,6 +900,10 @@ impl Barrier {
 ///
 /// Mirrors the WGSL-core subset of naga 31's `BuiltIn` (same names; `Position`
 /// carries the `@invariant` flag; `WorkGroupId` uses naga's capitalisation).
+/// The `linear_indexing` builtins `GlobalInvocationIndex` and `WorkgroupIndex`
+/// are port additions for the WGSL `linear_indexing` extension (naga 31 has no
+/// variants for them); `PrimitiveIndex`, `ClipDistances`, `CullDistance` and
+/// the subgroup builtins are the extension entries naga does name.
 /// Mesh/task/ray-tracing builtins (`ViewIndex`, `BaseInstance`, `BaseVertex`,
 /// `PointSize`, `DrawIndex`, `Barycentric`, `WorkGroupSize`, `MeshTaskSize`,
 /// `CullPrimitive`, `PointIndex`, `LineIndices`, `TriangleIndices`,
@@ -933,6 +947,12 @@ pub enum BuiltIn {
     WorkGroupId,
     /// `num_workgroups`: compute input, `vec3<u32>`.
     NumWorkGroups,
+    /// `global_invocation_index`: compute input, `u32` (requires the
+    /// `linear_indexing` extension).
+    GlobalInvocationIndex,
+    /// `workgroup_index`: compute input, `u32` (requires the
+    /// `linear_indexing` extension).
+    WorkgroupIndex,
     /// `subgroup_size`: compute/fragment input, `u32` (extension).
     SubgroupSize,
     /// `subgroup_invocation_id`: compute/fragment input, `u32` (extension).
@@ -963,6 +983,8 @@ impl BuiltIn {
             BuiltIn::LocalInvocationIndex => "local_invocation_index",
             BuiltIn::WorkGroupId => "workgroup_id",
             BuiltIn::NumWorkGroups => "num_workgroups",
+            BuiltIn::GlobalInvocationIndex => "global_invocation_index",
+            BuiltIn::WorkgroupIndex => "workgroup_index",
             BuiltIn::SubgroupSize => "subgroup_size",
             BuiltIn::SubgroupInvocationId => "subgroup_invocation_id",
             BuiltIn::SubgroupId => "subgroup_id",
@@ -3160,6 +3182,132 @@ impl Block {
 }
 
 // ===========================================================================
+// Module directives
+// ===========================================================================
+
+/// The kind of a module directive carried in the IR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ModuleDirectiveKind {
+    /// `enable extension;` — turns on support for an enable-extension.
+    Enable,
+    /// `requires extension;` — documents the program's use of a language
+    /// extension.
+    Requires,
+    /// `diagnostic(severity, rule);` — a global diagnostic filter. The filter
+    /// has no effect on this IR validator; the directive is preserved for
+    /// emission.
+    Diagnostic,
+}
+
+impl ModuleDirectiveKind {
+    /// The WGSL keyword spelling (`"enable"`, `"requires"`, `"diagnostic"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ModuleDirectiveKind::Enable => "enable",
+            ModuleDirectiveKind::Requires => "requires",
+            ModuleDirectiveKind::Diagnostic => "diagnostic",
+        }
+    }
+}
+
+/// The severity of a `diagnostic` module directive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DiagnosticSeverity {
+    /// `error`.
+    Error,
+    /// `warning`.
+    Warning,
+    /// `info`.
+    Info,
+    /// `off`.
+    Off,
+}
+
+impl DiagnosticSeverity {
+    /// The WGSL spelling (`"error"`, `"warning"`, `"info"`, `"off"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DiagnosticSeverity::Error => "error",
+            DiagnosticSeverity::Warning => "warning",
+            DiagnosticSeverity::Info => "info",
+            DiagnosticSeverity::Off => "off",
+        }
+    }
+
+    /// Parse a severity control name, returning `None` for an unknown name.
+    pub fn from_name(name: &str) -> Option<DiagnosticSeverity> {
+        match name {
+            "error" => Some(DiagnosticSeverity::Error),
+            "warning" => Some(DiagnosticSeverity::Warning),
+            "info" => Some(DiagnosticSeverity::Info),
+            "off" => Some(DiagnosticSeverity::Off),
+            _ => None,
+        }
+    }
+}
+
+/// A module directive carried in the IR, in source order.
+///
+/// Unlike the parser AST, the IR directive does not carry source spans.
+/// `name` is the extension name (`enable` / `requires`) or the diagnostic
+/// rule name (`diagnostic`), preserved as written (aliases are not
+/// canonicalized so emission round-trips the source spelling). `severity` is
+/// set only for `diagnostic` directives.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ModuleDirective {
+    /// The directive kind.
+    pub kind: ModuleDirectiveKind,
+    /// Extension name (`enable` / `requires`) or diagnostic rule name.
+    pub name: String,
+    /// Diagnostic severity; `None` for `enable` / `requires`.
+    pub severity: Option<DiagnosticSeverity>,
+}
+
+impl ModuleDirective {
+    /// An `enable` directive for the given extension name.
+    pub fn enable(name: &str) -> ModuleDirective {
+        ModuleDirective {
+            kind: ModuleDirectiveKind::Enable,
+            name: copy_text(name),
+            severity: None,
+        }
+    }
+
+    /// A `requires` directive for the given extension name.
+    pub fn requires(name: &str) -> ModuleDirective {
+        ModuleDirective {
+            kind: ModuleDirectiveKind::Requires,
+            name: copy_text(name),
+            severity: None,
+        }
+    }
+
+    /// A `diagnostic(severity, rule);` directive.
+    pub fn diagnostic(severity: DiagnosticSeverity, rule: &str) -> ModuleDirective {
+        ModuleDirective {
+            kind: ModuleDirectiveKind::Diagnostic,
+            name: copy_text(rule),
+            severity: Some(severity),
+        }
+    }
+
+    /// Whether this is an `enable` directive.
+    pub fn is_enable(&self) -> bool {
+        self.kind == ModuleDirectiveKind::Enable
+    }
+
+    /// Whether this is a `requires` directive.
+    pub fn is_requires(&self) -> bool {
+        self.kind == ModuleDirectiveKind::Requires
+    }
+
+    /// Whether this is a `diagnostic` directive.
+    pub fn is_diagnostic(&self) -> bool {
+        self.kind == ModuleDirectiveKind::Diagnostic
+    }
+}
+
+// ===========================================================================
 // Module
 // ===========================================================================
 
@@ -3167,13 +3315,18 @@ impl Block {
 ///
 /// Mirrors naga 31's `Module` for the data model described at the top of this
 /// file: type, constant, override, global-variable, global-expression and
-/// function arenas, plus the entry point list. `SpecialTypes`,
+/// function arenas, plus the module directives and the entry point list.
+/// `SpecialTypes`,
 /// diagnostic-filter arenas and doc comments are omitted.
 ///
 /// Handles stored in this struct index the corresponding arena. The module is
 /// only a container: no handle is validated on insertion.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Module {
+    /// Module directives (`enable`, `requires`, `diagnostic`) in source order.
+    /// They precede every declaration when the module is emitted as WGSL.
+    /// [`Module::new`] starts with no directives.
+    pub directives: Vec<ModuleDirective>,
     /// Types declared in the module.
     pub types: Arena<Type>,
     /// Module-level constants (`const`).
@@ -3195,6 +3348,82 @@ impl Module {
     /// An empty module.
     pub fn new() -> Module {
         Module::default()
+    }
+
+    /// The canonical names of the extensions enabled by `enable` directives,
+    /// in directive order (aliases normalized, duplicates removed).
+    pub fn enabled_extensions(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < self.directives.len() {
+            if self.directives[i].kind == ModuleDirectiveKind::Enable {
+                let name = crate::wgsl_parser::normalize_extension_name(
+                    self.directives[i].name.as_str(),
+                );
+                let mut owned = String::new();
+                owned.push_str(name);
+                if !out.contains(&owned) {
+                    out.push(owned);
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The canonical names of the extensions named by `requires` directives,
+    /// in directive order (aliases normalized, duplicates removed).
+    pub fn required_extensions(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut i = 0;
+        while i < self.directives.len() {
+            if self.directives[i].kind == ModuleDirectiveKind::Requires {
+                let name = crate::wgsl_parser::normalize_extension_name(
+                    self.directives[i].name.as_str(),
+                );
+                let mut owned = String::new();
+                owned.push_str(name);
+                if !out.contains(&owned) {
+                    out.push(owned);
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Whether an `enable` directive enables `name` (aliases accepted).
+    pub fn is_extension_enabled(&self, name: &str) -> bool {
+        let wanted = crate::wgsl_parser::normalize_extension_name(name);
+        let mut i = 0;
+        while i < self.directives.len() {
+            if self.directives[i].kind == ModuleDirectiveKind::Enable
+                && crate::wgsl_parser::normalize_extension_name(
+                    self.directives[i].name.as_str(),
+                ) == wanted
+            {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Whether a `requires` directive names `name` (aliases accepted).
+    pub fn is_extension_required(&self, name: &str) -> bool {
+        let wanted = crate::wgsl_parser::normalize_extension_name(name);
+        let mut i = 0;
+        while i < self.directives.len() {
+            if self.directives[i].kind == ModuleDirectiveKind::Requires
+                && crate::wgsl_parser::normalize_extension_name(
+                    self.directives[i].name.as_str(),
+                ) == wanted
+            {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// Append a type and return its handle.

@@ -13,12 +13,12 @@ anatomy, report JSON schema, wasm ABI, test evidence and screenshots).
 | Path | Role |
 |---|---|
 | `src/lib.rs` | wasm ABI exports: `alloc`, `dealloc`, `compile`, `result_len`, `free_result`, `version_ptr`, `version_len` |
-| `src/report.rs` | Runs `roundtrip_wgsl` / `compile_wgsl` and serializes tokens, AST, semantics, IR, validation, emitted WGSL, errors and the round-trip verdict; also the native plain-text summary |
+| `src/report.rs` | Runs `roundtrip_wgsl` / `compile_wgsl` and serializes tokens, AST (incl. module directives), semantics (directives + enabled/required extensions), IR (directives + arenas), validation, emitted WGSL, errors and the round-trip verdict; also the native plain-text summary |
 | `src/ast.rs` | Walks the real `wgsl_parser` AST into the generic tree the AST tab renders |
 | `src/json.rs` | Tiny hand-written JSON value/writer (no serde) |
 | `src/bin/rattle-report.rs` | Native CLI over the same `report::run_report` / `run_summary` |
-| `tests/presets.rs` | 10 Cargo tests: all 8 page presets (read out of `docs/wgsl-lab.js`), error paths, raw ABI |
-| `tests/browser_check.py` | 195-check headless-Chrome acceptance test + screenshots |
+| `tests/presets.rs` | 12 Cargo tests: all 10 page presets (read out of `docs/wgsl-lab.js`), directives + gating, error paths, raw ABI |
+| `tests/browser_check.py` | 250-check headless-Chrome acceptance test + screenshots |
 | `screenshots/` | Evidence captures written by `browser_check.py` |
 
 ## Build
@@ -34,10 +34,13 @@ The script adds `-A arithmetic_overflow` to `RUSTFLAGS`: on wasm32 `usize` is
 helpers contain a shift that is dead on 32-bit targets, but release rustc still
 lints it. `src/` is not changed.
 
-Current artifact: `docs/rattle_core.wasm`, **883,796 B**, SHA-256
-`97de34da83db5c169c22e13e8d74795b1319751a2982b247ae851a73fee3203b`
-(wgpu-rattle `0.7.1`, wasm32-unknown-unknown, opt-level=z, LTO, strip, no
-custom sections, no imports).
+Current artifact (v0.8.0 module-directives release, built from the final
+`src/` tree `607d13dd…` incl. audit F1 `Capabilities::SUBGROUP`):
+`docs/rattle_core.wasm`, **905,608 B**, SHA-256
+`8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa`
+(wgpu-rattle `0.8.0`, rustc 1.88, wasm32-unknown-unknown, opt-level=z, LTO,
+strip, no custom sections, no imports). `Cargo.toml` / `Cargo.lock` are bumped
+to `rattle-wasm` 0.8.0 + `wgpu-rattle` 0.8.0.
 
 ## Raw exports
 
@@ -69,8 +72,8 @@ const report = JSON.parse(text);
 ## Test
 
 ```sh
-cargo test --manifest-path tools/rattle-wasm/Cargo.toml          # 10 passed
-python3 tools/rattle-wasm/tests/browser_check.py                 # 195 checks passed
+cargo test --manifest-path tools/rattle-wasm/Cargo.toml          # 12 passed
+python3 tools/rattle-wasm/tests/browser_check.py                 # 250 checks passed
 cargo run --manifest-path tools/rattle-wasm/Cargo.toml --bin rattle-report -- shader.wgsl
 cargo run --manifest-path tools/rattle-wasm/Cargo.toml --bin rattle-report -- shader.wgsl --raw
 ```

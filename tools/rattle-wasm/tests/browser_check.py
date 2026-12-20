@@ -93,6 +93,21 @@ EXPECTED = {
         "heading": "Compiled",
         "body": ["@workgroup_size(WORKGROUP", "override COUNT", "workgroupBarrier"],
     },
+    "directives": {
+        "ok": True, "stage": None, "stable": True, "focus": "emit",
+        "stages": "tokens:ok ast:ok semantics:ok ir:ok validation:ok emit:ok roundtrip:ok",
+        "heading": "Compiled",
+        "body": ["enable primitive_index;", "diagnostic(off, derivative_uniformity);",
+                 "@builtin(primitive_index)", "emitted by"],
+    },
+    "directive-gating": {
+        "ok": False, "stage": "semantics", "stable": None, "focus": "semantics",
+        "stages": "tokens:ok ast:ok semantics:error ir:skipped validation:skipped emit:skipped roundtrip:skipped",
+        "heading": "Semantics error",
+        "error": {"line": 4, "column": 7, "kind": "BuiltinRequiresExtension", "n": 1},
+        "body": ["requires the `primitive_index` language extension",
+                 "add `enable primitive_index;`", "line 4, column 7"],
+    },
     "parse-error": {
         "ok": False, "stage": "parse", "stable": None, "focus": "ast",
         "stages": "tokens:ok ast:error semantics:skipped ir:skipped validation:skipped emit:skipped roundtrip:skipped",
@@ -616,7 +631,7 @@ def main() -> int:
         info = snap["wasm"]
         check(info["size"] == len(wasm_bytes), "page fetched the whole wasm", f"{info['size']} vs {len(wasm_bytes)}")
         check(info["sha"] == wasm_sha, "page-computed SHA-256 matches the file on disk", info["sha"])
-        check(info["version"] == "0.7.1", "wasm embeds wgpu-rattle version", info["version"])
+        check(info["version"] == "0.8.0", "wasm embeds wgpu-rattle version", info["version"])
         check(info["bootMs"] < 10000, "wasm boot time is sane", f"{info['bootMs']} ms")
         check(
             {"alloc", "dealloc", "compile", "result_len", "free_result"}.issubset(set(info["exports"])),
@@ -624,12 +639,15 @@ def main() -> int:
             str(info["exports"]),
         )
         raw_now = console.eval("window.__lab.getRaw()")
-        check(snap["rawLen"] > 50000 and raw_now.startswith('{\n  "version": "0.7.1"') and json.loads(raw_now)["ok"] is True,
+        check(snap["rawLen"] > 50000 and raw_now.startswith('{\n  "version": "0.8.0"') and json.loads(raw_now)["ok"] is True,
               "raw JSON report is available and is the wasm report")
         check(console.eval("document.getElementById('wasm-pill-text').textContent").startswith("WASM ready"),
               "header shows the WASM-ready status")
         check(console.eval("document.getElementById('wasm-pill').classList.contains('is-ready')"),
               "wasm status pill is in the ready state")
+        check(console.eval("document.querySelectorAll('.preset').length") == 10,
+              "preset bar has 10 presets (8 v0.7.1 + 2 directive presets)")
+        check(console.eval("window.__lab.presets.length") == 10, "window.__lab exposes 10 presets")
 
         # --- network: nothing external -------------------------------------
         requests = set()
@@ -684,9 +702,44 @@ def main() -> int:
             check(console.eval("window.__lab.getSource().length") > 100, f"{label}: editor populated")
             check(snap["dirty"] is False, f"{label}: preset state is not dirty")
 
-            if preset_id in ("particles", "parse-error", "semantic-error", "validate-error", "roundtrip-drift"):
+            if preset_id in ("particles", "directives", "directive-gating", "parse-error", "semantic-error", "validate-error", "roundtrip-drift"):
                 rect = json.loads(console.eval(lab_rect_js()))
                 console.screenshot(shots / f"lab-{preset_id}.png", width=VIEWPORT_W, height=rect["h"], y=rect["y"])
+
+        # --- directive artifacts (v0.8.0) -----------------------------------
+        print("== directives (v0.8.0) ==")
+        console.click('.preset[data-preset="directives"]')
+        wait_preset("directives")
+        for stage, needles in {
+            "ast": ["Enable", "Diagnostic", "primitive_index", "derivative_uniformity", "severity off"],
+            "semantics": ["Module directives", "extension enabled", "global diagnostic filter",
+                          "enabled", "primitive_index"],
+            "ir": ["Module directives", "directive", "primitive_index", "derivative_uniformity"],
+            "validation": ["Module directives", "enabled:", "primitive_index"],
+        }.items():
+            console.click(f'#stage-rail [data-stage="{stage}"]')
+            console.pump(0.08)
+            info = json.loads(console.eval(
+                "JSON.stringify({stage: window.__lab.getStage(),"
+                " text: document.getElementById('stage-title').textContent + ' ' + document.getElementById('stage-body').textContent})"
+            ))
+            check(info["stage"] == stage, f"directives: stage tab '{stage}' selects the stage", info["stage"])
+            for needle in needles:
+                check(needle.lower() in info["text"].lower(),
+                      f"directives stage '{stage}' contains {needle!r}")
+            rect = json.loads(console.eval(lab_rect_js()))
+            console.screenshot(shots / f"stage-directives-{stage}.png", width=VIEWPORT_W, height=rect["h"], y=rect["y"])
+
+        console.click('.preset[data-preset="directive-gating"]')
+        wait_preset("directive-gating")
+        gate_text = console.eval(
+            "document.getElementById('verdict-card').textContent + ' ' + document.getElementById('stage-body').textContent"
+        )
+        check("BuiltinRequiresExtension" in gate_text, "directive-gating verdict names BuiltinRequiresExtension")
+        check("enable primitive_index;" in gate_text, "directive-gating message suggests the enable directive")
+        check("line 4, column 7" in gate_text, "directive-gating reports line 4, column 7")
+        check(console.eval("document.querySelectorAll('#stage-rail .is-error').length") == 1,
+              "directive-gating marks exactly one stage as error")
 
         # --- every stage tab for the default compiled preset ----------------
         print("== stage tabs (particles) ==")
@@ -829,7 +882,7 @@ def main() -> int:
         console.eval("document.getElementById('raw-drawer').open = true")
         console.pump(0.15)
         raw_text = console.eval("document.getElementById('raw-json').textContent")
-        check(raw_text.startswith('{\n  "version": "0.7.1"'), "raw report drawer shows the pretty wasm JSON")
+        check(raw_text.startswith('{\n  "version": "0.8.0"'), "raw report drawer shows the pretty wasm JSON")
         check(json.loads(raw_text)["ok"] is True, "raw report JSON is valid")
 
         # copy button + toast
@@ -856,7 +909,7 @@ def main() -> int:
         check(mobile["w"] == 390, "mobile viewport applied")
         check(mobile["scrollW"] <= mobile["w"] and mobile["bodyW"] <= mobile["w"],
               "mobile layout has no horizontal page overflow", str(mobile))
-        check(mobile["presets"] == 8 and mobile["heading"] == "Compiled", "mobile page boots and compiles")
+        check(mobile["presets"] == 10 and mobile["heading"] == "Compiled", "mobile page boots and compiles")
         check(console.console_problems() == [], "no console errors on mobile load", str(console.console_problems()))
         console.screenshot(shots / "mobile-full.png", full_page=True)
         console.send("Emulation.clearDeviceMetricsOverride")

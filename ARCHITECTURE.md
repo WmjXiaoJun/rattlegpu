@@ -299,6 +299,12 @@ binding size.
   interactive validation labs in `docs/labs.js` (texture view, vertex layout,
   render pipeline) alongside the existing Validation Lab and four-scene
   Render Lab. Core `src/` and the Rattle proof are unchanged from v0.7.0.
+* **WGSL module directives (v0.8.0)**: `enable` / `requires` / `diagnostic`
+  directives are parsed, validated and carried through the Naga-style IR and
+  WGSL emitter; extension-only built-ins (`primitive_index`, `clip_distances`,
+  `linear_indexing`, `subgroups`) require their enabling directive in both
+  semantics and interface validation. Scalar `f16`/`f64`/`i64` extension
+  gating remains intentionally unenforced in this subset.
 * **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/scene.js`): a
   16-scenario Rust CLI, an offline browser Validation Lab, and a live
   WebGPU→WebGL2→Canvas2D Render Lab drawing a 3D crystal.

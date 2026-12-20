@@ -40,3 +40,7 @@ Earlier provisional `v1.x` labels were withdrawn and renumbered to `v0.1.0`–`v
   real WebAssembly build of the Rust pipeline, plus new interactive
   Validation Labs (texture view, vertex layout, render pipeline). Core `src/`
   and the v0.7.0 Rattle proof are unchanged.
+* `v0.8.0` — WGSL module directives (`enable`, `requires`, `diagnostic`) and
+  extension-gated built-ins (`primitive_index`, `clip_distances`,
+  `linear_indexing`, `subgroups`) end-to-end; directives carried in the IR and
+  re-emitted; new functional language surface.

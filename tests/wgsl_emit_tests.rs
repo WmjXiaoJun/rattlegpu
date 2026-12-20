@@ -703,6 +703,10 @@ fn statement_shape(block: &Block, out: &mut String) {
 }
 
 fn assert_same_structure(first: &Module, second: &Module) {
+    assert_eq!(
+        first.directives, second.directives,
+        "module directives must survive the round trip"
+    );
     // Entry points and helper functions: names, signatures, body shapes.
     assert_eq!(
         first.entry_points.len(),
@@ -1901,4 +1905,118 @@ fn main(@builtin(local_invocation_index) i: u32) {
     assert!(wgsl.contains("case 0i:"), "{}", wgsl);
     assert!(wgsl.contains("default:"), "{}", wgsl);
     assert!(wgsl.contains("break;"), "{}", wgsl);
+}
+
+// ---------------------------------------------------------------------------
+// Module directives (v0.8.0)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn module_directives_are_emitted_before_declarations_in_order() {
+    let source = "enable primitive_index, f16;\nrequires packed_4x8_integer_dot_product;\ndiagnostic(off, derivative_uniformity);\n@fragment fn fs(@builtin(primitive_index) i: u32) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }";
+    let (module, wgsl) = emit_ok(source);
+    assert_eq!(module.directives.len(), 4);
+    let expected_prefix = "enable primitive_index;\nenable f16;\nrequires packed_4x8_integer_dot_product;\ndiagnostic(off, derivative_uniformity);\n";
+    assert!(
+        wgsl.starts_with(expected_prefix),
+        "directives must precede every declaration, in order; got:\n{wgsl}"
+    );
+    assert!(wgsl.contains("@fragment fn fs("));
+
+    // Re-emitting is textually stable (the flattened list stays flattened),
+    // and the directive list is preserved structurally.
+    let stable = roundtrip_stable(source);
+    assert_eq!(stable, wgsl);
+    assert_eq!(stable.matches("enable ").count(), 2);
+}
+
+#[test]
+fn directive_aliases_and_namespaced_rules_roundtrip() {
+    let source = "enable primitive-index;\nenable dual-source-blending;\nrequires unrestricted-pointer-parameters;\ndiagnostic(warning, my_ns.my_rule);\n@fragment fn fs(@builtin(primitive_index) i: u32) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }";
+    let wgsl = roundtrip_stable(source);
+    // The spelling as written is preserved (aliases are not canonicalized on
+    // emission), and the directives stay in source order.
+    assert!(
+        wgsl.starts_with(
+            "enable primitive-index;\nenable dual-source-blending;\nrequires unrestricted-pointer-parameters;\ndiagnostic(warning, my_ns.my_rule);\n"
+        ),
+        "got:\n{wgsl}"
+    );
+}
+
+#[test]
+fn clip_distances_and_subgroup_directives_roundtrip() {
+    let clip = "enable clip_distances;\nstruct VsOut {\n    @builtin(position) position: vec4<f32>,\n    @builtin(clip_distances) clip: array<f32, 4>,\n}\n@vertex fn vs() -> VsOut { var out: VsOut; return out; }";
+    let wgsl = roundtrip_stable(clip);
+    assert!(wgsl.starts_with("enable clip_distances;\n"));
+    assert!(wgsl.contains("@builtin(clip_distances) clip: array<f32, 4>"));
+
+    let subgroups = "enable subgroups;\n@compute @workgroup_size(1) fn cs(@builtin(subgroup_invocation_id) i: u32, @builtin(subgroup_size) s: u32, @builtin(subgroup_id) g: u32, @builtin(num_subgroups) n: u32) {}";
+    let wgsl = roundtrip_stable(subgroups);
+    assert!(wgsl.starts_with("enable subgroups;\n"));
+    for builtin in [
+        "@builtin(subgroup_invocation_id)",
+        "@builtin(subgroup_size)",
+        "@builtin(subgroup_id)",
+        "@builtin(num_subgroups)",
+    ] {
+        assert!(wgsl.contains(builtin), "missing {builtin} in:\n{wgsl}");
+    }
+}
+
+#[test]
+fn invalid_ir_directives_are_rejected_before_emission() {
+    let mut module = Module::new();
+    module.directives.push(wgpu_rattle::naga_ir::ModuleDirective::enable("bogus"));
+    empty_compute(&mut module, "main");
+    let error = validate_module(&module, &ValidationOptions::default())
+        .expect_err("unknown extension directive must fail validation");
+    assert_eq!(
+        error.kind,
+        wgpu_rattle::naga_validate::ValidationErrorKind::UnknownExtension
+    );
+    assert_eq!(error.context.directive_index, Some(0));
+    let emit_error = emit_module(&module).expect_err("invalid IR cannot be emitted");
+    assert_eq!(emit_error.kind, EmitErrorKind::InvalidIr);
+
+    // Duplicate enable directives.
+    let mut module = Module::new();
+    module.directives.push(wgpu_rattle::naga_ir::ModuleDirective::enable("f16"));
+    module.directives.push(wgpu_rattle::naga_ir::ModuleDirective::enable("f16"));
+    empty_compute(&mut module, "main");
+    let error = validate_module(&module, &ValidationOptions::default())
+        .expect_err("duplicate enable directive must fail validation");
+    assert_eq!(
+        error.kind,
+        wgpu_rattle::naga_validate::ValidationErrorKind::DuplicateExtension
+    );
+    assert_eq!(error.context.directive_index, Some(1));
+
+    // Enabled and required conflict.
+    let mut module = Module::new();
+    module.directives.push(wgpu_rattle::naga_ir::ModuleDirective::enable("f16"));
+    module.directives.push(wgpu_rattle::naga_ir::ModuleDirective::requires("shader-f16"));
+    empty_compute(&mut module, "main");
+    let error = validate_module(&module, &ValidationOptions::default())
+        .expect_err("enable+requires conflict must fail validation");
+    assert_eq!(
+        error.kind,
+        wgpu_rattle::naga_validate::ValidationErrorKind::ConflictingExtension
+    );
+    assert_eq!(error.context.directive_index, Some(1));
+
+    // A diagnostic directive without a severity or with an unknown rule.
+    let mut module = Module::new();
+    module.directives.push(wgpu_rattle::naga_ir::ModuleDirective {
+        kind: wgpu_rattle::naga_ir::ModuleDirectiveKind::Diagnostic,
+        name: "derivative_uniformity".to_string(),
+        severity: None,
+    });
+    empty_compute(&mut module, "main");
+    let error = validate_module(&module, &ValidationOptions::default())
+        .expect_err("diagnostic without severity must fail validation");
+    assert_eq!(
+        error.kind,
+        wgpu_rattle::naga_validate::ValidationErrorKind::InvalidDirective
+    );
 }

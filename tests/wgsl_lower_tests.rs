@@ -3091,3 +3091,132 @@ fn main(@builtin(local_invocation_index) li: u32) {
         vec![SwitchValue::U32(3), SwitchValue::Default]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Module directives (v0.8.0)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn module_directives_are_copied_to_the_ir() {
+    let source = r#"
+enable primitive_index, f16;
+requires packed_4x8_integer_dot_product;
+diagnostic(off, derivative_uniformity);
+@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+"#;
+    let module = lower_ok(source);
+    assert_eq!(module.directives.len(), 4);
+    assert_eq!(
+        module.directives[0],
+        wgpu_rattle::naga_ir::ModuleDirective::enable("primitive_index")
+    );
+    assert_eq!(
+        module.directives[1],
+        wgpu_rattle::naga_ir::ModuleDirective::enable("f16")
+    );
+    assert_eq!(
+        module.directives[2],
+        wgpu_rattle::naga_ir::ModuleDirective::requires("packed_4x8_integer_dot_product")
+    );
+    assert_eq!(
+        module.directives[3],
+        wgpu_rattle::naga_ir::ModuleDirective::diagnostic(
+            wgpu_rattle::naga_ir::DiagnosticSeverity::Off,
+            "derivative_uniformity"
+        )
+    );
+    assert_eq!(
+        module.enabled_extensions(),
+        vec!["primitive_index".to_string(), "f16".to_string()]
+    );
+    assert_eq!(
+        module.required_extensions(),
+        vec!["packed_4x8_integer_dot_product".to_string()]
+    );
+    assert!(module.is_extension_enabled("primitive_index"));
+    assert!(module.is_extension_enabled("f16"));
+    assert!(!module.is_extension_enabled("subgroups"));
+    assert!(!module.is_extension_required("f16"));
+    assert!(module.is_extension_required("packed_4x8_integer_dot_product"));
+    validate_ok(&module);
+
+    // The lowered primitive_index builtin uses the matching IR builtin.
+    let fs = ep(&module, "fs", ShaderStage::Fragment);
+    assert_eq!(
+        fs.function.arguments[0].binding,
+        Some(Binding::BuiltIn(BuiltIn::PrimitiveIndex))
+    );
+}
+
+#[test]
+fn module_directives_preserve_spelling_and_aliases() {
+    let source = r#"
+enable primitive-index, dual-source-blending;
+requires unrestricted-pointer-parameters;
+diagnostic(warning, my_ns.my_rule);
+@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+"#;
+    let module = lower_ok(source);
+    // Spelling is preserved in the IR for round-trip emission.
+    assert_eq!(module.directives[0].name, "primitive-index");
+    assert_eq!(module.directives[1].name, "dual-source-blending");
+    assert_eq!(module.directives[2].name, "unrestricted-pointer-parameters");
+    assert_eq!(module.directives[3].name, "my_ns.my_rule");
+    // Set queries are alias-normalized.
+    assert_eq!(
+        module.enabled_extensions(),
+        vec![
+            "primitive_index".to_string(),
+            "dual_source_blending".to_string()
+        ]
+    );
+    assert_eq!(
+        module.required_extensions(),
+        vec!["unrestricted_pointer_parameters".to_string()]
+    );
+    assert!(module.is_extension_enabled("primitive_index"));
+    validate_ok(&module);
+}
+
+#[test]
+fn linear_indexing_and_subgroup_builtins_lower_to_ir_builtins() {
+    let linear = lower_ok(
+        "enable linear_indexing;\n@compute @workgroup_size(1) fn cs(@builtin(global_invocation_index) gi: u32, @builtin(workgroup_index) wi: u32) {}",
+    );
+    validate_ok(&linear);
+    let cs = ep(&linear, "cs", ShaderStage::Compute);
+    assert_eq!(
+        cs.function.arguments[0].binding,
+        Some(Binding::BuiltIn(BuiltIn::GlobalInvocationIndex))
+    );
+    assert_eq!(
+        cs.function.arguments[1].binding,
+        Some(Binding::BuiltIn(BuiltIn::WorkgroupIndex))
+    );
+
+    let subgroups = lower_ok(
+        "enable subgroups;\n@compute @workgroup_size(1) fn cs(@builtin(subgroup_invocation_id) i: u32, @builtin(subgroup_size) s: u32, @builtin(subgroup_id) g: u32, @builtin(num_subgroups) n: u32) {}",
+    );
+    validate_ok(&subgroups);
+    let cs = ep(&subgroups, "cs", ShaderStage::Compute);
+    assert_eq!(
+        cs.function.arguments[0].binding,
+        Some(Binding::BuiltIn(BuiltIn::SubgroupInvocationId))
+    );
+    assert_eq!(
+        cs.function.arguments[1].binding,
+        Some(Binding::BuiltIn(BuiltIn::SubgroupSize))
+    );
+    assert_eq!(
+        cs.function.arguments[2].binding,
+        Some(Binding::BuiltIn(BuiltIn::SubgroupId))
+    );
+    assert_eq!(
+        cs.function.arguments[3].binding,
+        Some(Binding::BuiltIn(BuiltIn::NumSubgroups))
+    );
+}

@@ -20,8 +20,8 @@
 //!   used, and the validator only allocates in proportion to the input arenas.
 //! * [`ValidationOptions`] bundles a [`ValidationFlags`] bitmask, a
 //!   [`Capabilities`] mask (extension features such as `f16`, 64-bit integers,
-//!   ray queries, binding arrays, ...), the maximum accepted type size and the
-//!   workgroup-size limits. [`ValidationOptions::default()`] validates all
+//!   ray queries, binding arrays, subgroups, ...), the maximum accepted type
+//!   size and the workgroup-size limits. [`ValidationOptions::default()`] validates all
 //!   rules and enables every capability that the IR can represent, so a module
 //!   that only uses the IR's own vocabulary is not rejected for a missing
 //!   capability unless the caller asks for a narrower mask.
@@ -35,28 +35,32 @@
 //! The validator walks the module in a fixed order; the first error wins.
 //! This order is part of the API contract and is exercised by the tests.
 //!
-//! 1. **Types** in `module.types`, depth-first: a type is validated before its
+//! 1. **Module directives** in `module.directives` order: known extension
+//!    names, duplicate `enable`/`requires` entries, an extension both enabled
+//!    and required, and diagnostic rule names. This runs first, so a bad
+//!    directive is reported before any type/expression error.
+//! 2. **Types** in `module.types`, depth-first: a type is validated before its
 //!    users, so a forward reference to an invalid type reports the dependency
 //!    first, with `context.type_handle` pointing at the invalid type. A
 //!    by-value type cycle reports [`ValidationErrorKind::CyclicType`].
-//! 2. **Global expressions** in `module.global_expressions` arena order. For
+//! 3. **Global expressions** in `module.global_expressions` arena order. For
 //!    each expression: handles are checked first (out-of-range handle, then
 //!    "operand index must be smaller than the user"), then typing, then the
 //!    expression is classified as a constant or override expression.
-//! 3. **Initializer cycles**: constant/override initializer dependency cycles
+//! 4. **Initializer cycles**: constant/override initializer dependency cycles
 //!    report [`ValidationErrorKind::CyclicInitializer`].
-//! 4. **Constants** in `module.constants` arena order.
-//! 5. **Overrides** in `module.overrides` arena order.
-//! 6. **Global variables** in `module.global_variables` arena order.
-//! 7. **Module functions**: first *all* signatures are validated in arena order
+//! 5. **Constants** in `module.constants` arena order.
+//! 6. **Overrides** in `module.overrides` arena order.
+//! 7. **Global variables** in `module.global_variables` arena order.
+//! 8. **Module functions**: first *all* signatures are validated in arena order
 //!    (arguments, result, local-variable types), then all bodies in arena
 //!    order (expressions, local-variable initializers, named expressions,
 //!    statements). This two-phase order lets a body call a function declared
 //!    later while still guaranteeing that the callee's signature is valid.
-//! 8. **Call graph**: recursion is rejected before entry points are visited;
+//! 9. **Call graph**: recursion is rejected before entry points are visited;
 //!    stage requirements and transitive global uses are propagated over the
 //!    (acyclic) call graph.
-//! 9. **Entry points** in `module.entry_points` order: unique `(name, stage)`;
+//! 10. **Entry points** in `module.entry_points` order: unique `(name, stage)`;
 //!    workgroup-size rules and override shapes; signature; IO bindings and
 //!    built-ins; body; stage restrictions; resource-binding collisions.
 //!
@@ -72,6 +76,13 @@
 //!
 //! # What is checked
 //!
+//! * **Module directives**: `enable` / `requires` names must be known
+//!   extensions (aliases accepted); duplicates and an extension appearing in
+//!   both directives are rejected; `diagnostic` directives must have a
+//!   severity and a standard or namespaced rule name. Directive validation
+//!   does not enable capabilities and does not require an `enable` directive
+//!   for extension built-ins (the WGSL semantic and interface layers enforce
+//!   that); a directive's diagnostic filtering has no effect on IR validation.
 //! * **Type arena**: every handle in a type definition; scalar kinds and
 //!   widths (bool `1`, integer/float `2`/`4`/`8`, abstract kinds rejected,
 //!   extension widths gated by capabilities); matrix components must be
@@ -114,7 +125,12 @@
 //! * **Entry points**: non-empty unique `(name, stage)` names, stage rules
 //!   for `workgroup_size` and `workgroup_size_overrides`, entry-point IO
 //!   bindings (direct or through struct members), built-in availability,
-//!   types and uniqueness, location collisions, interpolation rules and
+//!   types and uniqueness, capability gates for extension built-ins
+//!   (`primitive_index` -> `PRIMITIVE_INDEX`, `clip_distances` ->
+//!   `CLIP_DISTANCES`, `cull_distance` -> `CULL_DISTANCE`, `sample_index` ->
+//!   `MULTISAMPLED_SHADING`, `global_invocation_index` / `workgroup_index` ->
+//!   `LINEAR_INDEXING`, the four subgroup built-ins -> `SUBGROUP`), location
+//!   collisions, interpolation rules and
 //!   `@interpolate`/`@sampling` combinations, `@blend_src`, vertex
 //!   `@builtin(position)` output, no compute result value, stage
 //!   restrictions (`kill`, derivatives, implicit-LOD samples, barriers and
@@ -270,9 +286,10 @@ use crate::naga_ir::{
     BuiltIn, Constant, ConstantHandle, EntryPoint, Expression, ExpressionHandle, Function,
     FunctionHandle, GlobalVariable, GlobalVariableHandle, ImageClass, ImageDimension, ImageQuery,
     Interpolation, Literal, LocalVariable, LocalVariableHandle, MathFunction, MemoryDecorations,
-    Module, Override, OverrideHandle, RelationalFunction, ResourceBinding, SampleLevel, Sampling,
-    Scalar, ScalarKind, ShaderStage, Statement, StorageAccess, StorageFormat, SwitchValue,
-    SwizzleComponent, TypeHandle, TypeInner, UnaryOperator, VectorSize,
+    Module, ModuleDirectiveKind, Override, OverrideHandle, RelationalFunction,
+    ResourceBinding, SampleLevel, Sampling, Scalar, ScalarKind, ShaderStage, Statement,
+    StorageAccess, StorageFormat, SwitchValue, SwizzleComponent, TypeHandle, TypeInner,
+    UnaryOperator, VectorSize,
 };
 
 // ===========================================================================
@@ -347,7 +364,12 @@ impl Default for ValidationFlags {
 /// [`ValidationOptions::default()`] enables all of them (so default validation
 /// accepts every type the IR can express); pass a narrower mask (for example
 /// [`Capabilities::NONE`] and then union the features your device supports) to
-/// enforce capability gates.
+/// enforce capability gates. Capability gates cover extension types/literals
+/// (`FLOAT16`, `FLOAT64`, `INT16`, `INT64`), images (`CUBE_ARRAY_TEXTURES`,
+/// `TEXTURE_EXTERNAL`, ...), memory decorations, interpolation
+/// (`PER_VERTEX`), `@blend_src` (`DUAL_SOURCE_BLENDING`) and the
+/// extension-gated built-ins: `PRIMITIVE_INDEX`, `CLIP_DISTANCES`,
+/// `CULL_DISTANCE`, `MULTISAMPLED_SHADING`, `LINEAR_INDEXING` and `SUBGROUP`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Capabilities(pub u64);
 
@@ -391,9 +413,15 @@ impl Capabilities {
     pub const MEMORY_DECORATION_VOLATILE: Capabilities = Capabilities(1 << 16);
     /// `@interpolate(per_vertex)`.
     pub const PER_VERTEX: Capabilities = Capabilities(1 << 17);
+    /// `@builtin(global_invocation_index)` / `@builtin(workgroup_index)`
+    /// (`linear_indexing`).
+    pub const LINEAR_INDEXING: Capabilities = Capabilities(1 << 18);
+    /// The subgroup built-ins `subgroup_size`, `subgroup_invocation_id`,
+    /// `subgroup_id` and `num_subgroups` (`subgroups`).
+    pub const SUBGROUP: Capabilities = Capabilities(1 << 19);
 
     /// Every capability bit understood by this validator.
-    pub const ALL: Capabilities = Capabilities(0x3_ffff);
+    pub const ALL: Capabilities = Capabilities(0xf_ffff);
 
     /// Every capability bit understood by this validator (same as
     /// [`Capabilities::ALL`]).
@@ -757,6 +785,19 @@ pub enum ValidationErrorKind {
     /// A handle (or function-argument index) is out of range of its arena.
     InvalidHandle,
 
+    // -- module directives -------------------------------------------------
+    /// An `enable` / `requires` module directive names an unknown extension.
+    UnknownExtension,
+    /// The same extension is enabled (or required) by more than one module
+    /// directive.
+    DuplicateExtension,
+    /// An extension is both enabled and required by module directives.
+    ConflictingExtension,
+    /// A module directive is malformed: a `diagnostic` directive has no
+    /// severity, a diagnostic rule name is invalid, or an `enable` /
+    /// `requires` directive carries a diagnostic severity.
+    InvalidDirective,
+
     // -- types ------------------------------------------------------------
     /// An abstract numeric scalar (`AbstractInt`/`AbstractFloat`) appears in
     /// a validated module.
@@ -1086,6 +1127,9 @@ pub enum ValidationErrorKind {
 /// statement of the top-level body.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ValidationContext {
+    /// The module directive being validated (index into
+    /// [`Module::directives`]).
+    pub directive_index: Option<u32>,
     /// The type being validated (or the offending type handle).
     pub type_handle: Option<u32>,
     /// The constant being validated.
@@ -1120,6 +1164,12 @@ impl ValidationContext {
     /// An empty context.
     pub fn new() -> ValidationContext {
         ValidationContext::default()
+    }
+
+    /// Set `directive_index`.
+    pub fn with_directive_index(mut self, index: u32) -> ValidationContext {
+        self.directive_index = Some(index);
+        self
     }
 
     /// Set `type_handle`.
@@ -1519,6 +1569,12 @@ fn capability_name(cap: Capabilities) -> &'static str {
     }
     if cap == Capabilities::PER_VERTEX {
         return "PER_VERTEX";
+    }
+    if cap == Capabilities::LINEAR_INDEXING {
+        return "LINEAR_INDEXING";
+    }
+    if cap == Capabilities::SUBGROUP {
+        return "SUBGROUP";
     }
     "an extension capability"
 }
@@ -5801,8 +5857,17 @@ impl EntryPointInfo {
 /// Every `Vec` is in the same order as the corresponding IR arena (or the
 /// corresponding nested arena), so `expression_types[handle.index()]` is the
 /// resolved type of that expression.
+/// The exception is [`ModuleInfo::enabled_extensions`] /
+/// [`ModuleInfo::required_extensions`], which follow `Module::directives`
+/// order and hold canonical extension names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleInfo {
+    /// Canonical names of the extensions enabled by `enable` directives, in
+    /// directive order (aliases normalized, duplicates already rejected).
+    pub enabled_extensions: Vec<String>,
+    /// Canonical names of the extensions named by `requires` directives, in
+    /// directive order (aliases normalized, duplicates already rejected).
+    pub required_extensions: Vec<String>,
     /// Classification flags per type, in `Module::types` order.
     pub type_flags: Vec<TypeFlags>,
     /// Natural alignment/size per type, in `Module::types` order.
@@ -8116,6 +8181,9 @@ fn builtin_allowed(stage: ShaderStage, output: bool, builtin: BuiltIn) -> bool {
         | BuiltIn::LocalInvocationIndex
         | BuiltIn::WorkGroupId
         | BuiltIn::NumWorkGroups => stage == ShaderStage::Compute && !output,
+        BuiltIn::GlobalInvocationIndex | BuiltIn::WorkgroupIndex => {
+            stage == ShaderStage::Compute && !output
+        }
         BuiltIn::SubgroupSize | BuiltIn::SubgroupInvocationId => {
             (stage == ShaderStage::Compute || stage == ShaderStage::Fragment) && !output
         }
@@ -8131,6 +8199,13 @@ fn builtin_capability(builtin: BuiltIn) -> Option<Capabilities> {
         BuiltIn::ClipDistances => Some(Capabilities::CLIP_DISTANCES),
         BuiltIn::CullDistance => Some(Capabilities::CULL_DISTANCE),
         BuiltIn::SampleIndex => Some(Capabilities::MULTISAMPLED_SHADING),
+        BuiltIn::GlobalInvocationIndex | BuiltIn::WorkgroupIndex => {
+            Some(Capabilities::LINEAR_INDEXING)
+        }
+        BuiltIn::SubgroupSize
+        | BuiltIn::SubgroupInvocationId
+        | BuiltIn::SubgroupId
+        | BuiltIn::NumSubgroups => Some(Capabilities::SUBGROUP),
         _ => None,
     }
 }
@@ -8168,6 +8243,8 @@ fn builtin_type_matches(module: &Module, ty: TypeHandle, builtin: BuiltIn) -> bo
         | BuiltIn::SampleIndex
         | BuiltIn::SampleMask
         | BuiltIn::LocalInvocationIndex
+        | BuiltIn::GlobalInvocationIndex
+        | BuiltIn::WorkgroupIndex
         | BuiltIn::SubgroupSize
         | BuiltIn::SubgroupInvocationId
         | BuiltIn::SubgroupId
@@ -8968,6 +9045,139 @@ fn validate_entry_points(
 // Entry point: validate_module
 // ===========================================================================
 
+/// Validate the module's `enable` / `requires` / `diagnostic` directives.
+///
+/// Rules, in `Module::directives` order:
+///
+/// * `enable` / `requires` must name a known extension (aliases accepted and
+///   normalized; see [`crate::wgsl_parser::canonical_extension_name`]);
+/// * the same extension may not be enabled twice or required twice
+///   ([`ValidationErrorKind::DuplicateExtension`]);
+/// * an extension may not be both enabled and required
+///   ([`ValidationErrorKind::ConflictingExtension`]);
+/// * a `diagnostic` directive needs a severity and a valid rule name (a
+///   standard rule or a namespaced `namespace.rule` name).
+///
+/// Directive validation does not require the capability for an extension to
+/// be enabled: capabilities are a separate, validator-wide mask. It also does
+/// not require a module using `primitive_index` / `clip_distances` /
+/// `linear_indexing` / `subgroups` built-ins to carry the matching `enable`
+/// directive; that WGSL front-end rule belongs to [`crate::wgsl_semantics`]
+/// and [`crate::wgsl_interface`].
+fn validate_module_directives(module: &Module) -> Result<(), ValidationError> {
+    let mut enabled: Vec<&'static str> = Vec::new();
+    let mut required: Vec<&'static str> = Vec::new();
+    let mut i = 0;
+    while i < module.directives.len() {
+        let directive = &module.directives[i];
+        let context = ValidationContext::new().with_directive_index(i as u32);
+        match directive.kind {
+            ModuleDirectiveKind::Enable | ModuleDirectiveKind::Requires => {
+                if directive.severity.is_some() {
+                    let mut message = String::new();
+                    message.push_str("a `");
+                    message.push_str(directive.kind.as_str());
+                    message.push_str("` directive cannot carry a diagnostic severity");
+                    return Err(ValidationError::new(
+                        ValidationErrorKind::InvalidDirective,
+                        message.as_str(),
+                        context,
+                    ));
+                }
+                let canonical = match crate::wgsl_parser::canonical_extension_name(
+                    directive.name.as_str(),
+                ) {
+                    Some(value) => value,
+                    None => {
+                        let mut message = String::new();
+                        message.push_str("unknown extension `");
+                        message.push_str(directive.name.as_str());
+                        message.push_str("` in `");
+                        message.push_str(directive.kind.as_str());
+                        message.push_str("` directive");
+                        return Err(ValidationError::new(
+                            ValidationErrorKind::UnknownExtension,
+                            message.as_str(),
+                            context,
+                        ));
+                    }
+                };
+                if directive.kind == ModuleDirectiveKind::Enable {
+                    if enabled.contains(&canonical) {
+                        let mut message = String::new();
+                        message.push_str("extension `");
+                        message.push_str(canonical);
+                        message.push_str("` is enabled by more than one directive");
+                        return Err(ValidationError::new(
+                            ValidationErrorKind::DuplicateExtension,
+                            message.as_str(),
+                            context,
+                        ));
+                    }
+                    if required.contains(&canonical) {
+                        let mut message = String::new();
+                        message.push_str("extension `");
+                        message.push_str(canonical);
+                        message.push_str("` is both enabled and required");
+                        return Err(ValidationError::new(
+                            ValidationErrorKind::ConflictingExtension,
+                            message.as_str(),
+                            context,
+                        ));
+                    }
+                    enabled.push(canonical);
+                } else {
+                    if required.contains(&canonical) {
+                        let mut message = String::new();
+                        message.push_str("extension `");
+                        message.push_str(canonical);
+                        message.push_str("` is required by more than one directive");
+                        return Err(ValidationError::new(
+                            ValidationErrorKind::DuplicateExtension,
+                            message.as_str(),
+                            context,
+                        ));
+                    }
+                    if enabled.contains(&canonical) {
+                        let mut message = String::new();
+                        message.push_str("extension `");
+                        message.push_str(canonical);
+                        message.push_str("` is both enabled and required");
+                        return Err(ValidationError::new(
+                            ValidationErrorKind::ConflictingExtension,
+                            message.as_str(),
+                            context,
+                        ));
+                    }
+                    required.push(canonical);
+                }
+            }
+            ModuleDirectiveKind::Diagnostic => {
+                if directive.severity.is_none() {
+                    return Err(ValidationError::new(
+                        ValidationErrorKind::InvalidDirective,
+                        "a `diagnostic` directive requires a severity",
+                        context,
+                    ));
+                }
+                if !crate::wgsl_parser::is_valid_diagnostic_rule(directive.name.as_str()) {
+                    let mut message = String::new();
+                    message.push_str("unknown diagnostic rule `");
+                    message.push_str(directive.name.as_str());
+                    message.push('`');
+                    return Err(ValidationError::new(
+                        ValidationErrorKind::InvalidDirective,
+                        message.as_str(),
+                        context,
+                    ));
+                }
+            }
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 /// Validate `module` and return resolved information about it.
 ///
 /// See the module-level documentation for the validation order, the rules
@@ -8978,6 +9188,7 @@ pub fn validate_module(
     module: &Module,
     options: &ValidationOptions,
 ) -> Result<ModuleInfo, ValidationError> {
+    validate_module_directives(module)?;
     let type_infos = validate_type_arena(module, options)?;
     let (global_types, global_kinds) =
         validate_global_expressions(module, options, &type_infos)?;
@@ -9070,6 +9281,8 @@ pub fn validate_module(
         i += 1;
     }
     Ok(ModuleInfo {
+        enabled_extensions: module.enabled_extensions(),
+        required_extensions: module.required_extensions(),
         type_flags,
         type_layouts,
         global_expression_types: global_types,

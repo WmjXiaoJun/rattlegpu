@@ -267,6 +267,7 @@ fn fs_main(in: FragmentInput) -> @location(0) vec4<f32> {
 #[test]
 fn valid_direct_io_with_builtins_and_invariant_position() {
     let source = r#"
+enable primitive_index;
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) @invariant vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 1.0);
@@ -1326,6 +1327,22 @@ struct In { @builtin(front_facing) flag: bool }
 
 #[test]
 fn extension_and_unknown_builtin_names() {
+    // `primitive_index` is gated by `enable primitive_index;` (phase-5 audit
+    // F3): without the directive it is rejected like the other extension
+    // built-ins.
+    let error = validate_err(
+        "@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }",
+    );
+    assert_kind(
+        &error,
+        InterfaceErrorKind::BuiltinRequiresExtension {
+            builtin: Builtin::PrimitiveIndex,
+            extension: "primitive_index",
+        },
+    );
+    assert_message_contains(&error, "primitive_index");
+    assert_message_contains(&error, "enable primitive_index;");
+
     let error = validate_err(
         "@vertex fn vs(@builtin(clip_distances) c: array<f32, 8>) -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }",
     );
@@ -1429,6 +1446,171 @@ fn extension_and_unknown_builtin_names() {
 }
 
 #[test]
+fn enabled_extension_builtins_are_accepted() {
+    // primitive_index.
+    let source = r#"
+enable primitive_index;
+@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }
+"#;
+    let interface = validate_ok(source);
+    let fs = interface
+        .entry_point("fs", ShaderStage::Fragment)
+        .expect("fragment entry point");
+    assert_eq!(fs.inputs.len(), 1);
+    assert_eq!(fs.inputs[0].builtin, Some(Builtin::PrimitiveIndex));
+    assert_eq!(fs.inputs[0].ty, StageIoType::Scalar(Scalar::U32));
+
+    // Hyphenated alias spelling of the extension name is accepted.
+    let source = r#"
+enable primitive-index;
+@fragment fn fs(@builtin(primitive_index) p: u32) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }
+"#;
+    validate_ok(source);
+
+    // clip_distances: vertex output of type array<f32, N>.
+    let source = r#"
+enable clip_distances;
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @builtin(clip_distances) clip: array<f32, 8>,
+}
+@vertex fn vs() -> VsOut { var out: VsOut; return out; }
+"#;
+    let interface = validate_ok(source);
+    let vs = interface
+        .entry_point("vs", ShaderStage::Vertex)
+        .expect("vertex entry point");
+    let clip = vs
+        .output_builtin(Builtin::ClipDistances)
+        .expect("clip_distances output");
+    assert_eq!(
+        clip.ty,
+        StageIoType::Array {
+            element: Scalar::F32,
+            count: 8
+        }
+    );
+    assert_eq!(clip.ty.scalar(), Scalar::F32);
+    assert_eq!(clip.ty.component_count(), 1);
+    assert_eq!(clip.ty.describe(), "array<f32, 8>");
+    assert!(clip.ty.is_float());
+    assert!(clip.ty.is_numeric());
+    assert!(!clip.ty.is_integer());
+
+    // The clip length may be a const expression, through an alias.
+    let source = r#"
+enable clip_distances;
+const N: u32 = 4u;
+alias ClipArray = array<f32, N>;
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @builtin(clip_distances) clip: ClipArray,
+}
+@vertex fn vs() -> VsOut { var out: VsOut; return out; }
+"#;
+    let interface = validate_ok(source);
+    let vs = interface
+        .entry_point("vs", ShaderStage::Vertex)
+        .expect("vertex entry point");
+    assert_eq!(
+        vs.output_builtin(Builtin::ClipDistances).unwrap().ty,
+        StageIoType::Array {
+            element: Scalar::F32,
+            count: 4
+        }
+    );
+
+    // linear_indexing builtins.
+    let source = r#"
+enable linear_indexing;
+@compute @workgroup_size(1) fn cs(
+    @builtin(global_invocation_index) gi: u32,
+    @builtin(workgroup_index) wi: u32,
+) {}
+"#;
+    let interface = validate_ok(source);
+    let cs = interface
+        .entry_point("cs", ShaderStage::Compute)
+        .expect("compute entry point");
+    assert_eq!(cs.inputs.len(), 2);
+    assert_eq!(cs.inputs[0].builtin, Some(Builtin::GlobalInvocationIndex));
+    assert_eq!(cs.inputs[1].builtin, Some(Builtin::WorkgroupIndex));
+    assert_eq!(cs.inputs[0].ty, StageIoType::Scalar(Scalar::U32));
+    assert_eq!(cs.inputs[1].ty, StageIoType::Scalar(Scalar::U32));
+
+    // subgroups builtins (compute inputs and the fragment subgroup_size input).
+    let source = r#"
+enable subgroups;
+@compute @workgroup_size(1) fn cs(
+    @builtin(subgroup_invocation_id) id: u32,
+    @builtin(subgroup_size) size: u32,
+    @builtin(subgroup_id) sid: u32,
+    @builtin(num_subgroups) n: u32,
+) {}
+@fragment fn fs(@builtin(subgroup_size) s: u32) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }
+"#;
+    let interface = validate_ok(source);
+    let cs = interface
+        .entry_point("cs", ShaderStage::Compute)
+        .expect("compute entry point");
+    assert_eq!(cs.inputs.len(), 4);
+    assert_eq!(cs.inputs[0].builtin, Some(Builtin::SubgroupInvocationId));
+    assert_eq!(cs.inputs[1].builtin, Some(Builtin::SubgroupSize));
+    assert_eq!(cs.inputs[2].builtin, Some(Builtin::SubgroupId));
+    assert_eq!(cs.inputs[3].builtin, Some(Builtin::NumSubgroups));
+    let fs = interface
+        .entry_point("fs", ShaderStage::Fragment)
+        .expect("fragment entry point");
+    assert_eq!(fs.inputs[0].builtin, Some(Builtin::SubgroupSize));
+
+    // `enable f16;` / `enable dual_source_blending;` are recognised extensions
+    // but do not gate scalar types or @blend_src in this layer.
+    validate_ok(
+        "enable f16;\n@fragment fn fs(@location(0) x: f16) -> @location(0) vec4<f32> { return vec4<f32>(0.0); }",
+    );
+}
+
+#[test]
+fn enabled_clip_distances_requires_fixed_f32_array() {
+    let wrong = [
+        "array<f32>",
+        "array<i32, 8>",
+        "array<f32, 0>",
+        "f32",
+    ];
+    for declared in wrong {
+        let mut source = String::new();
+        source.push_str("enable clip_distances;\n");
+        source.push_str("struct VsOut { @builtin(position) p: vec4<f32>, @builtin(clip_distances) c: ");
+        source.push_str(declared);
+        source.push_str(" }\n@vertex fn vs() -> VsOut { var out: VsOut; return out; }");
+        let error = validate_err(source.as_str());
+        assert_kind(&error, InterfaceErrorKind::InvalidClipDistancesType);
+        assert_message_contains(&error, "array<f32, N>");
+    }
+
+    // The stage/direction table is checked before the declared type: a
+    // compute input is not a valid clip_distances use even when enabled.
+    let error = validate_err(
+        "enable clip_distances;\n@compute @workgroup_size(1) fn cs(@builtin(clip_distances) c: array<f32, 8>) {}",
+    );
+    assert_kind(
+        &error,
+        InterfaceErrorKind::BuiltinNotAvailable {
+            builtin: Builtin::ClipDistances,
+            stage: ShaderStage::Compute,
+            direction: IoDirection::Input,
+        },
+    );
+
+    // `@invariant` is only valid on `@builtin(position)`.
+    let error = validate_err(
+        "enable clip_distances;\nstruct VsOut { @builtin(position) p: vec4<f32>, @builtin(clip_distances) @invariant c: array<f32, 8> }\n@vertex fn vs() -> VsOut { var out: VsOut; return out; }",
+    );
+    assert_kind(&error, InterfaceErrorKind::InvariantNotAllowed);
+}
+
+#[test]
 fn builtin_table_helper_methods() {
     assert_eq!(Builtin::Position.as_str(), "position");
     assert_eq!(Builtin::SampleMask.as_str(), "sample_mask");
@@ -1447,9 +1629,13 @@ fn builtin_table_helper_methods() {
     assert!(!Builtin::GlobalInvocationId.allowed_in(ShaderStage::Vertex, IoDirection::Input));
 
     assert!(Builtin::VertexIndex.is_core());
-    assert!(Builtin::PrimitiveIndex.is_core());
+    assert!(!Builtin::PrimitiveIndex.is_core());
     assert!(!Builtin::ClipDistances.is_core());
     assert!(!Builtin::SubgroupSize.is_core());
+    assert_eq!(
+        Builtin::PrimitiveIndex.required_extension(),
+        Some("primitive_index")
+    );
     assert_eq!(Builtin::ClipDistances.required_extension(), Some("clip_distances"));
     assert_eq!(
         Builtin::GlobalInvocationIndex.required_extension(),

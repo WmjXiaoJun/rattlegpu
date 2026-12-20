@@ -290,31 +290,63 @@ pub fn run_report(source: &str) -> String {
     // --- stage summaries --------------------------------------------------
     let token_summary = format!("{} tokens", token_count);
     let ast_summary = match (&a.ast, ast_nodes) {
-        (Some(module), Some(nodes)) => format!(
-            "{} · {} nodes",
-            plural(module.items.len(), "item", "items"),
-            nodes
-        ),
+        (Some(module), Some(nodes)) => {
+            let mut parts: Vec<String> = Vec::new();
+            if !module.directives.is_empty() {
+                parts.push(plural(
+                    module.directives.len(),
+                    "directive",
+                    "directives",
+                ));
+            }
+            parts.push(plural(module.items.len(), "item", "items"));
+            parts.push(format!("{} nodes", nodes));
+            parts.join(" · ")
+        }
         _ => String::new(),
     };
     let semantics_summary = match &a.semantics {
-        Some(program) => format!(
-            "{} · {} · {} · {}",
-            plural(program.structs.len(), "struct", "structs"),
-            plural(program.globals.len(), "global", "globals"),
-            plural(program.functions.len(), "fn", "fns"),
-            plural(program.entry_points.len(), "entry point", "entry points"),
-        ),
+        Some(program) => {
+            let mut parts: Vec<String> = Vec::new();
+            if !program.directives.is_empty() {
+                parts.push(plural(
+                    program.directives.len(),
+                    "directive",
+                    "directives",
+                ));
+            }
+            parts.push(plural(program.structs.len(), "struct", "structs"));
+            parts.push(plural(program.globals.len(), "global", "globals"));
+            parts.push(plural(program.functions.len(), "fn", "fns"));
+            parts.push(plural(
+                program.entry_points.len(),
+                "entry point",
+                "entry points",
+            ));
+            parts.join(" · ")
+        }
         None => String::new(),
     };
     let ir_summary = match &a.module {
-        Some(module) => format!(
-            "{} · {} · {} · {}",
-            plural(module.types.len(), "type", "types"),
-            plural(module.global_variables.len(), "global", "globals"),
-            plural(module.functions.len(), "fn", "fns"),
-            plural(module.entry_points.len(), "entry point", "entry points"),
-        ),
+        Some(module) => {
+            let mut parts: Vec<String> = Vec::new();
+            if !module.directives.is_empty() {
+                parts.push(plural(
+                    module.directives.len(),
+                    "directive",
+                    "directives",
+                ));
+            }
+            parts.push(plural(module.types.len(), "type", "types"));
+            parts.push(plural(module.global_variables.len(), "global", "globals"));
+            parts.push(plural(module.functions.len(), "fn", "fns"));
+            parts.push(plural(
+                module.entry_points.len(),
+                "entry point",
+                "entry points",
+            ));
+            parts.join(" · ")
+        }
         None => String::new(),
     };
     let validation_summary = match &a.info {
@@ -423,6 +455,16 @@ pub fn run_report(source: &str) -> String {
         .put_count("tokens", token_count)
         .put_opt_count("astItems", ast_items)
         .put_opt_count("astNodes", ast_nodes)
+        .put_opt_count(
+            "directives",
+            a.ast.as_ref().map(|module| module.directives.len()),
+        )
+        .put_opt_count(
+            "enabledExtensions",
+            a.semantics
+                .as_ref()
+                .map(|program| program.enabled_extensions.len()),
+        )
         .put_opt_count("structs", a.semantics.as_ref().map(|p| p.structs.len()))
         .put_opt_count("globals", a.semantics.as_ref().map(|p| p.globals.len()))
         .put_opt_count("constants", a.semantics.as_ref().map(|p| p.constants.len()))
@@ -1221,7 +1263,25 @@ fn semantics_json(program: &SemanticProgram) -> J {
         i += 1;
     }
 
+    // `enable` / `requires` / `diagnostic` directives, in source order. The
+    // parser flattens a comma-separated extension list into one entry per name.
+    let mut directives: Vec<J> = Vec::new();
+    let mut i = 0;
+    while i < program.directives.len() {
+        let directive = &program.directives[i];
+        directives.push(
+            ObjBuilder::new()
+                .put_s("kind", directive.kind.as_str())
+                .put_s("name", directive.name.as_str())
+                .put_opt_s("severity", directive.severity.map(|value| value.as_str()))
+                .put_opt_s("rule", directive.rule.as_deref())
+                .finish(),
+        );
+        i += 1;
+    }
+
     let counts = obj(vec![
+        ("directives", J::count(program.directives.len())),
         ("structs", J::count(program.structs.len())),
         ("aliases", J::count(program.aliases.len())),
         ("globals", J::count(program.globals.len())),
@@ -1233,6 +1293,15 @@ fn semantics_json(program: &SemanticProgram) -> J {
 
     obj(vec![
         ("counts", counts),
+        ("directives", J::Arr(directives)),
+        (
+            "enabledExtensions",
+            str_arr(&program.enabled_extensions),
+        ),
+        (
+            "requiredExtensions",
+            str_arr(&program.required_extensions),
+        ),
         ("structs", J::Arr(structs)),
         ("aliases", J::Arr(aliases)),
         ("globals", J::Arr(globals)),
@@ -1792,7 +1861,24 @@ fn ir_json(module: &Module, info: Option<&ModuleInfo>) -> J {
         i += 1;
     }
 
+    // Module directives carried through lowering. Unlike the parser AST they
+    // have no spans; the spelling is preserved so emission can round-trip it.
+    let mut directives: Vec<J> = Vec::new();
+    let mut i = 0;
+    while i < module.directives.len() {
+        let directive = &module.directives[i];
+        directives.push(
+            ObjBuilder::new()
+                .put_s("kind", directive.kind.as_str())
+                .put_s("name", directive.name.as_str())
+                .put_opt_s("severity", directive.severity.map(|value| value.as_str()))
+                .finish(),
+        );
+        i += 1;
+    }
+
     let counts = obj(vec![
+        ("directives", J::count(module.directives.len())),
         ("types", J::count(module.types.len())),
         ("constants", J::count(module.constants.len())),
         ("overrides", J::count(module.overrides.len())),
@@ -1807,6 +1893,9 @@ fn ir_json(module: &Module, info: Option<&ModuleInfo>) -> J {
 
     obj(vec![
         ("counts", counts),
+        ("directives", J::Arr(directives)),
+        ("enabledExtensions", str_arr(&module.enabled_extensions())),
+        ("requiredExtensions", str_arr(&module.required_extensions())),
         ("types", J::Arr(types)),
         ("constants", J::Arr(constants)),
         ("overrides", J::Arr(overrides)),
@@ -1916,6 +2005,15 @@ fn validation_json(info: &ModuleInfo, module: &Module) -> J {
     }
 
     let counts = obj(vec![
+        ("directives", J::count(module.directives.len())),
+        (
+            "enabledExtensions",
+            J::count(info.enabled_extensions.len()),
+        ),
+        (
+            "requiredExtensions",
+            J::count(info.required_extensions.len()),
+        ),
         ("types", J::count(info.type_flags.len())),
         ("typeLayouts", J::count(info.type_layouts.len())),
         (
@@ -1938,6 +2036,14 @@ fn validation_json(info: &ModuleInfo, module: &Module) -> J {
 
     obj(vec![
         ("counts", counts),
+        (
+            "enabledExtensions",
+            str_arr(&info.enabled_extensions),
+        ),
+        (
+            "requiredExtensions",
+            str_arr(&info.required_extensions),
+        ),
         ("functions", J::Arr(functions)),
         ("entryPoints", J::Arr(entry_points)),
     ])

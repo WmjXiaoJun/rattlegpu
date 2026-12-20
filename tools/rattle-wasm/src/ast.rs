@@ -8,8 +8,9 @@
 
 use wgpu_rattle::wgsl_parser::{
     AliasDecl, Attribute, BinaryOp, Block, ConstAssert, ConstDecl, Continuing, Expr, ExprKind,
-    FunctionDecl, Literal, Module, ModuleItem, OverrideDecl, Statement, StatementKind,
-    StructDecl, StructMember, SwitchCase, TemplateArg, Type, TypeKind, UnaryOp, VarDecl,
+    FunctionDecl, Literal, Module, ModuleDirective, ModuleDirectiveKind, ModuleItem, OverrideDecl,
+    Statement, StatementKind, StructDecl, StructMember, SwitchCase, TemplateArg, Type, TypeKind,
+    UnaryOp, VarDecl,
 };
 use wgpu_rattle::wgsl_lexer::Span;
 
@@ -247,18 +248,59 @@ pub fn type_text(ty: &Type, source: &str) -> String {
 /// Build the root `Module` node for a parsed AST.
 pub fn module_node(module: &Module, source: &str) -> Node {
     let mut children: Vec<Node> = Vec::new();
+    // Module directives (`enable` / `requires` / `diagnostic`, v0.8.0) come
+    // first in the grammar and therefore first in the tree.
     let mut i = 0;
+    while i < module.directives.len() {
+        children.push(directive_node(&module.directives[i], source));
+        i += 1;
+    }
+    i = 0;
     while i < module.items.len() {
         children.push(item_node(&module.items[i], source));
         i += 1;
     }
+    let item_text = if module.items.len() == 1 {
+        "1 item".to_string()
+    } else {
+        format!("{} items", module.items.len())
+    };
+    let detail = if module.directives.is_empty() {
+        item_text
+    } else {
+        format!("{} directives · {}", module.directives.len(), item_text)
+    };
     Node::branch(
         "module",
         "Module",
         "Module",
-        &format!("{} items", module.items.len()),
+        &detail,
         children,
     )
+}
+
+/// One parsed module directive (`enable`, `requires` or `diagnostic`).
+///
+/// The parser flattens a comma-separated extension list into one
+/// [`ModuleDirective`] per name; each keeps the span of the whole directive,
+/// which is what the detail shows.
+fn directive_node(directive: &ModuleDirective, source: &str) -> Node {
+    let (kind, tag) = match directive.kind {
+        ModuleDirectiveKind::Enable => ("directive.enable", "Enable"),
+        ModuleDirectiveKind::Requires => ("directive.requires", "Requires"),
+        ModuleDirectiveKind::Diagnostic => ("directive.diagnostic", "Diagnostic"),
+    };
+    let text = span_text(source, directive.span, 72);
+    let detail = if directive.kind == ModuleDirectiveKind::Diagnostic {
+        let severity = match directive.severity {
+            Some(value) => value.as_str(),
+            None => "?",
+        };
+        format!("severity {} · {}", severity, text)
+    } else {
+        text
+    };
+    Node::branch(kind, tag, directive.name.as_str(), &detail, Vec::new())
 }
 
 fn item_node(item: &ModuleItem, source: &str) -> Node {
