@@ -108,9 +108,11 @@
 //! lowering subset and preserves entry points, signatures, bindings, struct
 //! layouts and the statement tree. Re-emission is textually identical for
 //! straight-line code, `if`/`else`, and loops whose condition is computed
-//! inside the loop (all tested shaders except the two canonicalizing cases
-//! below). Two constructs are canonicalized rather than preserved verbatim,
-//! because the flat expression arena has no `Emit`/declaration marker:
+//! inside the loop (all tested shaders except the canonicalizing cases
+//! below). The following constructs are canonicalized rather than preserved
+//! verbatim, because the flat expression arena has no
+//! `Emit`/declaration marker or because the IR splits one WGSL clause into
+//! several cases:
 //!
 //! * **Matrix constructors.** A matrix `Compose` is emitted as
 //!   `matCxR<T>(<column>, ...)`; [`crate::wgsl_lower`] flattens vector columns
@@ -125,6 +127,18 @@
 //!   condition. This is a consequence of the IR's documented lack of `Emit`
 //!   statements; `let` bindings that are turned into local `var`s by the
 //!   front end are not affected.
+//! * **Multi-selector `switch` clauses.** WGSL `case 1, 2: { ... }` (and
+//!   `default` used among case selectors, e.g. `case 3, default: { ... }`)
+//!   is lowered to one IR case per selector, each owning a copy of the
+//!   clause body, so the first emission already expands it into separate
+//!   `case` / `default` clauses. Re-emission of the expanded form is
+//!   textually identical. Each expanded copy of the body is lowered and
+//!   emitted independently, so its temporaries get their own `_emit_tN`
+//!   names.
+//!   Clause-local temporaries are likewise not hoisted: before a `switch`,
+//!   the emitter only flushes selector operands, values used outside the
+//!   switch and values shared by more than one clause; a temporary used
+//!   only inside one clause is emitted at its use inside that clause.
 //!
 //! Operator precedence is handled explicitly for the inline (module-scope)
 //! expression emitter: `(a + b) * c` keeps its parentheses on the left operand
@@ -144,9 +158,11 @@
 //!   semantic checker does not list those two builtins, so such hand-built
 //!   modules do not round-trip through `SemanticProgram::check`. Lowering
 //!   cannot produce them from source.
-//! * `Statement::Switch` is emitted as a WGSL `switch` statement. The
-//!   parser subset does not parse `switch`, so hand-built switch statements
-//!   cannot be re-parsed by this crate (lowering never produces them).
+//! * `Statement::Switch` is emitted as a WGSL `switch (selector) { ... }`
+//!   statement with one `case <value>:` (i32 values as `1i`, u32 values as
+//!   `1u`) or `default:` clause per IR case, each wrapping its body in a
+//!   block. The emitted text parses and round-trips through this crate's
+//!   front end (lowering produces `Statement::Switch` from WGSL source).
 //!   `fall_through = true` is rejected with
 //!   [`EmitErrorKind::UnsupportedStatement`] because WGSL has no
 //!   fall-through.
@@ -3002,7 +3018,7 @@ impl<'a> Emitter<'a> {
 // Expression-graph helpers
 // ===========================================================================
 
-use crate::naga_ir::{Block, SwitchValue};
+use crate::naga_ir::{Block, SwitchCase, SwitchValue};
 
 /// Append every expression handle directly referenced by `expression`.
 fn expression_operand_handles(expression: &Expression, out: &mut Vec<ExpressionHandle>) {
@@ -4444,11 +4460,12 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
     /// Compute the handle up to which expressions must be flushed before a
     /// control-flow statement.
     ///
-    /// `mode` is 0 for a nested `Block`, 1 for `If`/`Switch` and 2 for
-    /// `Loop`. Named expressions that were created before the statement are
-    /// candidates for "already declared" (they are flushed before it); the
-    /// smallest handle that is definitely created inside the statement is the
-    /// boundary.
+    /// `mode` is 0 for a nested `Block`, 1 for `If` and 2 for `Loop`
+    /// (`Switch` uses [`Self::flush_before_switch`] instead, because its
+    /// clause-local named temporaries must not be hoisted). Named expressions
+    /// that were created before the statement are candidates for "already
+    /// declared" (they are flushed before it); the smallest handle that is
+    /// definitely created inside the statement is the boundary.
     fn subtree_min_new(&self, statement: &Statement, mode: u32) -> Option<u32> {
         let mut handles: Vec<ExpressionHandle> = Vec::new();
         statement_subtree_handles(statement, &mut handles);
@@ -4513,6 +4530,129 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
             if minimum > 0 {
                 self.flush_upto(minimum as i64 - 1)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Flush the temporaries that must be evaluated before a `switch`
+    /// statement.
+    ///
+    /// The generic [`Self::flush_before_control_flow`] boundary is derived
+    /// from handles that are definitely created inside the statement. That
+    /// breaks down for `switch` after a re-lowering, where every emitted
+    /// temporary is a named expression: a `let` inside one clause can have a
+    /// smaller handle than a `CallResult` in the same clause, and would then
+    /// be hoisted before the whole `switch` (or into a different clause on a
+    /// later round-trip). Instead, this pass flushes exactly the handle
+    /// closure that is needed before the switch:
+    ///
+    /// * the selector's operand closure,
+    /// * handles reachable from expressions outside the switch closure
+    ///   (used after the switch, or earlier), and
+    /// * handles used in more than one clause.
+    ///
+    /// Handles used only inside a single clause stay un-emitted here and are
+    /// emitted at their use inside that clause. Handles are emitted in arena
+    /// order, so operands always precede their users.
+    fn flush_before_switch(
+        &mut self,
+        statement: &Statement,
+        selector: ExpressionHandle,
+        cases: &[SwitchCase],
+    ) -> Result<(), EmitError> {
+        let count = self.function.expressions.len();
+        let mut subtree_handles: Vec<ExpressionHandle> = Vec::new();
+        statement_subtree_handles(statement, &mut subtree_handles);
+        let subtree_closure = mark_closure(self.function, &subtree_handles);
+
+        let mut needed: Vec<bool> = Vec::new();
+        let mut i: usize = 0;
+        while i < count {
+            needed.push(false);
+            i += 1;
+        }
+
+        // The selector's operand closure must be available before the switch.
+        let mut header_roots: Vec<ExpressionHandle> = Vec::new();
+        header_roots.push(selector);
+        let header_closure = mark_closure(self.function, &header_roots);
+        i = 0;
+        while i < count {
+            if header_closure[i] {
+                needed[i] = true;
+            }
+            i += 1;
+        }
+
+        // Expressions outside the switch's closure that share a handle with
+        // it mean that handle is also used outside (before or after the
+        // switch), so it must be evaluated before the switch.
+        let mut outside_roots: Vec<ExpressionHandle> = Vec::new();
+        i = 0;
+        while i < count {
+            if !subtree_closure[i] {
+                outside_roots.push(ExpressionHandle::new(i as u32));
+            }
+            i += 1;
+        }
+        let outside_closure = mark_closure(self.function, &outside_roots);
+        i = 0;
+        while i < count {
+            if outside_closure[i] && subtree_closure[i] {
+                needed[i] = true;
+            }
+            i += 1;
+        }
+
+        // A handle referenced by more than one clause must not be emitted
+        // inside one clause (the other clauses could not see the binding).
+        let mut branch_counts: Vec<u32> = Vec::new();
+        i = 0;
+        while i < count {
+            branch_counts.push(0);
+            i += 1;
+        }
+        let mut ci: usize = 0;
+        while ci < cases.len() {
+            let mut handles: Vec<ExpressionHandle> = Vec::new();
+            walk_block_handles(&cases[ci].body, &mut handles);
+            let marks = mark_closure(self.function, &handles);
+            i = 0;
+            while i < count {
+                if marks[i] {
+                    branch_counts[i] += 1;
+                }
+                i += 1;
+            }
+            ci += 1;
+        }
+        i = 0;
+        while i < count {
+            if branch_counts[i] >= 2 {
+                needed[i] = true;
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < count {
+            if !needed[i] || self.emitted[i] || self.is_inline[i] || self.is_result[i] {
+                i += 1;
+                continue;
+            }
+            let handle = ExpressionHandle::new(i as u32);
+            let mut rhs = String::new();
+            self.rhs_of(handle, &mut rhs)?;
+            let name = self.new_temp_name();
+            self.write_indent();
+            self.output.push_str("let ");
+            self.output.push_str(name.as_str());
+            self.output.push_str(" = ");
+            self.output.push_str(rhs.as_str());
+            self.output.push_str(";\n");
+            self.names[i] = Some(name);
+            self.emitted[i] = true;
+            i += 1;
         }
         Ok(())
     }
@@ -4688,8 +4828,8 @@ impl<'a, 'b> FnEmitter<'a, 'b> {
                     }
                     i += 1;
                 }
-                self.flush_before_control_flow(statement, 1)?;
                 self.flush_upto(selector.raw() as i64)?;
+                self.flush_before_switch(statement, *selector, cases)?;
                 let mut selector_text = String::new();
                 self.operand_text(*selector, &mut selector_text)?;
                 self.write_indent();

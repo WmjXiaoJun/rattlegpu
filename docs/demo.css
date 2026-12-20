@@ -2998,6 +2998,7 @@ strong {
 .mix-wgsl-emit { background: #a9b8ff; }
 .mix-wgsl-pipeline { background: #ffd08a; }
 .mix-phase7-audit { background: #ff9fb8; }
+.mix-phase8-audit { background: #9de0c4; }
 
 .mix-legend {
   display: flex;

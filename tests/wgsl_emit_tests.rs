@@ -162,6 +162,75 @@ fn simulate(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+const SWITCH_SHADER: &str = r#"
+struct Params {
+    mode: i32,
+    count: u32,
+};
+
+@group(0) @binding(0) var<storage, read_write> data: array<i32>;
+@group(0) @binding(1) var<uniform> params: Params;
+
+const MODE_B: i32 = 2;
+
+fn classify(x: i32) -> i32 {
+    switch x {
+        case 0: {
+            return 10;
+        }
+        case 1, MODE_B: {
+            return 20;
+        }
+        case 3, default: {
+            return -1;
+        }
+    }
+}
+
+@compute @workgroup_size(8)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= params.count) { return; }
+    var acc: i32 = 0;
+    switch params.mode {
+        case 0: {
+            acc = classify(data[i]);
+        }
+        case 1, 2: {
+            let step = 3;
+            acc = data[i] + step;
+        }
+        default: {
+            acc = -1;
+        }
+    }
+    for (var k: u32 = 0u; k < 4u; k++) {
+        switch k {
+            case 0u: {
+                acc += 1;
+                break;
+            }
+            case 1u: {
+                continue;
+            }
+            default: {
+                acc += 2;
+                break;
+            }
+        }
+    }
+    switch 1 {
+        case 1u: {
+            acc += 1;
+        }
+        default: {
+            acc += 1;
+        }
+    }
+    data[i] = acc;
+}
+"#;
+
 const MATH_SHADER: &str = r#"
 fn rotate(v: vec2<f32>, a: f32) -> vec2<f32> {
     let c = cos(a);
@@ -868,6 +937,71 @@ fn roundtrips_control_flow_and_pointers() {
 }
 
 #[test]
+fn roundtrips_switch_statements() {
+    let wgsl = roundtrip_stable(SWITCH_SHADER);
+    for needle in [
+        "switch (",
+        "switch (1u)",
+        "case 0i:",
+        "case 1i:",
+        "case 2i:",
+        "case 3i:",
+        "case 0u:",
+        "case 1u:",
+        "default:",
+        "break;",
+        "continue;",
+    ] {
+        assert!(wgsl.contains(needle), "missing `{}` in:\n{}", needle, wgsl);
+    }
+}
+
+#[test]
+fn roundtrips_abstract_switch_selectors() {
+    let source = r#"
+@compute @workgroup_size(1)
+fn main() {
+    var acc: u32 = 0u;
+    switch 1 {
+        case 1u: { acc = 2u; }
+        default: { acc = 3u; }
+    }
+    switch 2u {
+        case 1, 2: { acc += 1u; }
+        default: { acc += 2u; }
+    }
+    switch 3 {
+        case 3: { acc += 4u; }
+        default: { acc += 5u; }
+    }
+    switch 1 + 2 {
+        case 3u: { acc += 6u; }
+        default: { acc += 7u; }
+    }
+    switch -1 {
+        case -1: { acc += 8u; }
+        default: { acc += 9u; }
+    }
+    switch 0 {
+        default: { acc += 10u; }
+        case 0: { }
+    }
+    switch 0 {
+        case default: { acc += 11u; }
+    }
+    _ = acc;
+}
+"#;
+    let wgsl = roundtrip_stable(source);
+    assert!(wgsl.contains("switch (1u)"), "{}", wgsl);
+    assert!(wgsl.contains("switch (2u)"), "{}", wgsl);
+    assert!(wgsl.contains("switch (3i)"), "{}", wgsl);
+    assert!(wgsl.contains("case 3i:"), "{}", wgsl);
+    assert!(wgsl.contains("case 2u:"), "{}", wgsl);
+    assert!(wgsl.contains("1u + 2u"), "{}", wgsl);
+}
+
+#[test]
 fn roundtrips_texture_builtins() {
     let wgsl = roundtrip_stable(TEXTURE_SHADER);
     for needle in [
@@ -1163,8 +1297,13 @@ fn emits_switch_text_and_rejects_fall_through() {
     assert!(wgsl.contains("switch (1i)"), "{}", wgsl);
     assert!(wgsl.contains("case 1i:"), "{}", wgsl);
     assert!(wgsl.contains("default:"), "{}", wgsl);
-    // The crate's parser subset does not parse `switch`.
-    assert!(parse_module(wgsl.as_str()).is_err());
+    // The emitted switch parses, checks, re-lowers and re-emits identically.
+    let ast = parse_module(wgsl.as_str()).expect("emitted switch must parse");
+    let semantics = SemanticProgram::check(&ast).expect("emitted switch must check");
+    let relowered = lower_module(&ast, &semantics).expect("emitted switch must lower");
+    validate_ok(&relowered);
+    let reemitted = emit_module(&relowered).expect("switch re-emission");
+    assert_eq!(wgsl, reemitted, "switch emission should be textually stable");
 
     // Fall-through is not representable in WGSL and is a clear error.
     let mut module = Module::new();
@@ -1646,4 +1785,120 @@ fn parenthesizes_hand_built_chained_shift_and_comparison_ir() {
     // The emitted text must parse again (the crate parser rejects chained
     // comparisons/shifts without parentheses).
     assert!(parse_module(wgsl.as_str()).is_ok(), "unparseable emission:\n{}", wgsl);
+}
+
+#[test]
+fn roundtrips_switch_with_let_selector_and_shared_clause_values() {
+    let source = r#"
+@compute @workgroup_size(1)
+fn main(@builtin(local_invocation_index) i: u32) {
+    var acc: u32 = 0u;
+    let sel = i & 1u;
+    let t = i + 1u;
+    switch sel {
+        case 0u: { acc = t; }
+        case 1u: { acc = t + 1u; }
+        default: { acc = t + 2u; }
+    }
+    _ = acc;
+}
+"#;
+    let wgsl = roundtrip_stable(source);
+    // The selector binding and the value shared by all three clauses must be
+    // evaluated before the switch, not inside the first clause.
+    let switch_pos = wgsl.find("switch (").expect("switch text");
+    let selector_pos = wgsl.find("let _emit_t0 = _emit_a0 & 1u;").expect("selector temp");
+    let shared_pos = wgsl.find("let _emit_t1 = _emit_a0 + 1u;").expect("shared temp");
+    assert!(selector_pos < switch_pos, "{}", wgsl);
+    assert!(shared_pos < switch_pos, "{}", wgsl);
+    assert!(wgsl.contains("case 0u:"));
+    assert!(wgsl.contains("case 1u:"));
+    assert!(wgsl.contains("default:"));
+}
+
+#[test]
+fn roundtrips_switch_clause_local_temporaries() {
+    let source = r#"
+fn bump(x: i32) -> i32 {
+    return x + 1;
+}
+@compute @workgroup_size(1)
+fn main() {
+    var acc: i32 = 0;
+    switch 1 {
+        case 0: {
+            var local: i32 = bump(acc);
+            local += 2;
+            acc = local;
+        }
+        case 1, 2: {
+            let t = bump(acc * 2);
+            acc = t + 3;
+        }
+        default: {
+            acc = -1;
+        }
+    }
+    _ = acc;
+}
+"#;
+    let wgsl = roundtrip_stable(source);
+    let switch_pos = wgsl.find("switch (1i)").expect("switch text");
+    // A helper call that only feeds one clause must stay inside that clause,
+    // not be hoisted before the switch by a later re-emission.
+    assert!(wgsl[switch_pos..].contains("bump("), "helper call hoisted before switch:\n{}", wgsl);
+    // Definition + case 0 + the two expanded cases of the `1, 2` clause.
+    assert_eq!(wgsl.matches("bump(").count(), 4, "{}", wgsl);
+    assert_eq!(wgsl.matches("case ").count(), 3, "{}", wgsl);
+}
+
+#[test]
+fn roundtrips_nested_switch() {
+    let source = r#"
+@compute @workgroup_size(1)
+fn main(@builtin(local_invocation_index) i: u32) {
+    var acc: i32 = 0;
+    switch i {
+        case 0u: {
+            switch acc {
+                case 0: {
+                    acc = 10;
+                    break;
+                }
+                default: {
+                    acc = 11;
+                    break;
+                }
+            }
+            acc += 1;
+            break;
+        }
+        case 1u, 2u: {
+            acc = -1;
+        }
+        default: {
+            acc = 99;
+            break;
+        }
+    }
+    loop {
+        continuing {
+            switch i {
+                case 9u: { break; }
+                default: { break; }
+            }
+            break if true;
+        }
+    }
+    _ = acc;
+}
+"#;
+    let wgsl = roundtrip_stable(source);
+    assert_eq!(wgsl.matches("switch (").count(), 3, "{}", wgsl);
+    assert!(wgsl.contains("case 0u:"), "{}", wgsl);
+    assert!(wgsl.contains("case 1u:"), "{}", wgsl);
+    assert!(wgsl.contains("case 2u:"), "{}", wgsl);
+    assert!(wgsl.contains("case 0i:"), "{}", wgsl);
+    assert!(wgsl.contains("default:"), "{}", wgsl);
+    assert!(wgsl.contains("break;"), "{}", wgsl);
 }

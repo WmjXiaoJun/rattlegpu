@@ -20,7 +20,7 @@ use wgpu_rattle::wgsl_pipeline::{
     compile_ir, compile_ir_with_options, compile_wgsl, compile_wgsl_with_options,
     parse_and_check, roundtrip_wgsl, PipelineErrorDetail, PipelineStage,
 };
-use wgpu_rattle::wgsl_semantics::SemanticProgram;
+use wgpu_rattle::wgsl_semantics::{SemanticErrorKind, SemanticProgram};
 
 const COMPUTE_SHADER: &str = r#"
 struct Params { count: u32, scale: f32 };
@@ -76,6 +76,37 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         continuing { break if j > 100u; }
     }
     data[i] = acc ^ j;
+}
+"#;
+
+const SWITCH_SHADER: &str = r#"
+const MODE: i32 = 2;
+
+fn score(v: i32) -> i32 {
+    switch v {
+        case 0: { return 1; }
+        case 1, MODE: { return 2; }
+        default: { return 3; }
+    }
+}
+
+@compute @workgroup_size(4)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    var acc: i32 = 0;
+    switch gid.x {
+        case 0u: {
+            acc = score(MODE);
+            break;
+        }
+        case 1u, 2u: {
+            acc = 7;
+        }
+        default: {
+            acc = -1;
+            break;
+        }
+    }
+    _ = acc;
 }
 "#;
 
@@ -150,6 +181,106 @@ fn compile_loop_and_control_flow_shader() {
     let again = compile_wgsl(compiled.wgsl.as_str()).expect("recompile");
     assert_eq!(again.entry_point_count(), 1);
     assert_eq!(again.wgsl, compiled.wgsl);
+}
+
+#[test]
+fn compile_switch_shader_produces_switch_ir_and_wgsl() {
+    let compiled = compile_wgsl(SWITCH_SHADER).expect("compile switch shader");
+    assert_eq!(compiled.entry_point_count(), 1);
+    assert_eq!(compiled.entry_point_names(), vec!["main".to_string()]);
+    // The helper's i32 switch and the entry point's u32 switch both survive
+    // lowering and emission (with multi-selector clauses expanded).
+    for needle in [
+        "fn score(",
+        "switch (",
+        "case 0i:",
+        "case 1i:",
+        "case 2i:",
+        "case 0u:",
+        "case 1u:",
+        "case 2u:",
+        "default:",
+        "break;",
+    ] {
+        assert!(compiled.wgsl.contains(needle), "missing `{}` in:\n{}", needle, compiled.wgsl);
+    }
+    assert_eq!(compiled.wgsl.matches("switch (").count(), 2, "{}", compiled.wgsl);
+    assert!(compiled.info.entry_points[0].input_builtins.len() >= 1);
+    // The emitted source still compiles on its own and emits identical text.
+    let again = compile_wgsl(compiled.wgsl.as_str()).expect("recompile switch shader");
+    assert_eq!(again.entry_point_count(), 1);
+    assert_eq!(again.wgsl, compiled.wgsl);
+}
+
+#[test]
+fn roundtrip_switch_shader_is_textually_stable() {
+    let roundtrip = roundtrip_wgsl(SWITCH_SHADER).expect("switch roundtrip");
+    assert!(roundtrip.wgsl_stable());
+    assert_eq!(roundtrip.first.wgsl, roundtrip.second.wgsl);
+    assert!(roundtrip.first.wgsl.contains("switch ("));
+    assert_eq!(roundtrip.first.entry_point_names(), roundtrip.second.entry_point_names());
+}
+
+#[test]
+fn switch_semantic_errors_are_reported_at_the_semantics_stage() {
+    // Duplicate case value (including through a multi-selector clause).
+    let source = "@compute @workgroup_size(1) fn main() {\n\
+                  var x: i32 = 0;\n\
+                  switch x { case 0: {} case 0: {} default: {} }\n\
+                  }";
+    let error = compile_wgsl(source).unwrap_err();
+    assert_eq!(error.stage, PipelineStage::Semantics);
+    assert_span_within(&error, source);
+    let errors = error.semantic_errors().expect("semantic errors");
+    assert!(
+        errors.iter().any(|e| e.kind == SemanticErrorKind::DuplicateSwitchCase),
+        "{:?}",
+        errors
+    );
+
+    // Missing default clause.
+    let source = "@compute @workgroup_size(1) fn main() {\n\
+                  var x: i32 = 0;\n\
+                  switch x { case 0: {} }\n\
+                  }";
+    let error = compile_wgsl(source).unwrap_err();
+    assert_eq!(error.stage, PipelineStage::Semantics);
+    let errors = error.semantic_errors().expect("semantic errors");
+    assert!(
+        errors.iter().any(|e| e.kind == SemanticErrorKind::MissingSwitchDefault),
+        "{:?}",
+        errors
+    );
+
+    // Case selector type does not match the selector type.
+    let source = "@compute @workgroup_size(1) fn main() {\n\
+                  var x: i32 = 0;\n\
+                  switch x { case 1u: {} default: {} }\n\
+                  }";
+    let error = compile_wgsl(source).unwrap_err();
+    assert_eq!(error.stage, PipelineStage::Semantics);
+    let errors = error.semantic_errors().expect("semantic errors");
+    assert!(
+        errors.iter().any(|e| e.kind == SemanticErrorKind::InvalidSwitchCase),
+        "{:?}",
+        errors
+    );
+}
+
+#[test]
+fn switch_syntax_errors_are_reported_at_the_parse_stage() {
+    let source = "@compute @workgroup_size(1) fn main() {\n\
+                  var x: i32 = 0;\n\
+                  switch x { case : {} }\n\
+                  }";
+    let error = compile_wgsl(source).unwrap_err();
+    assert_eq!(error.stage, PipelineStage::Parse);
+    assert_span_within(&error, source);
+    assert_eq!(&source[error.span.unwrap().start..error.span.unwrap().end], ":");
+    match &error.error {
+        PipelineErrorDetail::Parse(parse) => assert_eq!(parse.kind, wgpu_rattle::wgsl_parser::ParseErrorKind::ExpectedExpression),
+        other => panic!("unexpected detail: {:?}", other),
+    }
 }
 
 #[test]

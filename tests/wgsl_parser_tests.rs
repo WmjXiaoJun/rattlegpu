@@ -12,7 +12,7 @@ use wgpu_rattle::wgsl_parser::{
     find_attribute, parse_expression, parse_module, parse_type, Attribute, BinaryOp, Block, Expr,
     ExprKind, FunctionDecl, Literal, Module, ModuleItem, ParseError,
     ParseErrorKind, Parser, Scalar, ShaderStage, StatementKind, StructDecl,
-    TemplateArg, Type, TypeKind, UnaryOp, VarDecl,
+    SwitchSelector, TemplateArg, Type, TypeKind, UnaryOp, VarDecl,
 };
 
 // ---------------------------------------------------------------------------
@@ -232,6 +232,7 @@ fn statement_kind_name(kind: &StatementKind) -> &'static str {
         StatementKind::For { .. } => "for",
         StatementKind::While { .. } => "while",
         StatementKind::Loop { .. } => "loop",
+        StatementKind::Switch { .. } => "switch",
         StatementKind::Break => "break",
         StatementKind::Continue => "continue",
         StatementKind::Discard => "discard",
@@ -1648,6 +1649,239 @@ fn loop_with_continuing_and_break_if() {
 }
 
 #[test]
+fn switch_statement_parses_clauses_selectors_and_bodies() {
+    let source = r#"fn f(x: i32) {
+    switch x {
+        case 0: {
+            a = 1;
+        }
+        default {
+            a = 2;
+        }
+        case 1, 2, {
+            a = 3;
+        }
+        case 3, default {
+            a = 4;
+        }
+    }
+}"#;
+    let module = parse_ok(source);
+    let block = &only_function(&module).body;
+    assert_eq!(statement_kinds(block), ["switch"]);
+    match &block.statements[0].kind {
+        StatementKind::Switch { selector, cases } => {
+            assert_eq!(dump_expr(selector), "x");
+            assert_eq!(cases.len(), 4);
+
+            // `case 0: { ... }`
+            assert_eq!(cases[0].selectors.len(), 1);
+            match &cases[0].selectors[0] {
+                SwitchSelector::Expr(expr) => assert_eq!(dump_expr(expr), "int(0)"),
+                other => panic!("expected a case expression, got {:?}", other),
+            }
+            assert_eq!(statement_kinds(&cases[0].body), ["assign"]);
+            assert!(cases[0].span.text(source).starts_with("case 0: {"));
+            assert!(cases[0].span.text(source).ends_with("}"));
+
+            // `default { ... }`: the colon is optional.
+            assert_eq!(cases[1].selectors.len(), 1);
+            match &cases[1].selectors[0] {
+                SwitchSelector::Default(span) => assert_eq!(span.text(source), "default"),
+                other => panic!("expected a default selector, got {:?}", other),
+            }
+            assert_eq!(statement_kinds(&cases[1].body), ["assign"]);
+            assert!(cases[1].span.text(source).starts_with("default {"));
+
+            // `case 1, 2, { ... }`: multiple selectors and a trailing comma.
+            assert_eq!(cases[2].selectors.len(), 2);
+            match &cases[2].selectors[0] {
+                SwitchSelector::Expr(expr) => assert_eq!(dump_expr(expr), "int(1)"),
+                other => panic!("expected a case expression, got {:?}", other),
+            }
+            match &cases[2].selectors[1] {
+                SwitchSelector::Expr(expr) => assert_eq!(dump_expr(expr), "int(2)"),
+                other => panic!("expected a case expression, got {:?}", other),
+            }
+            assert!(cases[2].span.text(source).starts_with("case 1, 2, {"));
+
+            // `case 3, default { ... }`: `default` among several selectors.
+            assert_eq!(cases[3].selectors.len(), 2);
+            match &cases[3].selectors[0] {
+                SwitchSelector::Expr(expr) => assert_eq!(dump_expr(expr), "int(3)"),
+                other => panic!("expected a case expression, got {:?}", other),
+            }
+            match &cases[3].selectors[1] {
+                SwitchSelector::Default(span) => assert_eq!(span.text(source), "default"),
+                other => panic!("expected a default selector, got {:?}", other),
+            }
+            assert!(cases[3].span.text(source).starts_with("case 3, default {"));
+        }
+        other => panic!("expected switch, got {:?}", other),
+    }
+}
+
+#[test]
+fn switch_selectors_are_expressions_constants_and_parenthesized() {
+    let source = r#"fn f(x: i32) {
+    switch (x + 1) {
+        case 0 { }
+        case 1 + 2, 4 - 1 { }
+        case 3 : { }
+        case default { }
+    }
+}"#;
+    let module = parse_ok(source);
+    let block = &only_function(&module).body;
+    match &block.statements[0].kind {
+        StatementKind::Switch { selector, cases } => {
+            assert_eq!(dump_expr(selector), "(paren (+ x int(1)))");
+            assert_eq!(cases.len(), 4);
+            assert!(cases[0].body.statements.is_empty());
+            assert_eq!(cases[1].selectors.len(), 2);
+            match &cases[1].selectors[0] {
+                SwitchSelector::Expr(expr) => assert_eq!(dump_expr(expr), "(+ int(1) int(2))"),
+                other => panic!("expected a case expression, got {:?}", other),
+            }
+            match &cases[1].selectors[1] {
+                SwitchSelector::Expr(expr) => assert_eq!(dump_expr(expr), "(- int(4) int(1))"),
+                other => panic!("expected a case expression, got {:?}", other),
+            }
+            // `case 3 : { }` (optional colon after a selector list).
+            match &cases[2].selectors[0] {
+                SwitchSelector::Expr(expr) => assert_eq!(dump_expr(expr), "int(3)"),
+                other => panic!("expected a case expression, got {:?}", other),
+            }
+            assert!(cases[2].body.statements.is_empty());
+            // `case default { }` is a case clause whose only selector is
+            // `default`; it is syntactically the switch's default clause.
+            assert_eq!(cases[3].selectors.len(), 1);
+            match &cases[3].selectors[0] {
+                SwitchSelector::Default(_) => {}
+                other => panic!("expected a default selector, got {:?}", other),
+            }
+        }
+        other => panic!("expected switch, got {:?}", other),
+    }
+
+    // A switch may appear in any statement position, including nested in a
+    // loop body and inside another switch's clause body.
+    let block = body_of(
+        "fn f() { loop { switch x { case 0: { switch y { default: { break; } } } default: { continue; } } } }",
+    );
+    assert_eq!(statement_kinds(&block), ["loop"]);
+    match &block.statements[0].kind {
+        StatementKind::Loop { body, .. } => {
+            assert_eq!(statement_kinds(body), ["switch"]);
+            match &body.statements[0].kind {
+                StatementKind::Switch { cases, .. } => {
+                    assert_eq!(cases.len(), 2);
+                    assert_eq!(statement_kinds(&cases[0].body), ["switch"]);
+                    assert_eq!(statement_kinds(&cases[1].body), ["continue"]);
+                }
+                other => panic!("expected switch, got {:?}", other),
+            }
+        }
+        other => panic!("expected loop, got {:?}", other),
+    }
+}
+
+#[test]
+fn switch_statement_and_clause_spans() {
+    let source = "fn f() { switch x { case 0: { break; } default: { break; } } }";
+    let module = parse_ok(source);
+    let block = &only_function(&module).body;
+    let statement = &block.statements[0];
+    assert_eq!(
+        statement.span.text(source),
+        "switch x { case 0: { break; } default: { break; } }"
+    );
+    match &statement.kind {
+        StatementKind::Switch { selector, cases } => {
+            assert_eq!(selector.span.text(source), "x");
+            assert_eq!(cases[0].span.text(source), "case 0: { break; }");
+            assert_eq!(cases[0].body.span.text(source), "{ break; }");
+            assert_eq!(cases[1].span.text(source), "default: { break; }");
+            match &cases[1].selectors[0] {
+                SwitchSelector::Default(span) => {
+                    assert_eq!(span.text(source), "default");
+                    assert_eq!(span.start, statement.span.text(source).find("default").unwrap() + statement.span.start);
+                }
+                other => panic!("expected a default selector, got {:?}", other),
+            }
+        }
+        other => panic!("expected switch, got {:?}", other),
+    }
+}
+
+#[test]
+fn switch_syntax_errors_have_precise_spans() {
+    // At least one `case` / `default` clause is required.
+    let source = "fn f() { switch x { } }";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), "}");
+    assert!(error.message.contains("case"));
+
+    // A `case` clause needs at least one selector.
+    let source = "fn f() { switch x { case : {} } }";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::ExpectedExpression);
+    assert_eq!(error.span.text(source), ":");
+
+    let source = "fn f() { switch x { case default, : {} } }";
+    assert!(parse_module(source).is_ok());
+
+    // Selectors must be comma-separated.
+    let source = "fn f() { switch x { case 1 2: {} } }";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), "2");
+    assert!(error.message.contains("expected `{`"));
+
+    // Clauses start with `case` or `default`.
+    let source = "fn f() { switch x { 1: {} } }";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), "1");
+    assert!(error.message.contains("`case` or `default`"));
+
+    // `default` alone cannot be followed by more selectors.
+    let source = "fn f() { switch x { default, 1: {} } }";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), ",");
+    assert!(error.message.contains("expected `{`"));
+
+    // Every clause body is a brace-delimited block.
+    let source = "fn f() { switch x { default: 1 } }";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), "1");
+    assert!(error.message.contains("expected `{`"));
+
+    // A missing switch selector is an expression error.
+    let source = "fn f() { switch { default: {} } }";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::ExpectedExpression);
+    assert_eq!(error.span.text(source), "{");
+
+    // A trailing `case` with no selector or body.
+    let source = "fn f() { switch x { default: {} case } }";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::ExpectedExpression);
+    assert_eq!(error.span.text(source), "}");
+    assert!(error.message.contains("expression"));
+
+    // Unterminated switch body.
+    let source = "fn f() { switch x { case 1: {}";
+    let error = parse_err(source);
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedEndOfInput);
+    assert!(error.message.contains("switch body"));
+    assert_eq!(error.span.start, source.len());
+}
+
+#[test]
 fn break_continue_discard_and_nested_blocks() {
     let source = r#"fn f() {
     ;
@@ -1824,10 +2058,13 @@ fn statement_span_includes_semicolon_and_block_braces() {
 
 #[test]
 fn statement_syntax_errors() {
-    let source = "fn f() { switch (x) { default: { } } }";
+    // `switch` is parsed; an empty switch body is still a syntax error
+    // because the WGSL grammar requires at least one switch clause.
+    let source = "fn f() { switch x { } }";
     let error = parse_err(source);
-    assert_eq!(error.kind, ParseErrorKind::UnsupportedConstruct);
-    assert_eq!(error.span.text(source), "switch");
+    assert_eq!(error.kind, ParseErrorKind::UnexpectedToken);
+    assert_eq!(error.span.text(source), "}");
+    assert!(error.message.contains("case"));
 
     let source = "fn f() { break if x; }";
     let error = parse_err(source);

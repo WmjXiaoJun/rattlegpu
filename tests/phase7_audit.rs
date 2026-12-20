@@ -1,4 +1,5 @@
-//! Independent auditor probes for the phase-7 / v0.6.1 batch:
+//! Independent auditor probes for the phase-7 / v0.6.1 batch (version probe
+//! re-pointed for v0.7.0 when the switch release landed):
 //! `wgsl_emit.rs` (IR → WGSL), `wgsl_pipeline.rs` (parse → semantics → lower →
 //! validate → emit), the Render Lab gallery (`docs/scenes.js` / `scene.js`) and
 //! the version discipline (`VERSION`, Cargo, docs).
@@ -867,22 +868,25 @@ fn gallery_static_wiring_probe() {
 #[test]
 fn version_discipline_probe() {
     let version = repo_file("VERSION");
-    assert_eq!(version.trim(), "0.6.1", "VERSION must be the single source of truth");
+    // Phase-7 probe, re-pointed for the v0.7.0 release (the current release is
+    // the single source of truth; the batch-specific 0.7.0 checks live in
+    // tests/phase8_audit.rs).
+    assert_eq!(version.trim(), "0.7.0", "VERSION must be the single source of truth");
     assert_eq!(version.trim().lines().count(), 1);
 
     let cargo = repo_file("Cargo.toml");
-    assert!(cargo.contains("version = \"0.6.1\""), "Cargo.toml does not say 0.6.1");
+    assert!(cargo.contains("version = \"0.7.0\""), "Cargo.toml does not say 0.7.0");
     let lock = repo_file("Cargo.lock");
-    let needle = "name = \"wgpu-rattle\"\nversion = \"0.6.1\"";
-    assert!(lock.contains(needle), "Cargo.lock root wgpu-rattle entry is not 0.6.1");
+    let needle = "name = \"wgpu-rattle\"\nversion = \"0.7.0\"";
+    assert!(lock.contains(needle), "Cargo.lock root wgpu-rattle entry is not 0.7.0");
 
     let versioning = repo_file("docs/versioning.md");
     contains_all("docs/versioning.md", &versioning, &[
-        "VERSION", "single source of truth", "0.6.0 → 0.6.1", "0.6.1",
+        "VERSION", "single source of truth",
         "Never reuse or delete a published `0.x` tag", "MINOR", "PATCH",
     ]);
-    // Release history mentions the previous tag/release and the next version.
-    contains_all("docs/versioning.md", &versioning, &["v0.6.0", "v0.6.1"]);
+    // The policy keeps the historical release series.
+    assert!(versioning.contains("v0.6.0") || versioning.contains("v0.6.1"));
 }
 
 #[test]

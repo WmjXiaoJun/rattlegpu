@@ -78,7 +78,7 @@ use wgpu_rattle::wgsl_interface::{validate_shader_interface, InterfaceValidation
 use wgpu_rattle::wgsl_lexer::lex;
 use wgpu_rattle::wgsl_lower::lower_module;
 use wgpu_rattle::wgsl_parser::parse_module;
-use wgpu_rattle::wgsl_pipeline::compile_wgsl;
+use wgpu_rattle::wgsl_pipeline::{compile_wgsl, roundtrip_wgsl};
 use wgpu_rattle::wgsl_semantics::check_module;
 
 fn main() -> u8 {
@@ -653,6 +653,15 @@ fn main() -> u8 {
             }
         }
         Err(_) => return 118,
+    }
+    let switch_source = "@compute @workgroup_size(1) fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) { var x: u32 = gid.x; switch x { case 0u: { x = 1u; } case 1u, 2u: { x = 2u; } default: { x = 3u; } } }";
+    match roundtrip_wgsl(switch_source) {
+        Ok(rt) => {
+            if !rt.is_stable() {
+                return 124;
+            }
+        }
+        Err(_) => return 124,
     }
     let mut pass_query_state = PassQueryState::new_compute(QueryFeatureToggles::NONE);
     if pass_query_state.finish().is_err() {

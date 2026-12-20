@@ -28,18 +28,18 @@ resource. The only files the site loads are the five local assets next to
 | [`docs/demo.js`](./demo.js) | Validation Lab model + UI wiring; also exports the pure model for Node |
 | [`docs/demo.md`](./demo.md) | This guide |
 | [`docs/screenshot.png`](./screenshot.png) | 1440×2600 page capture: hero + live Render Lab gallery (WebGPU, Wave grid tab selected, 60 fps) |
-| [`docs/versioning.md`](./versioning.md) | Pre-1.0 release policy, `VERSION` as source of truth, release checklist; `VERSION` is `0.6.1` |
+| [`docs/versioning.md`](./versioning.md) | Pre-1.0 release policy, `VERSION` as source of truth, release checklist; `VERSION` is `0.7.0` |
 
 Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages enabled from `main` / `docs`; HTTP 200).
 
-> **Current v0.6.1 — final 0.6 release (phase-7 emitter + round-trip batch) evidence (2026-12-20):**
-> 1895 Cargo tests passing (1885 unit/integration + 10 passing doc-tests; 0
-> failed; 4 ignored doc-tests; 42 test targets); `src/` is 35 modules and the
-> proof crate is 36 files; a full Rattle `--proved` run exited 0 in 1205 s on
-> the 12 GiB VM with a 2,323,616 B proved ELF (SHA-256 `6f588ad3…`, BuildID
-> `6e4afe9c1ed9863a`). The smoke ELF is 4,517,224 B (`9fa97084…`, BuildID
-> `66ea959c…`), from a 143 s stage-1 full rebuild (135 s wgpu_rattle + 4 s
-> smoke). See [`docs/phase7-review.md`](./phase7-review.md),
+> **Current v0.7.0 — WGSL `switch` release (phase-8 switch batch) evidence (2026-12-20):**
+> 1927 Cargo tests passing (1917 unit/integration + 10 passing doc-tests; 0
+> failed; 4 ignored doc-tests; 43 test targets); `src/` is 35 modules and the
+> proof crate is 36 files; a full Rattle `--proved` run exited 0 in 1218 s on
+> the 12 GiB VM with a 2,362,336 B proved ELF (SHA-256 `319ff44d…`, BuildID
+> `f2b15ae6d652d60c`). The smoke ELF is 4,585,800 B (`10e7e71a…`, BuildID
+> `9d46ed9d…`), from a 145 s stage-1 full rebuild (138 s wgpu_rattle + 5 s
+> smoke). See [`docs/phase8-review.md`](./phase8-review.md),
 > [`docs/versioning.md`](./versioning.md) and
 > [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
 
@@ -367,15 +367,15 @@ backdrop and the `<noscript>` note explains the lab needs JS.
   and format features, copy layouts, vertex strides, render-pipeline state,
   render passes, bind-group resources, pipeline layouts, queries, command state
   and attachment-overlap identities) — the layer a WebGPU implementation
-  consumes before it rasterises. The WGSL front end in `src/` (lexer, parser,
-  name resolution / type checking / layout, entry-point interface checks and
-  constant evaluator) plus the Naga-style IR, WGSL→IR lowering, IR validator,
-  IR→WGSL emitter and round-trip pipeline are an analysis layer based on the
-  WGSL spec and naga-31 source inspection; they are not used by the Render Lab
-  and do not compile or execute these scenes' WGSL. There is no naga crate
-  dependency or GPU backend; the emitter produces WGSL text only, not
-  executable GPU code, so shader compilation remains explicitly outside the
-  proof slice (§6).
+  consumes before it rasterises. The WGSL front end in `src/` (lexer, parser
+  with `switch`/`case`/`default`, name resolution / type checking / layout,
+  entry-point interface checks and constant evaluator) plus the Naga-style IR,
+  WGSL→IR lowering, IR validator, IR→WGSL emitter and round-trip pipeline are
+  an analysis layer based on the WGSL spec and naga-31 source inspection; they
+  are not used by the Render Lab and do not compile or execute these scenes'
+  WGSL. There is no naga crate dependency or GPU backend; the emitter produces
+  WGSL text only, not executable GPU code, so shader compilation remains
+  explicitly outside the proof slice (§6).
 - The scenes are deterministic toy showcases: 24 flat-shaded facets, three
   tilted tori (72×6 segments each), 520 star quads plus two halo quads and a
   projected ground grid; a 4-wave heightfield grid (up to 112×112 cells, 25k
@@ -761,12 +761,12 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 | Render Lab — layout (gallery) | no horizontal page overflow at 1440, 1200, 1000, 900, 820, 768, 760, 700, 600, 480, 390, 360, 320 px for each of the four scenes; scene tabs 4 columns → 2×2 below 760 px; hints and legends fit inside the shell |
 | Interactive checks | preset clicks flip verdicts; editing fields updates live; feature toggle flips `UnalignedBytesPerRow` → accepted; limits override defaults; keyboard tab roving; URL hash restores tab/controls/verdict and scrolls to the lab |
 | Link check | every `github.com/.../blob/main/...` path referenced by the page exists in the repo (at time of writing); `demo.md` is linked via GitHub because Pages may transform `.md` |
-| Phase-7 audit (2026-12-20) | [`docs/phase7-review.md`](./phase7-review.md): `cargo test --locked` → 1895 passed (1885 unit/integration + 10 doc-tests), 0 failed, 4 ignored, 42 targets; 13 new independent probes; it found and the owner fixed two emitter defects (chained comparison/shift parentheses and module-scope `i32::MIN` drift), both re-audited to resolution; it also checked the four-scene gallery wiring and version discipline; `--proved` exit 0 in 1205 s with the 2,323,616 B ELF (`6f588ad3…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers. |
-| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU (`apple · metal-3`), Wave grid tab selected, 60 fps, drawing buffer 1158×622, 0 console/page errors; shows the scene selector, the animated wave terrain, both legends and refreshed v0.6.1 stats. |
+| Phase-8 audit (2026-12-20) | [`docs/phase8-review.md`](./phase8-review.md): `cargo test --locked` → 1927 passed (1917 unit/integration + 10 doc-tests), 0 failed, 4 ignored, 43 targets; 12 new independent probes; no functional defect found in `switch` / `case` / `default` parsing, semantics, lowering, emission or round-trip; INFO notes only; `--proved` exit 0 in 1218 s with the 2,362,336 B ELF (`319ff44d…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers. |
+| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU (`apple · metal-3`), Wave grid tab selected, 60 fps, drawing buffer 1158×622, 0 console/page errors; shows the scene selector, the animated wave terrain, both legends, the v0.7.0 banner and refreshed 1927-test/1218 s stats. |
 
 The page is fully static. The only browser artifact checked in is
 [`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab
-gallery with Wave grid selected at 60 fps), recaptured for v0.6.1 (phase 7).
+gallery with Wave grid selected at 60 fps), recaptured for v0.7.0 (phase 8).
 
 ---
 
@@ -829,6 +829,7 @@ gallery with Wave grid selected at 60 fps), recaptured for v0.6.1 (phase 7).
   per-format table shown above for every scenario; the CLI is not a general
   fuzzer. The JS lab mirrors only the subset listed in §5/§6. Neither replaces
   the Cargo differential suite or an audit (see
+  [`docs/phase8-review.md`](./phase8-review.md),
   [`docs/phase7-review.md`](./phase7-review.md),
   [`docs/phase6-review.md`](./phase6-review.md),
   [`docs/phase5-review.md`](./phase5-review.md),

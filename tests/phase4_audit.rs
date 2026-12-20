@@ -2267,11 +2267,28 @@ fn wgsl_parser_statement_and_error_probes() {
     assert!(matches!(m.find_function("h").unwrap().body.statements[0].kind, StatementKind::Discard));
     assert!(matches!(m.find_function("i").unwrap().body.statements[0].kind, StatementKind::ConstAssert(_)));
 
-    // Unsupported constructs.
-    assert_eq!(
-        parse_module("fn f() { switch (x) { default { } } }").unwrap_err().kind,
-        ParseErrorKind::UnsupportedConstruct
+    // `switch` is supported now: it parses into a Switch with case selectors,
+    // default clause, spans and blocks. (The old UnsupportedConstruct probe
+    // for `switch` was replaced when switch support landed.)
+    let m = parse_ok(
+        "fn f(x: i32) { switch x { case 0, 1: { break; } default { break; } } }",
     );
+    let f = m.find_function("f").unwrap();
+    match &f.body.statements[0].kind {
+        StatementKind::Switch { selector, cases } => {
+            assert_eq!(ident_name(selector), "x");
+            assert_eq!(cases.len(), 2);
+            assert_eq!(cases[0].selectors.len(), 2);
+            assert!(matches!(
+                cases[1].selectors[0],
+                wgpu_rattle::wgsl_parser::SwitchSelector::Default(_)
+            ));
+            assert_eq!(cases[0].body.statements.len(), 1);
+            assert_eq!(cases[1].body.statements.len(), 1);
+        }
+        other => panic!("switch: {other:?}"),
+    }
+    // Unsupported constructs.
     assert_eq!(parse_module("enable f16;").unwrap_err().kind, ParseErrorKind::UnsupportedConstruct);
     assert_eq!(parse_module("requires x;").unwrap_err().kind, ParseErrorKind::UnsupportedConstruct);
     assert_eq!(parse_module("diagnostic(off, derivative_uniformity);").unwrap_err().kind, ParseErrorKind::UnsupportedConstruct);

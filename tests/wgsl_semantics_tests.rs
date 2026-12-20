@@ -2114,6 +2114,243 @@ fn control_flow_conditions_and_loop_keywords() {
 }
 
 #[test]
+fn switch_valid_forms_and_nested_switch() {
+    check_ok(
+        r#"
+        const K: i32 = 2;
+
+        fn choose(x: i32) -> i32 {
+            switch x {
+                case 0: { return 10; }
+                case 1, K: { return 20; }
+                case 3, default: { return -1; }
+            }
+        }
+        fn choose_u(x: u32) -> u32 {
+            switch x {
+                case 0u: { return 1u; }
+                case 1u, 2u: { return 2u; }
+                default: { return 3u; }
+            }
+        }
+        fn nested(x: i32, y: u32) {
+            var acc: i32 = 0;
+            switch x {
+                case 0: {
+                    switch y {
+                        case 0u: { acc = 1; break; }
+                        default: { acc = 2; break; }
+                    }
+                    acc += 1;
+                }
+                case 1, 2: { acc = 3; }
+                default: {
+                    switch acc { default: { break; } }
+                }
+            }
+        }
+        "#,
+    );
+
+    // Optional colons, trailing commas and `default` among case selectors.
+    check_ok("fn f(x: i32) { switch x { case 0 { } case 1, 2, { } default { } } }");
+    check_ok("fn f(x: i32) { switch x { default: { } case 0: { } } }");
+    check_ok("fn f(x: i32) { switch x { case 0, 1: { break; } default: { break; } } }");
+    check_ok("fn f(x: i32) { switch x { case default: { } } }");
+    check_ok("fn f(x: i32) { switch x { case 1, default: { } } }");
+
+    // Abstract selectors concretize to the common concrete integer type, and
+    // to i32 when every selector is abstract.
+    check_ok("fn f() { switch 1 { case 1: { } default: { } } }");
+    check_ok("fn f() { switch 1 { case 1i: { } default: { } } }");
+    check_ok("fn f() { switch 1 { case 1u: { } default: { } } }");
+    check_ok("fn f() { switch 1u { case 1: { } default: { } } }");
+    check_ok("fn f() { switch 1u { case 1u: { } default: { } } }");
+
+    // Const case selectors: module/local consts, arithmetic and negative
+    // values.
+    check_ok("const K: i32 = 2; fn f(x: i32) { switch x { case K: { } default: { } } }");
+    check_ok("const K: u32 = 2u; fn f(x: u32) { switch x { case K: { } default: { } } }");
+    check_ok("fn f(x: i32) { const K: i32 = 2; switch x { case K: { } default: { } } }");
+    check_ok("fn f(x: i32) { switch x { case 1 + 2: { } case -1: { } default: { } } }");
+
+    // Clause bodies are separate compound-statement scopes, so shadowing
+    // across clauses is allowed.
+    check_ok(
+        "fn f(x: i32) { switch x { case 0: { let y = 1; } case 1: { let y = 2; } default: { let y = 3; } } }",
+    );
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 0: { let y = 1; } default: { let z = y; } } }",
+        SemanticErrorKind::UnknownIdentifier
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 0: { let y: i32 = true; } default: { } } }",
+        SemanticErrorKind::TypeMismatch
+    ));
+}
+
+#[test]
+fn switch_errors_selector_case_and_default_rules() {
+    // The selector must be an integer scalar.
+    assert!(has_error(
+        "fn f(x: f32) { switch x { default: { } } }",
+        SemanticErrorKind::InvalidSwitchSelector
+    ));
+    assert!(has_error(
+        "fn f(x: bool) { switch x { default: { } } }",
+        SemanticErrorKind::InvalidSwitchSelector
+    ));
+    assert!(has_error(
+        "fn f(x: vec2<i32>) { switch x { default: { } } }",
+        SemanticErrorKind::InvalidSwitchSelector
+    ));
+
+    // Exactly one default clause is required.
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 0: { } } }",
+        SemanticErrorKind::MissingSwitchDefault
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 0: { } default: { } default: { } } }",
+        SemanticErrorKind::DuplicateSwitchDefault
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case default, default: { } } }",
+        SemanticErrorKind::DuplicateSwitchDefault
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 1, default: { } case 2, default: { } } }",
+        SemanticErrorKind::DuplicateSwitchDefault
+    ));
+
+    // Case values must be unique across the whole switch.
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 0: { } case 0: { } default: { } } }",
+        SemanticErrorKind::DuplicateSwitchCase
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 0, 1 + 1: { } case 2: { } default: { } } }",
+        SemanticErrorKind::DuplicateSwitchCase
+    ));
+    assert!(has_error(
+        "const A: i32 = 1; const B: i32 = 1; fn f(x: i32) { switch x { case A, B: { } default: { } } }",
+        SemanticErrorKind::DuplicateSwitchCase
+    ));
+    assert!(has_error(
+        "fn f() { switch 1 { case 1: { } case 1u: { } default: { } } }",
+        SemanticErrorKind::DuplicateSwitchCase
+    ));
+
+    // Concrete selector/case types must match; abstract case selectors
+    // convert to the selector's concrete type.
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 1u: { } default: { } } }",
+        SemanticErrorKind::InvalidSwitchCase
+    ));
+    assert!(has_error(
+        "fn f(x: u32) { switch x { case 1i: { } default: { } } }",
+        SemanticErrorKind::InvalidSwitchCase
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 1.0: { } default: { } } }",
+        SemanticErrorKind::InvalidSwitchCase
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case true: { } default: { } } }",
+        SemanticErrorKind::InvalidSwitchCase
+    ));
+
+    // Case selectors are const-expressions and must evaluate within range.
+    assert!(has_error(
+        "fn f(x: i32) { let y = 1; switch x { case y: { } default: { } } }",
+        SemanticErrorKind::NonConstExpression
+    ));
+    assert!(has_error(
+        "var<private> G: i32 = 1; fn f(x: i32) { switch x { case G: { } default: { } } }",
+        SemanticErrorKind::NonConstExpression
+    ));
+    assert!(has_error(
+        "fn g() -> i32 { return 1; } fn f(x: i32) { switch x { case g(): { } default: { } } }",
+        SemanticErrorKind::NonConstExpression
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 1 / 0: { } default: { } } }",
+        SemanticErrorKind::InvalidConstantExpression
+    ));
+    assert!(has_error(
+        "fn f(x: u32) { switch x { case -1: { } default: { } } }",
+        SemanticErrorKind::LiteralOutOfRange
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 2147483648: { } default: { } } }",
+        SemanticErrorKind::LiteralOutOfRange
+    ));
+    // An abstract selector is concretized to the common type; that
+    // conversion must also be representable.
+    assert!(has_error(
+        "fn f() { switch -1 { case 1u: { } default: { } } }",
+        SemanticErrorKind::LiteralOutOfRange
+    ));
+    assert!(has_error(
+        "fn f() { switch 2147483648 { case 1: { } default: { } } }",
+        SemanticErrorKind::LiteralOutOfRange
+    ));
+    assert!(has_error(
+        "override N: i32; fn f(x: i32) { switch x { case N: { } default: { } } }",
+        SemanticErrorKind::InvalidSwitchCase
+    ));
+}
+
+#[test]
+fn switch_control_flow_break_continue_return_discard() {
+    // `break` targets the switch itself.
+    check_ok("fn f(x: i32) { switch x { case 0: { break; } default: { break; } } }");
+    check_ok("fn f(x: i32) { loop { switch x { case 0: { break; } default: { break; } } break; } }");
+    // A switch inside a loop body can `continue` the enclosing loop.
+    check_ok("fn f(x: i32) { for (;;) { switch x { case 0: { continue; } default: { break; } } } }");
+    // A switch inside a `continuing` block may `break` out of the switch
+    // (that does not exit the loop's continuing construct), but not
+    // `continue` the loop.
+    check_ok(
+        "fn f(x: i32) { loop { continuing { switch x { case 0: { break; } default: { break; } } break if true; } } }",
+    );
+    assert!(has_error(
+        "fn f(x: i32) { switch x { case 0: { continue; } default: { } } }",
+        SemanticErrorKind::ContinueOutsideLoop
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { loop { continuing { switch x { case 0: { continue; } default: { } } } } }",
+        SemanticErrorKind::InvalidContinue
+    ));
+    // A direct `break` in a continuing block is still invalid.
+    assert!(has_error(
+        "fn f(x: i32) { loop { continuing { break; } } }",
+        SemanticErrorKind::InvalidBreak
+    ));
+    // `return` is allowed in a switch clause (except in continuing).
+    check_ok("fn f(x: i32) -> i32 { switch x { case 0: { return 1; } default: { return 2; } } }");
+    check_ok(
+        "fn f(x: i32) -> i32 { switch x { default: { switch 1 { default: { return 1; } } } } }",
+    );
+    assert!(has_error(
+        "fn f(x: i32) -> i32 { switch x { case 0: { return 1; } default: { } } }",
+        SemanticErrorKind::MissingReturn
+    ));
+    assert!(has_error(
+        "fn f(x: i32) { loop { continuing { switch x { case 0: { return; } default: { } } } } }",
+        SemanticErrorKind::ReturnInContinuing
+    ));
+    // `discard` in a switch is only allowed when fragment-reachable.
+    check_ok(
+        "@fragment fn fs() -> @location(0) vec4<f32> { switch 0 { default: { discard; } } return vec4<f32>(0.0); }",
+    );
+    assert!(has_error(
+        "@compute @workgroup_size(1) fn cs() { switch 0 { default: { discard; } } }",
+        SemanticErrorKind::DiscardOutsideFragment
+    ));
+}
+
+#[test]
 fn return_statement_and_missing_return_analysis() {
     check_ok("fn f() -> i32 { return 1; }");
     check_ok("fn f() -> f32 { return 1; }");

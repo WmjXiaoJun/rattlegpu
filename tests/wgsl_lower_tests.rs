@@ -10,7 +10,7 @@ use wgpu_rattle::naga_ir::{
     ExpressionHandle, Function, FunctionHandle, GlobalVariable, ImageClass, ImageDimension,
     ImageQuery, Interpolation, Literal, LocalVariable, MathFunction, Module, Scalar, ScalarKind,
     ShaderStage, Statement, StorageAccess, StorageFormat, SwizzleComponent, TypeHandle, TypeInner,
-    UnaryOperator, VectorSize,
+    SwitchValue, UnaryOperator, VectorSize,
 };
 use wgpu_rattle::naga_validate::{validate_module, ValidationOptions};
 use wgpu_rattle::wgsl_lower::{lower_module, LowerError, LowerErrorKind};
@@ -2837,4 +2837,257 @@ fn lowered_modules_pass_validator_roundtrip() {
         validate_ok(&module);
         i += 1;
     }
+}
+
+// ---------------------------------------------------------------------------
+// switch / case / default lowering
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lowers_switch_to_naga_switch_cases() {
+    let source = r#"
+const MODE: i32 = 2;
+fn pick(x: i32) -> i32 {
+    switch x {
+        case 0: { return 10; }
+        case 1, MODE: { return 20; }
+        default: { return 30; }
+    }
+}
+@compute @workgroup_size(1)
+fn main() {
+    let acc = pick(0);
+    _ = acc;
+}
+"#;
+    let module = lower_ok(source);
+    check_module_invariants(&module);
+    validate_ok(&module);
+
+    let function = helper(&module, "pick");
+    assert_eq!(function.body.body.len(), 1);
+    match &function.body.body[0] {
+        Statement::Switch { selector, cases } => {
+            assert_eq!(
+                function.get_expression(*selector),
+                Some(&Expression::FunctionArgument(0))
+            );
+            assert_eq!(cases.len(), 4);
+            assert_eq!(cases[0].value, SwitchValue::I32(0));
+            assert_eq!(cases[1].value, SwitchValue::I32(1));
+            // `MODE` is a module const used as a case selector.
+            assert_eq!(cases[2].value, SwitchValue::I32(2));
+            assert_eq!(cases[3].value, SwitchValue::Default);
+            let expected = [10, 20, 20, 30];
+            let mut i: usize = 0;
+            while i < cases.len() {
+                assert!(!cases[i].fall_through, "case {} must not fall through", i);
+                assert_eq!(cases[i].body.body.len(), 1);
+                match &cases[i].body.body[0] {
+                    Statement::Return {
+                        value: Some(handle),
+                    } => {
+                        assert_eq!(
+                            function.get_expression(*handle),
+                            Some(&Expression::Literal(Literal::I32(expected[i]))),
+                            "case {} return value",
+                            i
+                        );
+                    }
+                    other => panic!("expected return, got {:?}", other),
+                }
+                i += 1;
+            }
+        }
+        other => panic!("expected switch, got {:?}", other),
+    }
+}
+
+#[test]
+fn lowers_u32_switch_and_concretizes_abstract_case_selectors() {
+    let source = r#"
+@compute @workgroup_size(1)
+fn main(@builtin(local_invocation_index) li: u32) {
+    var acc: u32 = 0u;
+    switch 1 {
+        case 1u: { acc = 1u; }
+        default: { acc = 2u; }
+    }
+    switch li {
+        case 1, 2: { acc += 3u; }
+        default: { acc += 4u; }
+    }
+    _ = acc;
+}
+"#;
+    let module = lower_ok(source);
+    check_module_invariants(&module);
+    validate_ok(&module);
+
+    let entry = ep(&module, "main", ShaderStage::Compute);
+    let function = &entry.function;
+    let switches = lowered_switches(function);
+    assert_eq!(switches.len(), 2);
+
+    // `switch 1` with a `1u` case selector is concretized to u32, so the
+    // selector literal itself is lowered as a u32 literal.
+    assert_eq!(
+        function.get_expression(switches[0].0),
+        Some(&Expression::Literal(Literal::U32(1)))
+    );
+    assert_eq!(
+        switches[0].1,
+        vec![SwitchValue::U32(1), SwitchValue::Default]
+    );
+    // `switch li` (u32) with abstract case literals 1, 2.
+    assert_eq!(
+        function.get_expression(switches[1].0),
+        Some(&Expression::FunctionArgument(0))
+    );
+    assert_eq!(
+        switches[1].1,
+        vec![
+            SwitchValue::U32(1),
+            SwitchValue::U32(2),
+            SwitchValue::Default
+        ]
+    );
+}
+
+fn lowered_switches(function: &Function) -> Vec<(ExpressionHandle, Vec<SwitchValue>)> {
+    let mut switches: Vec<(ExpressionHandle, Vec<SwitchValue>)> = Vec::new();
+    walk_block(&function.body, &mut |statement| {
+        if let Statement::Switch { selector, cases } = statement {
+            let mut values: Vec<SwitchValue> = Vec::new();
+            let mut i: usize = 0;
+            while i < cases.len() {
+                values.push(cases[i].value);
+                i += 1;
+            }
+            switches.push((*selector, values));
+        }
+    });
+    switches
+}
+
+#[test]
+fn lowers_switch_break_continue_and_nested_switch() {
+    let source = r#"
+fn helper(v: u32) -> i32 {
+    switch v {
+        case 0u: { return 1; }
+        default: { return 2; }
+    }
+}
+@compute @workgroup_size(1)
+fn main(@builtin(local_invocation_index) li: u32) {
+    var acc: i32 = 0;
+    for (var k: u32 = 0u; k < 4u; k++) {
+        switch k {
+            case 0u: { acc += 1; continue; }
+            case 1u: { break; }
+            default: { acc += 2; }
+        }
+    }
+    loop {
+        continuing {
+            switch li {
+                case 0u: { break; }
+                default: { break; }
+            }
+            break if true;
+        }
+    }
+    switch acc {
+        case 0: {
+            switch li {
+                default: { acc = helper(li); break; }
+            }
+            break;
+        }
+        default: { acc = 2; }
+    }
+    _ = acc;
+}
+"#;
+    let module = lower_ok(source);
+    check_module_invariants(&module);
+    validate_ok(&module);
+
+    let entry = ep(&module, "main", ShaderStage::Compute);
+    let function = &entry.function;
+    assert_eq!(
+        count_statements(function, &|s| matches!(s, Statement::Switch { .. })),
+        4
+    );
+    assert_eq!(
+        count_statements(function, &|s| matches!(s, Statement::Continue)),
+        1
+    );
+    // Five source `break`s plus the for-loop lowering's own break.
+    assert!(
+        count_statements(function, &|s| matches!(s, Statement::Break)) >= 5,
+        "expected lowered break statements"
+    );
+    let helper_fn = helper(&module, "helper");
+    assert_eq!(
+        count_statements(helper_fn, &|s| matches!(s, Statement::Switch { .. })),
+        1
+    );
+}
+
+#[test]
+fn lowers_switch_case_values_from_consts_and_expressions() {
+    let source = r#"
+@compute @workgroup_size(1)
+fn main(@builtin(local_invocation_index) li: u32) {
+    const LOCAL: i32 = 2;
+    var acc: i32 = 0;
+    switch li {
+        case 0u, 1u + 1u: { acc = 1; }
+        default: { acc = 2; }
+    }
+    switch acc {
+        case LOCAL: { acc = 3; }
+        case -1: { acc = 4; }
+        default: { acc = 5; }
+    }
+    switch 1 + 2 {
+        case 3u: { acc = 6; }
+        default: { acc = 7; }
+    }
+    _ = acc;
+}
+"#;
+    let module = lower_ok(source);
+    check_module_invariants(&module);
+    validate_ok(&module);
+
+    let entry = ep(&module, "main", ShaderStage::Compute);
+    let function = &entry.function;
+    let switches = lowered_switches(function);
+    assert_eq!(switches.len(), 3);
+    assert_eq!(
+        switches[0].1,
+        vec![
+            SwitchValue::U32(0),
+            // `1u + 1u` is folded by the constant evaluator.
+            SwitchValue::U32(2),
+            SwitchValue::Default
+        ]
+    );
+    assert_eq!(
+        switches[1].1,
+        vec![
+            SwitchValue::I32(2), // local const
+            SwitchValue::I32(-1),
+            SwitchValue::Default
+        ]
+    );
+    // An abstract selector expression is concretized to the common u32 type
+    // chosen by its concrete `3u` case selector.
+    assert_eq!(
+        switches[2].1,
+        vec![SwitchValue::U32(3), SwitchValue::Default]
+    );
 }

@@ -82,14 +82,30 @@
 //! Statements (`StatementKind`): empty `;`, compound blocks, `var` / `let` /
 //! `const` declarations, `return [expr];`, `if` / `else if` / `else`, `for`,
 //! `while`, `loop` with an optional `continuing { ... }` block and optional
-//! `break if expr;`, `break`, `continue`, `discard`, `const_assert expr;`,
-//! assignments (`=` and all compound assignments), `++` / `--`, phony `_ =
-//! expr;` assignments, expression statements, and call statements. A `for`
-//! initializer may be a variable/value declaration, an assignment / increment
-//! / decrement, or a call expression; its update may be any assignment,
-//! increment / decrement, call expression, or (leniently) a compound block.
-//! `else if` is represented as an `else` block containing a single nested
-//! `If` statement, mirroring naga's block-based AST.
+//! `break if expr;`, `break`, `continue`, `discard`, `switch` / `case` /
+//! `default`, `const_assert expr;`, assignments (`=` and all compound
+//! assignments), `++` / `--`, phony `_ = expr;` assignments, expression
+//! statements, and call statements. A `for` initializer may be a
+//! variable/value declaration, an assignment / increment / decrement, or a
+//! call expression; its update may be any assignment, increment / decrement,
+//! call expression, or (leniently) a compound block. `else if` is
+//! represented as an `else` block containing a single nested `If` statement,
+//! mirroring naga's block-based AST.
+//!
+//! A `switch` statement is `switch selector { <clause>+ }` where a clause is
+//! `case <selector>, ... [: ]? compound_statement` or
+//! `default [: ]? compound_statement` (WGSL makes the colon after the
+//! selector list and after `default` optional, and requires a brace-delimited
+//! compound statement as the clause body). It is represented as
+//! `StatementKind::Switch { selector, cases }`; each [`SwitchCase`] keeps its
+//! source-order `selectors` — [`SwitchSelector::Expr`] for a const-expression
+//! selector and [`SwitchSelector::Default`] for the `default` keyword — plus
+//! its `body` block and its span. Multiple selectors (`case 1, 2 { ... }`),
+//! an optional trailing comma, and `default` used as one of several case
+//! selectors (`case 1, default { ... }`) are all preserved literally. The
+//! grammar requires at least one clause; the semantic layer checks that
+//! selectors are constant integers, that exactly one default clause exists
+//! and that clause bodies are well-typed.
 //!
 //! Expressions (`Expr`, `ExprKind`): boolean, numeric (typed through the
 //! lexer's [`Number`]) and debug-printf string literals; identifiers and
@@ -159,8 +175,7 @@
 //!
 //! # Deliberate omissions
 //!
-//! * Module directives (`enable`, `requires`, `diagnostic`) and `switch` /
-//!   `case` / `default` statements are rejected with
+//! * Module directives (`enable`, `requires`, `diagnostic`) are rejected with
 //!   `ParseErrorKind::UnsupportedConstruct`. `@diagnostic(...)` is stored as
 //!   an ordinary generic attribute and has no semantic effect.
 //! * Attributes on statements, blocks, `if`/`loop`/`while` and functions'
@@ -966,6 +981,41 @@ pub struct Continuing {
     pub span: Span,
 }
 
+/// One selector of a `switch` case clause.
+///
+/// WGSL writes a case clause as `case <selector>, ... { ... }`, where each
+/// selector is either a const expression or the `default` keyword (a
+/// `default` selector makes the clause the switch's default clause). The
+/// parser keeps the selectors in source order and does not evaluate them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SwitchSelector {
+    /// A const-expression selector (evaluated and validated by the semantic
+    /// layer).
+    Expr(Expr),
+    /// The `default` keyword, with its own span. It may appear alone
+    /// (`default: { ... }`) or as one of several selectors
+    /// (`case 1, default: { ... }`).
+    Default(Span),
+}
+
+/// One `case ... { ... }` or `default ... { ... }` clause of a `switch`.
+///
+/// The clause body is always a brace-delimited [`Block`] (the WGSL grammar
+/// uses a `compound_statement`); the colon after the selector list is
+/// optional in WGSL and is not represented in the AST.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwitchCase {
+    /// The clause's selectors in source order. A `default`-alone clause has
+    /// exactly one [`SwitchSelector::Default`]; a `case` clause has one or
+    /// more selectors (possibly including `default`).
+    pub selectors: Vec<SwitchSelector>,
+    /// Body of the clause.
+    pub body: Block,
+    /// Span from the `case` / `default` keyword through the closing `}` of
+    /// the body.
+    pub span: Span,
+}
+
 /// The kind of a [`Statement`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum StatementKind {
@@ -1011,6 +1061,20 @@ pub enum StatementKind {
     Loop {
         body: Block,
         continuing: Option<Continuing>,
+    },
+    /// `switch selector { case <selectors>: { ... } default: { ... } }`.
+    ///
+    /// `cases` preserves the source order of the clauses. The colon after a
+    /// selector list and after `default` is optional in WGSL and is not
+    /// stored. Multi-selector clauses (`case 1, 2: { ... }`) and a `default`
+    /// selector combined with case selectors (`case 3, default: { ... }`) are
+    /// kept literally; the semantic layer expands/validates them.
+    Switch {
+        /// Selector expression (the value branched on).
+        selector: Expr,
+        /// `case` / `default` clauses in source order (at least one, as
+        /// required by the grammar).
+        cases: Vec<SwitchCase>,
     },
     /// `break;`
     Break,
@@ -1122,8 +1186,8 @@ pub enum ParseErrorKind {
     /// A template list was malformed (empty, unterminated, or with an
     /// unexpected argument).
     TemplateList,
-    /// A construct that this parser subset deliberately omits (`switch`,
-    /// module directives).
+    /// A construct that this parser subset deliberately omits (module
+    /// directives, attributes on `const_assert`).
     UnsupportedConstruct,
     /// Nesting exceeded [`MAX_RECURSION_DEPTH`].
     RecursionLimitExceeded,
@@ -2004,9 +2068,7 @@ impl<'a> Parser<'a> {
                 });
             }
             Some(Keyword::Switch) => {
-                return Err(self.unsupported_here(
-                    "`switch` statements are not supported by this parser subset",
-                ));
+                return self.parse_switch_statement();
             }
             Some(Keyword::True) | Some(Keyword::False) => {
                 // Boolean literals start expression statements.
@@ -2307,6 +2369,97 @@ impl<'a> Parser<'a> {
         Ok(Statement {
             kind: StatementKind::Break,
             span: Span::new(keyword.span.start, semi.span.end),
+        })
+    }
+
+    fn parse_switch_statement(&mut self) -> Result<Statement, ParseError> {
+        let keyword = self.expect_keyword(Keyword::Switch)?;
+        let selector = self.parse_expr()?;
+        self.expect_punct(Punct::LBrace)?;
+        if self.at_punct(Punct::RBrace) {
+            return Err(self.expected_error(
+                ParseErrorKind::UnexpectedToken,
+                "at least one `case` or `default` clause",
+            ));
+        }
+        let mut cases: Vec<SwitchCase> = Vec::new();
+        loop {
+            if self.at_end() {
+                return Err(self.expected_error(
+                    ParseErrorKind::UnexpectedToken,
+                    "`}` to close the switch body",
+                ));
+            }
+            if self.at_punct(Punct::RBrace) {
+                break;
+            }
+            let clause = self.parse_switch_case()?;
+            cases.push(clause);
+        }
+        let close = self.expect_punct(Punct::RBrace)?;
+        Ok(Statement {
+            kind: StatementKind::Switch { selector, cases },
+            span: Span::new(keyword.span.start, close.span.end),
+        })
+    }
+
+    fn parse_switch_case(&mut self) -> Result<SwitchCase, ParseError> {
+        let start_token = match self.peek() {
+            Some(token) => token,
+            None => {
+                return Err(self.expected_error(
+                    ParseErrorKind::UnexpectedToken,
+                    "`case` or `default`",
+                ))
+            }
+        };
+        let mut selectors: Vec<SwitchSelector> = Vec::new();
+        if start_token.is_keyword(Keyword::Case) {
+            self.pos += 1;
+            loop {
+                if self.at_keyword(Keyword::Default) {
+                    let span = self.current_span_or_eof();
+                    self.pos += 1;
+                    selectors.push(SwitchSelector::Default(span));
+                } else if self.at_punct(Punct::Colon) || self.at_punct(Punct::LBrace) {
+                    return Err(self.expected_error(
+                        ParseErrorKind::ExpectedExpression,
+                        "a case selector expression",
+                    ));
+                } else {
+                    let expr = self.parse_expr()?;
+                    selectors.push(SwitchSelector::Expr(expr));
+                }
+                if self.at_punct(Punct::Comma) {
+                    self.pos += 1;
+                    // WGSL allows an optional trailing comma in the selector
+                    // list, before the optional colon / the clause body.
+                    if self.at_punct(Punct::Colon) || self.at_punct(Punct::LBrace) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        } else if start_token.is_keyword(Keyword::Default) {
+            let span = self.current_span_or_eof();
+            self.pos += 1;
+            selectors.push(SwitchSelector::Default(span));
+        } else {
+            return Err(self.expected_error(
+                ParseErrorKind::UnexpectedToken,
+                "`case` or `default`",
+            ));
+        }
+        if self.at_punct(Punct::Colon) {
+            self.pos += 1;
+        }
+        let body = self.parse_block()?;
+        let span = Span::new(start_token.span.start, body.span.end);
+        Ok(SwitchCase {
+            selectors,
+            body,
+            span,
         })
     }
 

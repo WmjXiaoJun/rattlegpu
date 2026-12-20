@@ -156,14 +156,28 @@
 //!   integer index checks and constant out-of-bounds detection.
 //! * Statements: `let`, `var`, `const`, `return`, `if`/`else`, `for`,
 //!   `while`, `loop`/`continuing`/`break if`, `break`, `continue`,
-//!   `discard`, `const_assert`, assignments (simple and compound),
-//!   `x++` / `x--`, phony `_ = expr`, expression statements (calls only).
-//!   Control-flow checks: `break`/`continue` only in loops, not in
-//!   `continuing`, no `return` inside `continuing`, boolean conditions,
+//!   `switch`/`case`/`default`, `discard`, `const_assert`, assignments
+//!   (simple and compound), `x++` / `x--`, phony `_ = expr`, expression
+//!   statements (calls only). Control-flow checks: `break` only in loops
+//!   and switches (not directly in `continuing`), `continue` only in loop
+//!   bodies (never in `continuing`, and a `switch` does not change the
+//!   target), no `return` inside `continuing`, boolean conditions,
 //!   non-void functions must return on all paths (conservative analysis),
 //!   `discard` only in fragment-reachable functions, and discarded
 //!   `@must_use` results (user functions, constructors and built-in
 //!   functions) are rejected as call statements.
+//!
+//! A `switch` statement follows the WGSL rules: the selector and every case
+//! selector must be an integer scalar (i32, u32, or an abstract-int
+//! expression, which is concretized to the common concrete type; if every
+//! selector is abstract the type is i32). Case selector expressions must be
+//! const-expressions and are evaluated; their values must be unique across
+//! the whole switch, and there must be exactly one `default` selector (a
+//! `default`-alone clause or `default` inside a `case` selector list),
+//! appearing at most once in each selector list. Each clause body is a
+//! separate compound-statement scope and is type-checked in place; WGSL
+//! clauses do not fall through, so reaching the end of a clause exits the
+//! switch (no trailing `break` is required). Nested switches are supported.
 //!
 //! ## Entry points
 //!
@@ -248,8 +262,17 @@
 //!   kinds and argument counts are checked, coordinate dimensions/offsets
 //!   are only loosely validated.
 //! * **No uniformity/behavior analysis**, no pipeline-creation rules, no
-//!   `switch`/directives (the parser rejects them), no PHI/pointer
-//!   alias analysis, no full naga validation.
+//!   module directives (the parser rejects them), no PHI/pointer alias
+//!   analysis, no full naga validation.
+//! * **`switch` case selectors** are evaluated with the small internal
+//!   constant evaluator (the same one used for `const_assert` and array
+//!   lengths), so a case selector whose value the mini evaluator cannot
+//!   compute (for example a `bitcast` in a const-expression) is rejected
+//!   with [`SemanticErrorKind::InvalidSwitchCase`] even though WGSL might
+//!   accept it. As elsewhere in this module, an `override` with a default
+//!   value is approximated as that default value, so it is accepted as a
+//!   case selector just like a `const`; an `override` without a default is
+//!   rejected.
 //! * **Diagnostics**: all recoverable errors are collected (up to
 //!   [`MAX_ERRORS`]) and sorted by span start; errors share the same start
 //!   offset keep their discovery order. Checking continues after errors to
@@ -267,7 +290,8 @@ use crate::wgsl_lexer::{Number, SourcePosition, Span};
 use crate::wgsl_parser::{
     find_attribute, AliasDecl, Attribute, BinaryOp, Block, ConstDecl, Expr, ExprKind, FunctionDecl,
     Literal, Module, ModuleItem, OverrideDecl, Scalar, ShaderStage, Statement, StatementKind,
-    StructDecl, TemplateArg, Type as AstType, TypeKind, UnaryOp, VarDecl,
+    StructDecl, SwitchCase, SwitchSelector, TemplateArg, Type as AstType, TypeKind, UnaryOp,
+    VarDecl,
 };
 
 /// Upper bound on the number of diagnostics collected for one module.
@@ -850,15 +874,32 @@ pub enum SemanticErrorKind {
     /// A `return` statement appears inside a `continuing` block (or for-loop
     /// update clause, which behaves like one).
     ReturnInContinuing,
-    /// `break` outside any loop.
+    /// `break` outside any loop or `switch`.
     BreakOutsideLoop,
     /// `continue` outside any loop.
     ContinueOutsideLoop,
-    /// `break` inside a `continuing` block (use `break if`).
+    /// A `break` that would exit a loop's `continuing` block (use `break if`
+    /// instead). A `break` inside a `switch` nested in the `continuing` block
+    /// only exits that `switch` and is allowed.
     InvalidBreak,
     /// `continue` targeting the enclosing loop from inside its `continuing`
     /// block.
     InvalidContinue,
+    /// A `switch` selector expression is not an integer scalar (`i32`, `u32`
+    /// or an abstract-integer expression).
+    InvalidSwitchSelector,
+    /// A `switch` case selector is not a constant integer expression of the
+    /// selector's concrete type, cannot be evaluated, or is structurally
+    /// malformed.
+    InvalidSwitchCase,
+    /// Two `switch` case selector expressions evaluate to the same value.
+    DuplicateSwitchCase,
+    /// A `switch` statement has no `default` selector (`default`-alone clause
+    /// or `default` in a `case` selector list).
+    MissingSwitchDefault,
+    /// A `switch` has more than one `default` selector (whether in one
+    /// selector list or across clauses).
+    DuplicateSwitchDefault,
     /// A condition (if/while/for/break if) or `const_assert` expression is
     /// not `bool`.
     NonBoolCondition,
@@ -1976,6 +2017,16 @@ struct LoopFrame {
     in_continuing: bool,
 }
 
+/// The construct a `break` statement would exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BreakTarget {
+    /// A `loop` / `for` / `while` body (`break` exits the loop).
+    Loop,
+    /// A `switch` clause body (`break` exits the switch, even when the
+    /// switch is nested inside a `continuing` block).
+    Switch,
+}
+
 struct CallEdge {
     caller: usize,
     callee: usize,
@@ -2080,6 +2131,7 @@ struct Checker<'a> {
     current_function: Option<usize>,
     current_return: Option<Type>,
     loop_stack: Vec<LoopFrame>,
+    break_stack: Vec<BreakTarget>,
     continuing_depth: usize,
     const_context_depth: usize,
     discard_sites: Vec<DiscardSite>,
@@ -2126,6 +2178,7 @@ impl<'a> Checker<'a> {
             current_function: None,
             current_return: None,
             loop_stack: Vec::new(),
+            break_stack: Vec::new(),
             continuing_depth: 0,
             const_context_depth: 0,
             discard_sites: Vec::new(),
@@ -9678,6 +9731,29 @@ fn stmt_always_returns(stmt: &Statement) -> bool {
             }
             block_always_returns(body)
         }
+        StatementKind::Switch { cases, .. } => {
+            if cases.len() == 0 {
+                return false;
+            }
+            let mut has_default = false;
+            let mut all_return = true;
+            let mut i: usize = 0;
+            while i < cases.len() {
+                let mut j: usize = 0;
+                while j < cases[i].selectors.len() {
+                    match &cases[i].selectors[j] {
+                        SwitchSelector::Default(_) => has_default = true,
+                        SwitchSelector::Expr(_) => {}
+                    }
+                    j += 1;
+                }
+                if !block_always_returns(&cases[i].body) {
+                    all_return = false;
+                }
+                i += 1;
+            }
+            has_default && all_return
+        }
         _ => false,
     }
 }
@@ -9732,6 +9808,9 @@ fn stmt_has_break_to_enclosing_loop(stmt: &Statement) -> bool {
             let _ = body;
             false
         }
+        // Breaks in a switch target the switch, not an enclosing loop (a
+        // switch nested in a loop body does not make the loop breakable).
+        StatementKind::Switch { .. } => false,
         _ => false,
     }
 }
@@ -10565,6 +10644,7 @@ impl<'a> Checker<'a> {
         self.current_return = info.result.clone();
         self.scopes.clear();
         self.loop_stack.clear();
+        self.break_stack.clear();
         self.continuing_depth = 0;
         self.push_scope();
         let mut i: usize = 0;
@@ -10593,6 +10673,7 @@ impl<'a> Checker<'a> {
         self.current_return = None;
         self.scopes.clear();
         self.loop_stack.clear();
+        self.break_stack.clear();
         self.continuing_depth = 0;
     }
 
@@ -10639,25 +10720,39 @@ impl<'a> Checker<'a> {
                 self.loop_stack.push(LoopFrame {
                     in_continuing: false,
                 });
+                self.break_stack.push(BreakTarget::Loop);
                 self.check_block(body);
+                self.break_stack.pop();
                 self.loop_stack.pop();
             }
             StatementKind::Loop { body, continuing } => self.check_loop(body, continuing.as_ref()),
+            StatementKind::Switch { selector, cases } => {
+                self.check_switch(selector, cases, stmt.span);
+            }
             StatementKind::Break => {
-                if self.loop_stack.len() == 0 {
-                    self.err(
-                        SemanticErrorKind::BreakOutsideLoop,
-                        stmt.span,
-                        "break statement must be inside a loop",
-                    );
-                } else {
-                    let len = self.loop_stack.len();
-                    if self.loop_stack[len - 1].in_continuing {
+                let mut target: Option<BreakTarget> = None;
+                if self.break_stack.len() > 0 {
+                    let index = self.break_stack.len() - 1;
+                    target = Some(self.break_stack[index]);
+                }
+                match target {
+                    None => {
                         self.err(
-                            SemanticErrorKind::InvalidBreak,
+                            SemanticErrorKind::BreakOutsideLoop,
                             stmt.span,
-                            "break must not be used inside a continuing block (use break if)",
+                            "break statement must be inside a loop or switch",
                         );
+                    }
+                    Some(BreakTarget::Switch) => {}
+                    Some(BreakTarget::Loop) => {
+                        let len = self.loop_stack.len();
+                        if len > 0 && self.loop_stack[len - 1].in_continuing {
+                            self.err(
+                                SemanticErrorKind::InvalidBreak,
+                                stmt.span,
+                                "break must not be used inside a continuing block (use break if)",
+                            );
+                        }
                     }
                 }
             }
@@ -10722,6 +10817,7 @@ impl<'a> Checker<'a> {
         self.loop_stack.push(LoopFrame {
             in_continuing: false,
         });
+        self.break_stack.push(BreakTarget::Loop);
         if let Some(init_stmt) = init {
             self.check_statement(init_stmt);
         }
@@ -10738,6 +10834,7 @@ impl<'a> Checker<'a> {
             self.continuing_depth -= 1;
             self.loop_stack[len - 1].in_continuing = false;
         }
+        self.break_stack.pop();
         self.loop_stack.pop();
         self.pop_scope();
     }
@@ -10747,6 +10844,7 @@ impl<'a> Checker<'a> {
         self.loop_stack.push(LoopFrame {
             in_continuing: false,
         });
+        self.break_stack.push(BreakTarget::Loop);
         let mut i: usize = 0;
         while i < body.statements.len() {
             let stmt = &body.statements[i];
@@ -10772,8 +10870,316 @@ impl<'a> Checker<'a> {
             self.loop_stack[len - 1].in_continuing = false;
             self.pop_scope();
         }
+        self.break_stack.pop();
         self.loop_stack.pop();
         self.pop_scope();
+    }
+
+    fn report_switch_case_type(&mut self, span: Span, found: &Type, expected: ScalarType) {
+        let mut message = String::new();
+        if *found == Type::Error {
+            return;
+        }
+        let is_integer_scalar = match found {
+            Type::Scalar(s) => s.is_integer(),
+            _ => false,
+        };
+        if !is_integer_scalar {
+            message.push_str("switch case selector must be an integer scalar, found ");
+            message.push_str(self.type_name(found).as_str());
+            self.err_owned(SemanticErrorKind::InvalidSwitchCase, span, message);
+        } else {
+            message.push_str("switch case selector type ");
+            message.push_str(self.type_name(found).as_str());
+            message.push_str(" does not match switch selector type ");
+            message.push_str(expected.name());
+            self.err_owned(SemanticErrorKind::InvalidSwitchCase, span, message);
+        }
+    }
+
+    fn report_switch_case_eval_error(&mut self, err: ConstEvalError) {
+        match err.kind {
+            ConstEvalErrorKind::DivisionByZero
+            | ConstEvalErrorKind::Overflow
+            | ConstEvalErrorKind::OutOfRange
+            | ConstEvalErrorKind::InvalidOperation => {
+                self.err_owned(
+                    SemanticErrorKind::InvalidConstantExpression,
+                    err.span,
+                    err.message,
+                );
+            }
+            ConstEvalErrorKind::OverrideWithoutDefault
+            | ConstEvalErrorKind::Unsupported => {
+                let mut message = String::new();
+                message.push_str("switch case selector: ");
+                message.push_str(err.message.as_str());
+                self.err_owned(SemanticErrorKind::InvalidSwitchCase, err.span, message);
+            }
+            // Unknown identifiers, non-const references and type errors were
+            // already reported by `check_expr` in const context.
+            _ => {}
+        }
+    }
+
+    fn record_switch_case_value(&mut self, seen: &mut Vec<i64>, value: i64, span: Span) {
+        let mut duplicate = false;
+        let mut i: usize = 0;
+        while i < seen.len() {
+            if seen[i] == value {
+                duplicate = true;
+                break;
+            }
+            i += 1;
+        }
+        if duplicate {
+            let mut message = String::new();
+            message.push_str("duplicate switch case selector value ");
+            append_i64(&mut message, value);
+            self.err_owned(SemanticErrorKind::DuplicateSwitchCase, span, message);
+        } else {
+            seen.push(value);
+        }
+    }
+
+    fn check_switch(&mut self, selector: &Expr, cases: &[SwitchCase], stmt_span: Span) {
+        let selector_ty = self.check_expr(selector).ty;
+        let selector_is_abstract = match &selector_ty {
+            Type::Scalar(ScalarType::AbstractInt) => true,
+            _ => false,
+        };
+        // The concrete integer scalar type shared by the selector and all
+        // case selectors. `None` means no concrete type has been seen yet;
+        // if every selector is abstract, WGSL concretizes the switch to i32.
+        let mut concrete: Option<ScalarType> = None;
+        match &selector_ty {
+            Type::Scalar(ScalarType::I32) => {
+                concrete = Some(ScalarType::I32);
+            }
+            Type::Scalar(ScalarType::U32) => {
+                concrete = Some(ScalarType::U32);
+            }
+            Type::Scalar(ScalarType::AbstractInt) => {}
+            Type::Error => {
+                // A diagnostic was already produced for the selector.
+            }
+            _ => {
+                let mut message = String::new();
+                message.push_str("switch selector must be an integer scalar (i32 or u32), found ");
+                message.push_str(self.type_name(&selector_ty).as_str());
+                self.err_owned(
+                    SemanticErrorKind::InvalidSwitchSelector,
+                    selector.span,
+                    message,
+                );
+            }
+        }
+
+        // Pass 1: type-check every case selector in const context, record its
+        // type, settle the common concrete integer scalar type and count
+        // default selectors.
+        let mut selector_types: Vec<(Span, Type)> = Vec::new();
+        let mut default_seen = false;
+        let mut i: usize = 0;
+        while i < cases.len() {
+            let case = &cases[i];
+            if case.selectors.len() == 0 {
+                self.err(
+                    SemanticErrorKind::InvalidSwitchCase,
+                    case.span,
+                    "a switch clause must have at least one `case` or `default` selector",
+                );
+            }
+            let mut j: usize = 0;
+            while j < case.selectors.len() {
+                match &case.selectors[j] {
+                    SwitchSelector::Default(span) => {
+                        if default_seen {
+                            self.err(
+                                SemanticErrorKind::DuplicateSwitchDefault,
+                                *span,
+                                "a switch may have only one `default` selector",
+                            );
+                        } else {
+                            default_seen = true;
+                        }
+                    }
+                    SwitchSelector::Expr(expr) => {
+                        self.const_context_depth += 1;
+                        let ty = self.check_expr(expr).ty;
+                        self.const_context_depth -= 1;
+                        match &ty {
+                            Type::Scalar(ScalarType::I32) => match concrete {
+                                Some(existing) => {
+                                    if existing != ScalarType::I32 {
+                                        self.report_switch_case_type(
+                                            expr.span,
+                                            &ty,
+                                            existing,
+                                        );
+                                    }
+                                }
+                                None => {
+                                    concrete = Some(ScalarType::I32);
+                                }
+                            },
+                            Type::Scalar(ScalarType::U32) => match concrete {
+                                Some(existing) => {
+                                    if existing != ScalarType::U32 {
+                                        self.report_switch_case_type(
+                                            expr.span,
+                                            &ty,
+                                            existing,
+                                        );
+                                    }
+                                }
+                                None => {
+                                    concrete = Some(ScalarType::U32);
+                                }
+                            },
+                            Type::Scalar(ScalarType::AbstractInt) => {}
+                            Type::Error => {}
+                            _ => {
+                                self.report_switch_case_type(
+                                    expr.span,
+                                    &ty,
+                                    ScalarType::I32,
+                                );
+                            }
+                        }
+                        selector_types.push((expr.span, ty));
+                    }
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        let target = match concrete {
+            Some(scalar) => scalar,
+            None => ScalarType::I32,
+        };
+
+        // Pass 2: evaluate every compatible case selector as a constant,
+        // coerce it to the common concrete type and check for duplicate
+        // values across the whole switch.
+        let target_ty = Type::Scalar(target);
+        // An abstract selector is a const-expression; concretizing it to the
+        // switch's common concrete type must be representable (for example
+        // `switch -1 { case 1u: {} default: {} }` is out of range for u32).
+        if selector_is_abstract {
+            match self.eval_const_expr(selector) {
+                Ok(raw) => match self.coerce_const_value(raw, &target_ty, selector.span) {
+                    Ok(_) => {}
+                    Err(err) => {
+                        if err.kind == ConstEvalErrorKind::OutOfRange {
+                            let mut message = String::new();
+                            message.push_str(
+                                "switch selector value is not representable in type ",
+                            );
+                            message.push_str(target.name());
+                            self.err_owned(
+                                SemanticErrorKind::LiteralOutOfRange,
+                                selector.span,
+                                message,
+                            );
+                        } else {
+                            self.report_switch_case_eval_error(err);
+                        }
+                    }
+                },
+                Err(err) => self.report_switch_case_eval_error(err),
+            }
+        }
+        let mut seen_values: Vec<i64> = Vec::new();
+        let mut type_index: usize = 0;
+        i = 0;
+        while i < cases.len() {
+            let case = &cases[i];
+            let mut j: usize = 0;
+            while j < case.selectors.len() {
+                match &case.selectors[j] {
+                    SwitchSelector::Default(_) => {}
+                    SwitchSelector::Expr(expr) => {
+                        let ty = selector_types[type_index].1.clone();
+                        type_index += 1;
+                        let compatible = match &ty {
+                            Type::Scalar(ScalarType::AbstractInt) => true,
+                            Type::Scalar(ScalarType::I32) => target == ScalarType::I32,
+                            Type::Scalar(ScalarType::U32) => target == ScalarType::U32,
+                            _ => false,
+                        };
+                        if !compatible {
+                            j += 1;
+                            continue;
+                        }
+                        match self.eval_const_expr(expr) {
+                            Ok(raw) => match self.coerce_const_value(raw, &target_ty, expr.span) {
+                                Ok(ConstValue::I32(value)) => {
+                                    self.record_switch_case_value(
+                                        &mut seen_values,
+                                        value as i64,
+                                        expr.span,
+                                    );
+                                }
+                                Ok(ConstValue::U32(value)) => {
+                                    self.record_switch_case_value(
+                                        &mut seen_values,
+                                        value as i64,
+                                        expr.span,
+                                    );
+                                }
+                                Ok(_) => {
+                                    self.err(
+                                        SemanticErrorKind::InvalidSwitchCase,
+                                        expr.span,
+                                        "switch case selector must evaluate to an integer scalar",
+                                    );
+                                }
+                                Err(err) => {
+                                    if err.kind == ConstEvalErrorKind::OutOfRange {
+                                        let mut message = String::new();
+                                        message.push_str("switch case selector value is not representable in type ");
+                                        message.push_str(target.name());
+                                        self.err_owned(
+                                            SemanticErrorKind::LiteralOutOfRange,
+                                            expr.span,
+                                            message,
+                                        );
+                                    } else {
+                                        self.report_switch_case_eval_error(err);
+                                    }
+                                }
+                            },
+                            Err(err) => {
+                                self.report_switch_case_eval_error(err);
+                            }
+                        }
+                    }
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+
+        if !default_seen {
+            self.err(
+                SemanticErrorKind::MissingSwitchDefault,
+                stmt_span,
+                "switch statement must have exactly one `default` clause",
+            );
+        }
+
+        // Clause bodies are separate compound-statement scopes. Inside a
+        // switch clause `break` targets the switch (also when the switch is
+        // nested in a loop's continuing block); `continue` still targets the
+        // nearest enclosing loop, if any.
+        self.break_stack.push(BreakTarget::Switch);
+        i = 0;
+        while i < cases.len() {
+            self.check_block(&cases[i].body);
+            i += 1;
+        }
+        self.break_stack.pop();
     }
 
     fn check_local_var(&mut self, decl: &VarDecl) {
@@ -11399,9 +11805,3 @@ impl<'a> Checker<'a> {
         }
     }
 }
-
-
-
-
-
-

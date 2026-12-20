@@ -51,8 +51,12 @@
 //! * **Statements**: `let` (named expressions), local `var` (explicit
 //!   `Statement::Store`, `LocalVariable::init` is always `None`), local
 //!   `const`, blocks and lexical scopes, `return`, `if`/`else`, `for`,
-//!   `while`, `loop`/`continuing`/`break if`, `break`, `continue`, `discard`,
-//!   `_ = expr`, simple and compound assignment, `++`/`--`, expression
+//!   `while`, `loop`/`continuing`/`break if`, `switch` (multi-selector
+//!   clauses and `default` among the selectors are expanded to naga
+//!   [`naga_ir::SwitchCase`] entries with cloned clause bodies; selectors are
+//!   evaluated as constants and lowered to [`naga_ir::SwitchValue`],
+//!   `break` inside a clause exits the switch), `break`, `continue`,
+//!   `discard`, `_ = expr`, simple and compound assignment, `++`/`--`, expression
 //!   statements, helper calls, atomics, barriers, `workgroupUniformLoad` and
 //!   `textureStore`.
 //! * **Expressions**: literals (with abstract-numeric concretization and
@@ -93,7 +97,18 @@
 //!   Complex override-sized array lengths other than a single override
 //!   identifier (e.g. `array<f32, N * 2>`) are rejected; expressions using
 //!   overrides with defaults are constant-folded to `ArraySize::Constant`.
-//! * `switch` is not part of the parser AST subset and is not lowered.
+//! * `switch`: a WGSL clause with several selectors (`case 1, 2: { ... }`)
+//!   or `default` combined with case selectors is lowered to one
+//!   [`naga_ir::SwitchCase`] per selector, each with its own copy of the
+//!   clause body. Re-emission therefore expands such a clause into several
+//!   single-selector clauses, and the body's expression/`let` handles are
+//!   duplicated accordingly. The switch selector type is settled the same
+//!   way as the semantic checker (the common concrete integer scalar type of
+//!   the selector and all case selectors, i32 when all are abstract), and
+//!   abstract selectors are converted to it. Case selector values are
+//!   evaluated with [`crate::wgsl_const_eval`] against the module constants
+//!   (and local `const`s declared before the switch), so a selector value
+//!   the semantic mini evaluator could not compute does not reach lowering.
 //! * Handles (texture/sampler/binding array) are only supported at module
 //!   scope, as in WGSL.
 //! * Local `var`/`let`/`const` types are re-resolved from the AST (the
@@ -114,8 +129,9 @@ use crate::wgsl_parser as ast;
 use crate::wgsl_parser::{
     Attribute, BinaryOp as AstBinaryOp, Block as AstBlock, ConstDecl, Expr, ExprKind,
     FunctionDecl, Literal as AstLiteral, Module as AstModule, ModuleItem, OverrideDecl,
-    ShaderStage as AstStage, Statement as AstStatement, StatementKind, StructDecl, TemplateArg,
-    Type as AstType, TypeKind, UnaryOp as AstUnaryOp, VarDecl,
+    ShaderStage as AstStage, Statement as AstStatement, StatementKind, StructDecl,
+    SwitchCase as AstSwitchCase, SwitchSelector, TemplateArg, Type as AstType, TypeKind,
+    UnaryOp as AstUnaryOp, VarDecl,
 };
 use crate::wgsl_semantics as sem;
 use crate::wgsl_semantics::{
@@ -3303,6 +3319,104 @@ pub fn lower_module(
 }
 
 // ===========================================================================
+// Switch case selector constants
+// ===========================================================================
+
+/// A switch case selector constant before conversion to the switch's common
+/// concrete integer type.
+enum SwitchCaseConstant {
+    Default,
+    AbstractInt(i64),
+    I32(i32),
+    U32(u32),
+}
+
+fn eval_switch_case_constant(
+    env: &ceval::ConstEnv,
+    expr: &Expr,
+) -> Result<SwitchCaseConstant, LowerError> {
+    match ceval::evaluate_expr(expr, env) {
+        Ok(ceval::ConstValue::Scalar(scalar)) => match scalar {
+            ceval::ScalarValue::AbstractInt(value) => {
+                Ok(SwitchCaseConstant::AbstractInt(value))
+            }
+            ceval::ScalarValue::I32(value) => Ok(SwitchCaseConstant::I32(value)),
+            ceval::ScalarValue::U32(value) => Ok(SwitchCaseConstant::U32(value)),
+            _ => Err(error(
+                LowerErrorKind::TypeMismatch,
+                "switch case selector must evaluate to an integer scalar",
+                expr.span,
+            )),
+        },
+        Ok(_) => Err(error(
+            LowerErrorKind::TypeMismatch,
+            "switch case selector must evaluate to an integer scalar",
+            expr.span,
+        )),
+        Err(_) => Err(error(
+            LowerErrorKind::InvalidModule,
+            "switch case selector could not be evaluated as a constant integer",
+            expr.span,
+        )),
+    }
+}
+
+fn switch_value_from_constant(
+    constant: &SwitchCaseConstant,
+    target: ScalarType,
+    span: Span,
+) -> Result<ir::SwitchValue, LowerError> {
+    match constant {
+        SwitchCaseConstant::Default => Ok(ir::SwitchValue::Default),
+        SwitchCaseConstant::AbstractInt(value) => match target {
+            ScalarType::I32 => {
+                if *value < i32::MIN as i64 || *value > i32::MAX as i64 {
+                    Err(error(
+                        LowerErrorKind::InvalidModule,
+                        "switch case selector value is out of range for i32",
+                        span,
+                    ))
+                } else {
+                    Ok(ir::SwitchValue::I32(*value as i32))
+                }
+            }
+            ScalarType::U32 => {
+                if *value < 0 || *value > u32::MAX as i64 {
+                    Err(error(
+                        LowerErrorKind::InvalidModule,
+                        "switch case selector value is out of range for u32",
+                        span,
+                    ))
+                } else {
+                    Ok(ir::SwitchValue::U32(*value as u32))
+                }
+            }
+            _ => Err(error(
+                LowerErrorKind::TypeMismatch,
+                "switch selector must have an i32 or u32 type",
+                span,
+            )),
+        },
+        SwitchCaseConstant::I32(value) => match target {
+            ScalarType::I32 => Ok(ir::SwitchValue::I32(*value)),
+            _ => Err(error(
+                LowerErrorKind::TypeMismatch,
+                "an i32 switch case does not match a u32 selector",
+                span,
+            )),
+        },
+        SwitchCaseConstant::U32(value) => match target {
+            ScalarType::U32 => Ok(ir::SwitchValue::U32(*value)),
+            _ => Err(error(
+                LowerErrorKind::TypeMismatch,
+                "a u32 switch case does not match an i32 selector",
+                span,
+            )),
+        },
+    }
+}
+
+// ===========================================================================
 // Statement lowering
 // ===========================================================================
 
@@ -3417,6 +3531,12 @@ impl<'a> Lowerer<'a> {
             StatementKind::Loop { body, continuing } => {
                 self.lower_loop_stmt(ctx, body, continuing.as_ref(), out, span)?;
             }
+            StatementKind::Switch {
+                selector,
+                cases,
+            } => {
+                self.lower_switch_stmt(ctx, selector, cases, out, span)?;
+            }
             StatementKind::Break => {
                 ctx.flush_pending(out);
                 out.push(ir::Statement::Break);
@@ -3448,6 +3568,145 @@ impl<'a> Lowerer<'a> {
             }
         }
         ctx.flush_pending(out);
+        Ok(())
+    }
+
+    fn lower_switch_stmt(
+        &mut self,
+        ctx: &mut ExprCtx,
+        selector: &Expr,
+        cases: &[AstSwitchCase],
+        out: &mut Vec<ir::Statement>,
+        _span: Span,
+    ) -> Result<(), LowerError> {
+        let env = ctx.const_env_clone(&self.base_env);
+
+        // Evaluate every case selector as a constant and look for a concrete
+        // integer scalar type among them. The common type of the selector and
+        // all case selectors is settled together (abstract-int expressions
+        // are concretized to it; all-abstract switches become i32), matching
+        // the semantic checker.
+        let mut constants: Vec<Vec<SwitchCaseConstant>> = Vec::new();
+        let mut concrete: Option<ScalarType> = None;
+        let mut i: usize = 0;
+        while i < cases.len() {
+            let mut row: Vec<SwitchCaseConstant> = Vec::new();
+            let mut j: usize = 0;
+            while j < cases[i].selectors.len() {
+                match &cases[i].selectors[j] {
+                    SwitchSelector::Default(_) => {
+                        row.push(SwitchCaseConstant::Default);
+                    }
+                    SwitchSelector::Expr(expr) => {
+                        let constant = eval_switch_case_constant(&env, expr)?;
+                        match &constant {
+                            SwitchCaseConstant::I32(_) => match concrete {
+                                Some(existing) => {
+                                    if existing != ScalarType::I32 {
+                                        return Err(error(
+                                            LowerErrorKind::TypeMismatch,
+                                            "switch case selector types conflict between i32 and u32",
+                                            expr.span,
+                                        ));
+                                    }
+                                }
+                                None => concrete = Some(ScalarType::I32),
+                            },
+                            SwitchCaseConstant::U32(_) => match concrete {
+                                Some(existing) => {
+                                    if existing != ScalarType::U32 {
+                                        return Err(error(
+                                            LowerErrorKind::TypeMismatch,
+                                            "switch case selector types conflict between i32 and u32",
+                                            expr.span,
+                                        ));
+                                    }
+                                }
+                                None => concrete = Some(ScalarType::U32),
+                            },
+                            _ => {}
+                        }
+                        row.push(constant);
+                    }
+                }
+                j += 1;
+            }
+            constants.push(row);
+            i += 1;
+        }
+
+        // When the case selectors already pin a concrete type, pass it as
+        // the expected type so an abstract selector expression is lowered
+        // directly at that type.
+        let expected: Option<SemType> = match concrete {
+            Some(scalar) => Some(SemType::Scalar(scalar)),
+            None => None,
+        };
+        let mut value = self.lower_value(ctx, selector, expected.as_ref())?;
+        let selector_scalar = match &value.ty {
+            SemType::Scalar(ScalarType::I32) => ScalarType::I32,
+            SemType::Scalar(ScalarType::U32) => ScalarType::U32,
+            SemType::Scalar(ScalarType::AbstractInt) => {
+                let scalar = match concrete {
+                    Some(existing) => existing,
+                    None => ScalarType::I32,
+                };
+                let target_ty = SemType::Scalar(scalar);
+                value = self.ensure_assignable(ctx, value, &target_ty, selector.span)?;
+                scalar
+            }
+            _ => {
+                let mut message = String::new();
+                append_str(&mut message, "switch selector must be an integer scalar, found ");
+                append_str(&mut message, self.sem.type_name(&value.ty).as_str());
+                return Err(error_text(
+                    LowerErrorKind::TypeMismatch,
+                    message,
+                    selector.span,
+                ));
+            }
+        };
+        let target = match concrete {
+            Some(scalar) => {
+                if scalar != selector_scalar {
+                    return Err(error(
+                        LowerErrorKind::TypeMismatch,
+                        "switch selector type does not match its case selector types",
+                        selector.span,
+                    ));
+                }
+                scalar
+            }
+            None => selector_scalar,
+        };
+        ctx.flush_pending(out);
+
+        // A WGSL clause may carry several selectors (and `default` among
+        // them); naga's `SwitchCase` has one value per case, so each selector
+        // gets a case entry with its own lowered copy of the clause body.
+        let mut lowered_cases: Vec<ir::SwitchCase> = Vec::new();
+        i = 0;
+        while i < cases.len() {
+            let case = &cases[i];
+            let mut j: usize = 0;
+            while j < case.selectors.len() {
+                let switch_value =
+                    switch_value_from_constant(&constants[i][j], target, case.span)?;
+                let mut body: Vec<ir::Statement> = Vec::new();
+                self.lower_block_into(ctx, &case.body, &mut body)?;
+                ctx.flush_pending(&mut body);
+                lowered_cases.push(ir::SwitchCase::new(
+                    switch_value,
+                    ir::Block::from_vec(body),
+                ));
+                j += 1;
+            }
+            i += 1;
+        }
+        out.push(ir::Statement::Switch {
+            selector: value.handle,
+            cases: lowered_cases,
+        });
         Ok(())
     }
 

@@ -34,3 +34,5 @@ Earlier provisional `v1.x` labels were withdrawn and renumbered to `v0.1.0`–`v
 * `v0.6.0` — Naga-style IR, WGSL lowering and IR validator.
 * `v0.6.1` — more Render Lab scenes, IR→WGSL emitter and round-trip pipeline,
   version-control hardening (this guide + `VERSION`).
+* `v0.7.0` — WGSL `switch` / `case` / `default` support end-to-end (parser,
+  semantics, lowering, emit round-trip; new functional language surface).
