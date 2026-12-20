@@ -9,6 +9,13 @@
 > present. Remaining copy-command orchestration, texture-view validation and
 > bind-group entry/dynamic-offset work is still out of scope.
 >
+> **Phase-7 addendum (2026-12-20):** a round-trip WGSL emitter
+> (`src/wgsl_emit.rs`) and a stage-aware compiler pipeline
+> (`src/wgsl_pipeline.rs`: parse → semantics → lower → validate → emit) are
+> now implemented; see `docs/phase7-review.md`. This is a WGSL round-trip
+> back-end for the IR subset, not SPIR-V/GLSL/MSL code generation and not a
+> GPU backend.
+>
 > **Phase-6 addendum (2026-12-20):** a Naga-style IR data model
 > (`src/naga_ir.rs`), WGSL AST/semantic-program → IR lowering
 > (`src/wgsl_lower.rs`), and an IR validator (`src/naga_validate.rs`) are now

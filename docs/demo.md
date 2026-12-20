@@ -5,38 +5,42 @@ RattleGPU has two small front ends:
 - **`examples/demo.rs`** — a 16-scenario terminal report that calls the real
   `wgpu_rattle` validators and exits non-zero on any mismatch. This is the
   authoritative demo.
-- **`docs/index.html` + `docs/demo.css` + `docs/demo.js` + `docs/scene.js`** —
-  a self-contained, offline showcase with a live **Render Lab** (a 3D crystal
-  drawn by the browser's GPU through WebGPU or WebGL2, with a Canvas 2D
-  fallback) and a live Validation Lab (texture descriptor, copy layout,
-  limits). The Validation Lab is a deliberately small JavaScript **mirror** of
-  the Rust rules, not the implementation under proof; the Render Lab is a real
-  browser render and a showcase, not part of the proof.
+- **`docs/index.html` + `docs/demo.css` + `docs/demo.js` + `docs/scene.js` +
+  `docs/scenes.js`** — a self-contained, offline showcase with a live
+  **Render Lab** gallery (four selectable scenes — crystal, wave grid, particle
+  vortex, fractal plasma — drawn by the browser's GPU through WebGPU or WebGL2,
+  with a Canvas 2D fallback) and a live Validation Lab (texture descriptor,
+  copy layout, limits). The Validation Lab is a deliberately small JavaScript
+  **mirror** of the Rust rules, not the implementation under proof; the Render
+  Lab is a real browser render and a showcase, not part of the proof.
 
 Everything here works without Rattle installed and without any network
-resource. The only files the site loads are the four local assets next to
+resource. The only files the site loads are the five local assets next to
 `index.html` (plus a data-URI favicon).
 
 | Path | Role |
 |---|---|
 | [`examples/demo.rs`](../examples/demo.rs) | 16 validation scenarios, human report, `--json`, `--quiet`, colour control |
 | [`docs/index.html`](./index.html) | Showcase page: hero, Render Lab, Live Validation Lab, evidence, architecture, docs, provenance |
-| [`docs/scene.js`](./scene.js) | Render Lab: geometry, matrices, WGSL + GLSL ES 3.00 shaders, WebGPU → WebGL2 → Canvas 2D fallback, controls and live badge |
+| [`docs/scene.js`](./scene.js) | Render Lab controller: crystal scene geometry/shaders, scene tabs, camera, quality, pause, badges and the WebGPU → WebGL2 → Canvas 2D fallback ladder |
+| [`docs/scenes.js`](./scenes.js) | Render Lab gallery scenes 02–04: wave grid, particle vortex, fractal plasma — WGSL + GLSL ES 3.00 + Canvas 2D renderers, registered on `window.RattleSceneDefs` |
 | [`docs/demo.css`](./demo.css) | All page styles, including the Render Lab stage/controls; dark technical theme, responsive, reduced-motion aware |
 | [`docs/demo.js`](./demo.js) | Validation Lab model + UI wiring; also exports the pure model for Node |
 | [`docs/demo.md`](./demo.md) | This guide |
-| [`docs/screenshot.png`](./screenshot.png) | 1440×2600 page capture: hero + live Render Lab (WebGPU, 60 fps) + start of the Validation Lab |
+| [`docs/screenshot.png`](./screenshot.png) | 1440×2600 page capture: hero + live Render Lab gallery (WebGPU, Wave grid tab selected, 60 fps) |
+| [`docs/versioning.md`](./versioning.md) | Pre-1.0 release policy, `VERSION` as source of truth, release checklist; `VERSION` is `0.6.1` |
 
 Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages enabled from `main` / `docs`; HTTP 200).
 
-> **Current v0.6.0 (phase-6 Naga IR batch) evidence (2026-12-20):** 1837
-> Cargo tests passing (1828 unit/integration + 9 passing doc-tests; 0 failed;
-> 4 ignored doc-tests; 39 test targets); `src/` is 33 modules and the proof
-> crate is 34 files; a full Rattle `--proved` run exited 0 in 1150 s on the
-> 12 GiB VM with a 2,143,080 B proved ELF (SHA-256 `a3d6a8fd…`, BuildID
-> `219f2ba011d7a207`). The smoke ELF is 4,099,832 B (`b78c22a4…`, BuildID
-> `779e7e2d…`), from a 143 s stage-1 full rebuild (133 s wgpu_rattle + 4 s
-> smoke). See [`docs/phase6-review.md`](./phase6-review.md) and
+> **Current v0.6.1 — final 0.6 release (phase-7 emitter + round-trip batch) evidence (2026-12-20):**
+> 1895 Cargo tests passing (1885 unit/integration + 10 passing doc-tests; 0
+> failed; 4 ignored doc-tests; 42 test targets); `src/` is 35 modules and the
+> proof crate is 36 files; a full Rattle `--proved` run exited 0 in 1205 s on
+> the 12 GiB VM with a 2,323,616 B proved ELF (SHA-256 `6f588ad3…`, BuildID
+> `6e4afe9c1ed9863a`). The smoke ELF is 4,517,224 B (`9fa97084…`, BuildID
+> `66ea959c…`), from a 143 s stage-1 full rebuild (135 s wgpu_rattle + 4 s
+> smoke). See [`docs/phase7-review.md`](./phase7-review.md),
+> [`docs/versioning.md`](./versioning.md) and
 > [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
 
 ---
@@ -237,8 +241,8 @@ cd docs && python3 -m http.server 8000
 ```
 
 Why a server? Opening `docs/index.html` directly with `file://` also works
-(`demo.css`, `demo.js` and `scene.js` are relative; there are no modules or
-fetches), but some browsers restrict `navigator.clipboard` and
+(`demo.css`, `demo.js`, `scenes.js` and `scene.js` are relative; there are no
+modules or fetches), but some browsers restrict `navigator.clipboard` and
 `history.replaceState` on `file://`, and **WebGPU requires a secure context**.
 `http://localhost` and `https://` always qualify (and current Chrome also
 allows `file://`; it rendered WebGPU there in testing). If a browser does not
@@ -255,32 +259,44 @@ must be enabled for the lab; all other sections (hero stats, evidence,
 architecture, docs, footer) are regular HTML and readable with JS disabled.
 `<noscript>` tells a visitor where the CLI is.
 
-The Render Lab needs JavaScript plus WebGPU or WebGL2 for its 3D path; if
-neither API can be created it paints the same scene with the Canvas 2D API,
-and with JavaScript disabled the stage keeps its static gradient backdrop.
-`prefers-reduced-motion: reduce` starts the scene paused on a single still
-frame and disables the decorative CSS animations.
+The Render Lab needs JavaScript plus WebGPU or WebGL2 for its GPU paths; if
+neither API can be created it paints every scene with the Canvas 2D API, and
+with JavaScript disabled the stage keeps its static gradient backdrop.
+`prefers-reduced-motion: reduce` starts the active scene paused on a single
+still frame and disables the decorative CSS animations.
 
 The site is responsive down to a 320 px viewport (layout smoke-tested at 1440,
-1000, 900, 768, 760, 600, 480, 390, 360 and 320 px); the header stacks, tabs
-wrap, inputs become single column where needed, the architecture output row
-rotates to a vertical flow, and the Render Lab stage switches from 16:8.6 to
-4:3 on phones.
+1200, 1000, 900, 820, 768, 760, 700, 600, 480, 390, 360 and 320 px across all
+four Render Lab scenes); the header stacks, tabs wrap (the scene tabs become a
+2×2 grid under 760 px), inputs become single column where needed, the
+architecture output row rotates to a vertical flow, and the Render Lab stage
+switches from 16:8.6 to 4:3 on phones.
 
 ---
 
-## 3. The Render Lab: a real browser-GPU preview
+## 3. The Render Lab: a four-scene live GPU gallery
 
-The first section after the hero is a live 3D scene, not a mockup or an image:
-`docs/scene.js` builds a 24-facet “RattleGPU crystal”, three tilted orbit
-rings, an additive starfield and a fading ground grid, and draws it on a
-`<canvas>` with a real GPU rasteriser.
+The first section after the hero is a live gallery, not a mockup or an image:
+one zero-dependency controller in `docs/scene.js` draws four selectable scenes
+on a `<canvas>` with a real GPU rasteriser. The default scene (01, the
+24-facet "RattleGPU crystal") is built in `scene.js`; scenes 02–04 are
+registered by `docs/scenes.js` through `window.RattleSceneDefs` and reuse the
+same tabs, controls, badges, quality presets and fallback ladder.
+
+| Tab | Scene | What is drawn | Scene-specific controls |
+|---|---|---|---|
+| 01 | **Crystal** (default) | 24 flat-shaded facets, three tilted orbit rings, an additive starfield and a fading ground grid | Wireframe, Quality, orbit/reset |
+| 02 | **Wave grid** | animated heightfield `y = f(x, z, t)` (four summed waves/ripples, analytic in WGSL and GLSL), lit as a deep-cyan→mint surface with a glowing surface lattice and an additive geometric wireframe overlay | Wireframe (dims the surface, brightens the lattice), Quality (grid 48/72/96/112), orbit/reset |
+| 03 | **Particle vortex** | 3-arm spiral + halo dust: 4,000–14,000 additive instanced sprites (4,000 Low, 6,500 Medium, 9,000 Auto, 14,000 High) turning with differential rotation around a warm core | Quality (sprite count), orbit/reset |
+| 04 | **Fractal plasma** | full-screen animated Julia set (`z ↦ z² + c`) with orbit-trap filaments, banded palette and flowing veins; the orbit camera state steers `c` | Quality (iteration count 44/64/80/112), steer/reset |
+
+Every scene first tries WebGPU, then WebGL2, then Canvas 2D:
 
 | Order | Backend | What draws the frame | Notes |
 |---|---|---|---|
-| 1 | **WebGPU** | WGSL vertex/fragment shaders; 4× MSAA colour target; `depth24plus` depth buffer; additive blending for stars and grid | used when `navigator.gpu` returns an adapter + device in a secure context (`https://` or `http://localhost`) |
-| 2 | **WebGL2** | GLSL ES 3.00; browser MSAA + depth buffer; same scene math and additive passes | automatic fallback if WebGPU is missing, blocked, or a shader/pipeline/context step fails |
-| 3 | **Canvas 2D** | painter's-algorithm 2D fallback: projected, depth-sorted crystal facets, projected rings/stars/grid over a gradient | last resort when neither GPU API can be created |
+| 1 | **WebGPU** | WGSL vertex/fragment shaders; the crystal uses 4× MSAA + `depth24plus`; the wave grid uses a depth-tested surface plus an additive `line-list` pass; the vortex uses instanced additive quads; plasma is one full-screen triangle | used when `navigator.gpu` returns an adapter + device in a secure context (`https://` or `http://localhost`) |
+| 2 | **WebGL2** | GLSL ES 3.00 equivalent of each scene (browser MSAA + depth for crystal; depth + `GL_LINES` for wave; instanced quads for vortex; fullscreen triangle for plasma) | automatic fallback if WebGPU is missing, blocked, or a shader/pipeline/context step fails |
+| 3 | **Canvas 2D** | painter fallbacks: the crystal's projected, depth-sorted facets; a projected, depth-sorted wave mesh with additive lattice and stars; additive radial-gradient sprites for the vortex; a low-resolution Julia field upscaled with smoothing for plasma | last resort when neither GPU API can be created |
 
 The canvas drawing buffer is measured from the stage's CSS box and
 `devicePixelRatio` through a `ResizeObserver` (and on window resize): `Auto`
@@ -289,33 +305,53 @@ uses the device pixel ratio capped at 2×, `High (2×)` forces a 2× buffer,
 displays. With JavaScript disabled, the stage keeps its static gradient
 backdrop and the `<noscript>` note explains the lab needs JS.
 
-### Controls, badge and legend
+### Controls, tabs, badge and legend
 
-- **Pause rotation / Resume rotation** — freezes the crystal spin and bob, ring
-  drift, grid pulse and star twinkle. Pausing really stops the
-  `requestAnimationFrame` loop (the FPS chip reads `paused`); resuming
-  restarts it. `prefers-reduced-motion: reduce` starts paused on one still
-  frame.
-- **Wireframe** — switches the crystal to bright barycentric edge lines over a
-  dark fill (a shader-side effect, identical in WebGPU and WebGL2; the 2D
-  painter strokes the projected triangles). Orbit rings stay glowing.
-- **Quality** — `Auto` (device DPR up to 2×, 85% of the stars), `High (2×)`
-  (2× buffer, all stars), `Medium` (1.25×, 60% of stars), `Low` (1×, 35% of
-  stars). Star density is a shader discard threshold, so geometry is
-  unchanged.
-- **Reset view** — restores the default orbit camera (yaw 15°, pitch 7°).
-- **Drag to orbit** — pointer drags orbit the camera; the canvas is
-  keyboard-focusable and `ArrowLeft/Right/Up/Down` orbit it (`Shift` = larger
-  steps, `Home` or `0` resets). On touch screens horizontal drags orbit while
-  vertical page scrolling is kept (`touch-action: pan-y`).
+- **Scene tabs** — four tabs at the top of the Render Lab shell (Crystal, Wave
+  grid, Particle vortex, Fractal plasma). Clicking a tab or pressing
+  `ArrowLeft/Right/Up/Down`/`Home`/`End` while a tab has focus switches the
+  scene: old GPU resources are disposed, a fresh canvas is swapped in and the
+  same backend ladder runs for the new scene. `?scene=wave` (or `galaxy`,
+  `plasma`) opens a scene directly. The tab pattern is `role="tablist"` /
+  `role="tab"` with `aria-selected` and roving `tabindex`, matching the
+  Validation Lab.
+- **Pause motion / Resume motion** — freezes the active scene's clock (crystal
+  spin and bob, wave motion, vortex rotation, plasma zoom/rotation/drift).
+  Pausing really stops the `requestAnimationFrame` loop (the FPS chip reads
+  `paused`); resuming restarts it. `prefers-reduced-motion: reduce` starts on
+  one still frame.
+- **Wireframe** — shown only where it is meaningful (crystal and wave grid;
+  hidden for the vortex and plasma). In the crystal it switches to bright
+  barycentric edge lines over a dark fill (a shader-side effect, identical in
+  WebGPU and WebGL2; the 2D painter strokes projected triangles). In the wave
+  scene it eases the surface down and the additive lattice up; orbit rings stay
+  glowing. It is a real `aria-pressed` toggle.
+- **Quality** — `Auto` (device DPR up to 2×), `High (2×)`, `Medium` (1.25×),
+  `Low` (1×), plus per-scene density: crystal star density 85/100/60/35% of
+  the 520 star quads (a shader discard threshold); wave grid 96/112/72/48
+  cells per side; vortex 9,000/14,000/6,500/4,000 sprites; plasma 80/112/64/44
+  Julia iterations. The 2D painters use the same quality setting with smaller
+  grids/counts/iterations.
+- **Reset view** — restores the active scene's default camera (or, for plasma,
+  the Julia parameter `c`): crystal yaw 15° / pitch 7°; wave 36° / 29°; vortex
+  24° / 30°; plasma `c ≈ -0.72 + 0.19i`.
+- **Drag to orbit / drag to steer** — pointer drags orbit the camera (crystal,
+  wave, vortex) or change the Julia parameter (plasma); the canvas is
+  keyboard-focusable and `ArrowLeft/Right/Up/Down` move the same controls
+  (`Shift` = larger steps, `Home` or `0` resets). On touch screens horizontal
+  drags orbit while vertical page scrolling is kept (`touch-action: pan-y`).
+  The hint under the controls swaps with the scene and shows the live yaw/pitch
+  (or `c`) readout.
 - **Live badge** — the chips at the top right show the active backend
   (`WebGPU`, `WebGL2` or `Canvas 2D`), the measured FPS (500 ms window;
   `paused` while paused) and the drawing-buffer resolution in device pixels.
   The backend chip's tooltip carries the adapter or GL renderer string when
   available (e.g. `apple · metal-3` for WebGPU; the ANGLE renderer for
   WebGL2).
-- **Legend** — crystal / rings / starfield / grid swatches and the fallback
-  order, beneath the control bar.
+- **Legend** — swaps with the scene: crystal/rings/starfield/grid for the
+  crystal; heightfield/lattice wire/starfield for wave; warm core/3 spiral
+  arms/additive sprites for the vortex; Julia set/orbit-trap filaments/plasma
+  veins for plasma.
 
 ### What is real — and what is not
 
@@ -323,34 +359,44 @@ backdrop and the `<noscript>` note explains the lab needs JS.
   → `requestDevice` → compiled WGSL pipelines, or the WebGL2 equivalent, or
   the Canvas 2D painter. No pre-rendered image, video, sprite sheet or remote
   asset is involved; all geometry, matrices, lighting and shader source are
-  generated in `docs/scene.js`.
+  generated in `docs/scene.js` (crystal + controller) and `docs/scenes.js`
+  (scenes 02–04).
 - RattleGPU does **not** rasterise, compile WGSL to GPU code, or run GLSL. The
-  tie-in is architectural, not a claim that this frame is validated: the
+  tie-in is architectural, not a claim that these frames are validated: the
   Rust/Rattle validators gate the CPU-side WebGPU descriptors (texture formats
   and format features, copy layouts, vertex strides, render-pipeline state,
   render passes, bind-group resources, pipeline layouts, queries, command state
   and attachment-overlap identities) — the layer a WebGPU implementation
   consumes before it rasterises. The WGSL front end in `src/` (lexer, parser,
   name resolution / type checking / layout, entry-point interface checks and
-  constant evaluator) plus the Naga-style IR, WGSL→IR lowering and IR
-  validator are an analysis layer based on the WGSL spec and naga-31 source
-  inspection; they are not used by the Render Lab and do not compile or
-  execute this scene's WGSL. There is no naga crate dependency, IR code
-  generation or GPU backend; shader compilation remains explicitly outside
-  the proof slice (§6).
-- The scene is a deterministic toy showcase: 24 flat-shaded facets, three
-  tilted tori (72×6 segments each), 520 star quads plus two halo quads, a
-  projected ground grid, one key light + fill light + fresnel rim.
+  constant evaluator) plus the Naga-style IR, WGSL→IR lowering, IR validator,
+  IR→WGSL emitter and round-trip pipeline are an analysis layer based on the
+  WGSL spec and naga-31 source inspection; they are not used by the Render Lab
+  and do not compile or execute these scenes' WGSL. There is no naga crate
+  dependency or GPU backend; the emitter produces WGSL text only, not
+  executable GPU code, so shader compilation remains explicitly outside the
+  proof slice (§6).
+- The scenes are deterministic toy showcases: 24 flat-shaded facets, three
+  tilted tori (72×6 segments each), 520 star quads plus two halo quads and a
+  projected ground grid; a 4-wave heightfield grid (up to 112×112 cells, 25k
+  triangles) with ~25k lattice edges; a 3-arm spiral of 9,000 additive sprites
+  by default (up to 14,000); and one full-screen Julia iteration bounded to
+  112 steps. All parameters are listed in the table above.
 
-### Forcing and inspecting a backend
+### Forcing and inspecting a backend or scene
 
 - `?renderer=webgl2` — try WebGL2 first (then WebGPU, then Canvas 2D).
 - `?renderer=2d` — try the Canvas 2D painter first.
 - `?renderer=webgpu` — try WebGPU first, then fall back normally.
-- `window.RattleRenderLab.state()` returns live state: `backend`,
-  `backendDetail`, `width`/`height` (drawing buffer), `cssWidth`/`cssHeight`,
-  `dpr`, `fps`, `frames`, `paused`, `wireframe`, `wireMix`, `quality`,
-  `starDensity`, `yaw`, `pitch`, `time`.
+- `?scene=wave` — start on the Wave grid tab (`crystal`, `galaxy`, `plasma`
+  also work; the two query hooks compose, e.g. `?renderer=2d&scene=plasma`).
+- `window.RattleRenderLab.state()` returns live state: `scene`, `sceneLabel`,
+  `backend`, `backendDetail`, `width`/`height` (drawing buffer),
+  `cssWidth`/`cssHeight`, `dpr`, `fps`, `frames`, `paused`, `wireframe`,
+  `wireAvailable`, `wireMix`, `quality`, `starDensity`, `yaw`, `pitch`, `time`.
+- `window.RattleRenderLab.setScene('wave')` switches scene programmatically
+  (returns a promise that resolves once the new renderer is installed);
+  `window.RattleRenderLab.scenes` lists the available scenes.
 - `await window.RattleRenderLab.probe()` draws the current canvas into a
   64×36 probe canvas and returns luminance statistics (`meanLuminance`,
   `stdLuminance`, `uniqueColorBuckets`, …). It is a convenience for smoke
@@ -559,11 +605,13 @@ model for teaching and exploration. It is not called by the Rust code, is not
 part of the proof bundle, and is not evidence for the proof. Where the two
 disagree, the Rust implementation wins and the JS should be fixed.
 
-`docs/scene.js` (the Render Lab) is not a validator model at all. It is a real
-browser 3D render and a showcase: the WGSL/GLSL shaders, vertex buffers and
-pipeline objects it creates are plain browser objects, never consumed by
-`src/`, and not covered by any Rust test or the Rattle proof. Its shared
-geometry and camera math live in the same file as the three backends.
+`docs/scene.js` and `docs/scenes.js` (the Render Lab gallery) are not a
+validator model at all. They are real browser renders and a showcase: the
+WGSL/GLSL shaders, vertex buffers and pipeline objects they create are plain
+browser objects, never consumed by `src/`, and not covered by any Rust test or
+the Rattle proof. The crystal, camera and controller live in `scene.js` together
+with its three backends; scenes 02–04 and their three backends each live in
+`scenes.js`.
 
 What is the same:
 
@@ -611,12 +659,12 @@ What is intentionally different or missing:
 - **Proof status.** Neither front end is a proof. Rattle's `--proved` verdict
   is a Rust-dialect memory-safety verdict for the proof bundle, not functional
   correctness; Cargo tests and the JS model are separate.
-- **Render Lab.** The scene's 24-facet crystal, rings, starfield, grid and
-  shaders are a showcase of the browser rasterising — not a model of any
-  `src/` validator and not evidence for the proof. It uses the browser's
-  WebGPU/WebGL2 APIs directly; RattleGPU's `src/` has no device, queue,
-  swapchain or shader-compilation code. The tie-in is that the same class of
-  CPU-side descriptors (texture formats, copy layouts, vertex strides,
+- **Render Lab.** The crystal, wave-grid, particle-vortex and fractal-plasma
+  scenes are a showcase of the browser rasterising — not a model of any
+  `src/` validator and not evidence for the proof. They use the browser's
+  WebGPU/WebGL2/Canvas 2D APIs directly; RattleGPU's `src/` has no device,
+  queue, swapchain or shader-compilation code. The tie-in is that the same
+  class of CPU-side descriptors (texture formats, copy layouts, vertex strides,
   pipeline state) is what the Rust validators gate before a real WebGPU
   implementation would consume them.
 
@@ -670,13 +718,16 @@ their current values.
   backgrounds; `prefers-reduced-motion` disables animations.
 - Colour is never the only signal: verdict badges include text and icons,
   errors are written out, and PASS/FAIL is labelled.
-- Render Lab: the pause button swaps its own label (`Pause rotation` /
-  `Resume rotation`), `Wireframe` is a real `aria-pressed` toggle, the quality
-  `<select>` is labelled, and the canvas is focusable with an `aria-label`
-  that explains pointer and arrow-key orbit. A visually hidden
-  `role="status"` announces the active backend and control changes; the
-  rapidly changing FPS chip is `aria-hidden`. `prefers-reduced-motion:
-  reduce` starts the scene paused on a still frame.
+- Render Lab: the scene tabs follow the same `role="tablist"`/`role="tab"`
+  pattern with `aria-selected`, roving `tabindex` and arrow/Home/End keys; the
+  pause button swaps its label (`Pause motion` / `Resume motion`), `Wireframe`
+  is a real `aria-pressed` toggle (hidden when it does not apply) and the
+  quality `<select>` is labelled. The canvas is focusable with an `aria-label`
+  that describes the active scene and its pointer/arrow-key control. A visually
+  hidden `role="status"` announces the active scene, backend and control
+  changes; the rapidly changing FPS chip is `aria-hidden`.
+  `prefers-reduced-motion: reduce` starts the active scene paused on a still
+  frame; switching scenes while paused renders exactly one still frame.
 
 ---
 
@@ -694,27 +745,28 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 | `cargo run --quiet --example demo -- --bogus` | exit 2 with usage error |
 | `cargo run --quiet --example demo -- --color=always` | ANSI present; stripping SGR sequences gives the same aligned table |
 | `node --check docs/demo.js` | syntax OK |
-| `node --check docs/scene.js` | syntax OK (Node 24.22.3) |
+| `node --check docs/scene.js`, `node --check docs/scenes.js` | syntax OK (Node 24.22.3) |
 | JS model vs Rust harness (temporary) | 1,417 cases, 0 mismatches (see §6) |
-| HTML static checks | 75 unique `id`s, no duplicates; all `demo.js` + `scene.js` `getElementById` targets exist; only local CSS/JS referenced (`demo.css`, `demo.js`, `scene.js`); no external fonts/scripts/images |
-| `python3 -m http.server -d docs 8000` + `curl` | `index.html`, `demo.css`, `demo.js`, `scene.js` served 200; page loads |
-| Headless Chrome (1440 px and 390 px) | screenshots of hero, Render Lab, lab tabs, presets, trace, limits list, proof, architecture, docs/footer reviewed; no page exceptions; 0 console/page problems in every run |
-| Render Lab — WebGPU, 1440×1250 | backend `WebGPU` (`apple · metal-3`), 60 fps, drawing buffer 1158×622, `WGSL · 4× MSAA`, 0 errors; canvas pixel crop: mean luminance 38.6, σ 42.6, 386 quantized colours, 68.1% pixels above luminance 20 |
-| Render Lab — WebGL2, 1440×1250 | `?renderer=webgl2` → `WebGL2` (ANGLE Metal Renderer: Apple M1), 60 fps, 1158×622, 0 errors; mean 38.7, σ 43.0, 392 colours — matches the WebGPU frame (mean abs pixel diff ≈ 1.9/255 across captures 0.09 s apart) |
-| Render Lab — Canvas 2D, 1440×1250 | `?renderer=2d` → `Canvas 2D` painter, 60 fps, 1158×622, 0 errors; mean 34.0, σ 41.9, 357 colours |
-| Render Lab — 390×844 (all three backends) | 356×267 buffer at DPR 1 (712×534 at DPR 2 with Auto), 60 fps, 0 errors; pixel crops σ 48.2–48.7, 344–347 colours, 66.6–70.6% pixels above luminance 20; the 390×1500 section shot shows the full stage, controls and legend without clipping |
-| Render Lab — automatic fallbacks | removing `navigator.gpu` → WebGL2 chosen automatically (0 errors); making WebGPU + WebGL2 `getContext` return null → Canvas 2D (0 errors); forcing `webgpu` context `configure()` to throw after the canvas is claimed → clean-canvas swap → WebGL2 (0 errors) |
-| Render Lab — controls (headless) | Wireframe: `aria-pressed=true`, `wireMix` → 1, probe variance drops 1696→1052; Pause: time and frame counter frozen, fps chip `paused`, button `Resume rotation`, Resume restarts; drag orbit yaw 0.26→−0.46 / pitch 0.13→0.31; ArrowRight +0.08 rad; Reset view; Quality High → 2316×1244 @ DPR 2, Low → 1158×622 + 35% stars; ResizeObserver 1440→1000→390 updates the buffer 1158×622→950×511→356×267 |
-| Render Lab — reduced motion | `prefers-reduced-motion: reduce` → starts paused (`paused`, fps chip `paused`), time frozen at 1.35, one still frame rendered (probe mean 39.0, σ 39.9) |
-| Render Lab — layout | no horizontal page overflow at 1440, 1200, 1100, 1000, 900, 820, 800, 770, 768, 760, 700, 600, 480, 390, 360, 320 px; nav fits on one line at 768 px+; stage 1158×622 → 950×511 → 356×267 → 286×215 at 320 px |
+| HTML static checks | 80 unique `id`s, no duplicates; all `scene.js` `byId`/`getElementById` targets and `aria-controls` targets exist; only local CSS/JS referenced (`demo.css`, `demo.js`, `scenes.js`, `scene.js`); no external fonts/scripts/images |
+| `python3 -m http.server -d docs 8000` + `curl` | `index.html`, `demo.css`, `demo.js`, `scenes.js`, `scene.js` served 200; page loads |
+| Headless Chrome (1440 px and 390 px) | screenshots of hero, Render Lab gallery (4 scenes × 3 backends), lab tabs, presets, trace, limits list, proof, architecture, docs/footer reviewed; no page exceptions; 0 console/page problems in every run |
+| Render Lab gallery — 24-combination matrix | 4 scenes × {WebGPU, WebGL2, Canvas 2D} × {1440×1100, 390×844}: 24/24 ready, expected backend chosen, 0 console errors/warnings; 1440 drawing buffer 1158×622; 390 buffer 356×267. WebGPU & WebGL2: 58–60 fps; Canvas 2D: 60 fps. Probe mean luminance 11.6–62.3 (WebGPU/WebGL2), 13.5–47.4 (2D); all non-flat (σ 12.8–53.2) |
+| Render Lab gallery — WebGPU, 1440 | `apple · metal-3`; 60 fps; 1158×622; mean luminance 38.1 (crystal) / 44.4 (wave) / 11.7 (vortex) / 41.6 (plasma); notes `WGSL · 4× MSAA` / `wave lattice` / `additive sprites` / `Julia plasma`, 0 errors |
+| Render Lab gallery — WebGL2, 1440 | `?renderer=webgl2` → `ANGLE Metal Renderer: Apple M1`; 60 fps; 1158×622; means 38.0 / 44.8 / 11.6 / 41.8 — matches the WebGPU frames within measurement noise; 0 errors |
+| Render Lab gallery — Canvas 2D, 1440 | `?renderer=2d` → Canvas 2D painter; 60 fps; 1158×622; means 34.1 / 36.0 / 13.5 / 42.5 (crystal / wave / vortex / plasma); 0 errors |
+| Render Lab gallery — 390×844 | all 12 scene×backend combinations render at 356×267 and 58–60 fps with 0 errors; WebGPU probe mean 45.0 / 62.3 / 28.6 / 46.2 (crystal / wave / vortex / plasma); 2×2 scene tabs 171×38, controls wrap without clipping, HUD note stays on one line |
+| Render Lab — automatic fallbacks (gallery) | removing `navigator.gpu` → WebGL2 chosen automatically for wave and vortex (0 errors); making WebGPU + WebGL2 `getContext` return null → Canvas 2D for wave, vortex and plasma (0 errors); `?renderer=2d` persists across scene switches; four rapid tab clicks settle on the last scene with no stale renderer; `setScene('galaxy')` resolves true |
+| Render Lab — controls (headless) | Wave: Wireframe `aria-pressed=true`, `wireMix` 0.974; drag yaw 0.62→1.30 / pitch 0.50→0.69, readout `yaw 74° · pitch 40°`; ArrowRight +0.08 rad; Reset restores 0.62 / 0.50. Plasma: drag steer 0.26→0.86 / 0.13→0.35, readout `c -0.47 + 0.30i`; Reset restores 0.26 / 0.13. Pause: time and frame counter frozen, fps chip `paused`, label `Resume motion`, resume restarts. Tabs: ArrowRight switches wave→galaxy, focus moves, roving `tabindex`, `aria-selected` follows; Wireframe hidden on vortex/plasma and visible again on crystal. Quality High → 2316×1244, Low → 1158×622. Resize 1440→390 → 356×267 |
+| Render Lab — reduced motion (gallery) | `prefers-reduced-motion: reduce` → starts paused on one still frame (chip `paused`, time frozen, frames = 1); switching galaxy→plasma while paused renders one still frame (probe mean 40.3) and stays paused |
+| Render Lab — layout (gallery) | no horizontal page overflow at 1440, 1200, 1000, 900, 820, 768, 760, 700, 600, 480, 390, 360, 320 px for each of the four scenes; scene tabs 4 columns → 2×2 below 760 px; hints and legends fit inside the shell |
 | Interactive checks | preset clicks flip verdicts; editing fields updates live; feature toggle flips `UnalignedBytesPerRow` → accepted; limits override defaults; keyboard tab roving; URL hash restores tab/controls/verdict and scrolls to the lab |
 | Link check | every `github.com/.../blob/main/...` path referenced by the page exists in the repo (at time of writing); `demo.md` is linked via GitHub because Pages may transform `.md` |
-| Phase-6 audit (2026-12-20) | [`docs/phase6-review.md`](./phase6-review.md): `cargo test --locked` → 1837 passed (1828 unit/integration + 9 doc-tests), 0 failed, 4 ignored, 39 targets; 26 new independent probes; it found and the owner fixed two defects (shadowed-`let` lowering and `Position { invariant }` loss), both re-audited to resolution; `--proved` exit 0 in 1150 s with the 2,143,080 B ELF (`a3d6a8fd…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers. |
-| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU backend (`apple · metal-3`), 60 fps, drawing buffer 1158×622, 0 console/page errors; shows refreshed 1837-test/1150 s stats and the live Render Lab. |
+| Phase-7 audit (2026-12-20) | [`docs/phase7-review.md`](./phase7-review.md): `cargo test --locked` → 1895 passed (1885 unit/integration + 10 doc-tests), 0 failed, 4 ignored, 42 targets; 13 new independent probes; it found and the owner fixed two emitter defects (chained comparison/shift parentheses and module-scope `i32::MIN` drift), both re-audited to resolution; it also checked the four-scene gallery wiring and version discipline; `--proved` exit 0 in 1205 s with the 2,323,616 B ELF (`6f588ad3…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers. |
+| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU (`apple · metal-3`), Wave grid tab selected, 60 fps, drawing buffer 1158×622, 0 console/page errors; shows the scene selector, the animated wave terrain, both legends and refreshed v0.6.1 stats. |
 
 The page is fully static. The only browser artifact checked in is
-[`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab at
-60 fps + start of the Validation Lab), recaptured for phase 6 (v0.6.0).
+[`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab
+gallery with Wave grid selected at 60 fps), recaptured for v0.6.1 (phase 7).
 
 ---
 
@@ -737,8 +789,8 @@ The page is fully static. The only browser artifact checked in is
   and was not established.
 - **No network.** The page makes no fetches, loads no external fonts/scripts/
   images, and has no analytics. Links to GitHub are plain hyperlinks. Opening
-  DevTools' Network tab should show only `index.html`, `demo.css`, `demo.js`
-  and `scene.js`.
+  DevTools' Network tab should show only `index.html`, `demo.css`, `demo.js`,
+  `scenes.js` and `scene.js`.
 - **Pages.** If GitHub Pages is not yet enabled, follow §4. If it is enabled and
   the URL 404s, check the Pages environment build and that the files are on
   `main` under `docs/`. A `.nojekyll` is only needed if you want raw `.md` files
@@ -753,25 +805,31 @@ The page is fully static. The only browser artifact checked in is
 - **Browser support.** Modern Chrome, Safari, Firefox and Edge. CSS
   `backdrop-filter`, `mask-image` and `flex-grow` inline styles are used
   decoratively. `:has()` is not used. `BigInt` requires a 2020+ browser. The
-  Render Lab needs WebGPU or WebGL2 for its 3D path; if neither can be
-  created, a Canvas 2D painter draws the same scene. WebGPU also needs a
-  secure context (`https://`, `http://localhost`, and — in current Chrome —
+  Render Lab needs WebGPU or WebGL2 for its GPU paths; if neither can be
+  created, Canvas 2D painters draw all four scenes. WebGPU also needs a secure
+  context (`https://`, `http://localhost`, and — in current Chrome —
   `file://`), otherwise the page falls back to WebGL2. The 2D painter needs
   only Canvas 2D.
-- **Render Lab maintenance.** `docs/scene.js` is one self-contained file:
-  geometry/matrices/controller in JavaScript, one WGSL module and four GLSL
-  ES 3.00 programs kept in sync by hand. If you change a light, palette entry
-  or grid constant, change it in all three places (2D painter, GLSL, WGSL).
-  The scene counts in the legend and docs (24 facets, 3 rings, 520 stars) are
-  literal; update them if the geometry changes. After edits, check all three
-  paths in a browser: `index.html` (WebGPU), `index.html?renderer=webgl2` and
-  `index.html?renderer=2d`, plus the controls and a 390 px viewport. No build
-  step, asset pipeline or dependency is involved. `docs/screenshot.png` is a
-  fresh 1440×2600 capture of the page (WebGPU, 60 fps).
+- **Render Lab maintenance.** Two self-contained files: `docs/scene.js` holds
+  the crystal geometry/matrices, the shared camera and the controller (scene
+  tabs, fallback ladder, resize/FPS badges, controls); `docs/scenes.js` holds
+  the wave-grid, particle-vortex and fractal-plasma scenes and registers them
+  on `window.RattleSceneDefs`. Each extra scene keeps its three renderers
+  (WGSL, GLSL ES 3.00, 2D painter) side by side in `scenes.js` and its metadata
+  in the registry below; if you change a light, palette entry, wave constant or
+  quality table, change it in all three places. The scene counts in the legend
+  and docs (24 facets, 3 rings, 520 stars, 3–4 waves, sprite count, iteration
+  count) are literal; update them if the geometry changes. After edits, check
+  all four scenes on all three paths: `index.html` (WebGPU),
+  `index.html?renderer=webgl2`, `index.html?renderer=2d`, `?scene=...` deep
+  links, scene switching, the controls and a 390 px viewport. No build step,
+  asset pipeline or dependency is involved. `docs/screenshot.png` is a fresh
+  1440×2600 capture of the page (WebGPU, Wave grid selected, 60 fps).
 - **Known bounded inputs.** `examples/demo.rs` uses `Limits::defaults()` and the
   per-format table shown above for every scenario; the CLI is not a general
   fuzzer. The JS lab mirrors only the subset listed in §5/§6. Neither replaces
   the Cargo differential suite or an audit (see
+  [`docs/phase7-review.md`](./phase7-review.md),
   [`docs/phase6-review.md`](./phase6-review.md),
   [`docs/phase5-review.md`](./phase5-review.md),
   [`docs/phase4-review.md`](./phase4-review.md),

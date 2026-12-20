@@ -78,6 +78,7 @@ use wgpu_rattle::wgsl_interface::{validate_shader_interface, InterfaceValidation
 use wgpu_rattle::wgsl_lexer::lex;
 use wgpu_rattle::wgsl_lower::lower_module;
 use wgpu_rattle::wgsl_parser::parse_module;
+use wgpu_rattle::wgsl_pipeline::compile_wgsl;
 use wgpu_rattle::wgsl_semantics::check_module;
 
 fn main() -> u8 {
@@ -646,6 +647,9 @@ fn main() -> u8 {
             };
             if validate_module(&ir_module, &ValidationOptions::default()).is_err() {
                 return 122;
+            }
+            if compile_wgsl(interface_source).is_err() {
+                return 123;
             }
         }
         Err(_) => return 118,

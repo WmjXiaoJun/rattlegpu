@@ -1,16 +1,23 @@
 /* ==========================================================================
    RattleGPU — Render Lab
    --------------------------------------------------------------------------
-   A real, self-contained 3D scene rendered in the browser:
+   A real, self-contained GPU gallery rendered in the browser:
 
      1. WebGPU   — WGSL vertex/fragment shaders, 4x MSAA, depth buffer
      2. WebGL2   — automatic fallback: GLSL ES 3.00, MSAA, depth buffer
      3. Canvas 2D — painter's-algorithm fallback if neither GPU API is present
 
-   The scene: a 24-facet "RattleGPU crystal", three orbit rings, a starfield,
-   and a fading ground grid. Geometry, lighting, matrices and all shaders are
-   generated in this file; there are no libraries, models, textures, fonts or
-   network requests.
+   Scene 01 (default) is the 24-facet "RattleGPU crystal", three orbit rings,
+   a starfield and a fading ground grid (all in this file). Scenes 02-04 are
+   registered by docs/scenes.js and share the same controller, badges, quality
+   and fallback chain:
+
+     02  Wave grid         animated heightfield + additive lattice wireframe
+     03  Particle vortex   thousands of additive instanced spiral sprites
+     04  Fractal plasma    full-screen animated Julia set
+
+   Geometry, lighting, matrices and all shaders are generated in these two
+   files; there are no libraries, models, textures, fonts or network requests.
 
    Scope: this is the browser's real rasterised output, not a mockup. It is
    NOT rendered or validated by the Rust/Rattle crate. RattleGPU validates
@@ -19,9 +26,11 @@
    browser's own.
 
    URL hooks (also useful for testing):
+     ?scene=crystal | wave | galaxy | plasma   start on a gallery scene
      ?renderer=webgpu | webgl2 | 2d    force a backend first
      window.RattleRenderLab.state()     live state (backend, fps, resolution…)
      window.RattleRenderLab.probe()     tiny luminance sample of the canvas
+     window.RattleRenderLab.setScene(id) switch gallery scene programmatically
 
    No network access, no external libraries, no storage.
    ========================================================================== */
@@ -180,6 +189,23 @@
 
     return { eye: eye, view: view, viewProj: viewProj, crystal: crystal, rings: rings };
   }
+
+  /* Shared helpers handed to the extra gallery scenes in docs/scenes.js.
+     They reuse exactly the same maths as the crystal so the whole gallery
+     shares one camera, one projection and one quality scale. */
+  var sceneKit = {
+    clamp: clamp,
+    mulberry32: mulberry32,
+    mat4Identity: mat4Identity,
+    mat4Mul: mat4Mul,
+    mat4Perspective: mat4Perspective,
+    mat4LookAt: mat4LookAt,
+    mat4Translate: mat4Translate,
+    mat4RotX: mat4RotX,
+    mat4RotY: mat4RotY,
+    mat4RotZ: mat4RotZ,
+    cameraEye: cameraEye
+  };
 
   /* ========================================================================
      2. Scene geometry (built once, shared by every backend)
@@ -1554,22 +1580,58 @@
       wire: byId('render-wire'),
       quality: byId('render-quality'),
       reset: byId('render-reset'),
-      camera: byId('render-camera-readout'),
+      live: byId('render-live-scene'),
       status: byId('render-status')
     };
+    var readouts = Array.prototype.slice.call(document.querySelectorAll('.render-readout'));
+    var tabButtons = Array.prototype.slice.call(document.querySelectorAll('.scene-tab[data-scene]'));
 
     var prefersReduced = false;
     try {
       prefersReduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     } catch (e) { prefersReduced = false; }
 
+    /* Scene metadata: the crystal lives here, scenes 02-04 register theirs in
+       docs/scenes.js. `wire`, `pitchMin`/`pitchMax` and `readout` let each
+       scene reuse the same controls with scene-appropriate behaviour. */
+    var extraDefs = (window.RattleSceneDefs && typeof window.RattleSceneDefs === 'object') ? window.RattleSceneDefs : {};
+    var SCENE_META = {
+      crystal: {
+        label: 'Crystal',
+        live: 'rattle crystal',
+        aria: 'A live 3D render: a faceted mint, cyan and violet RattleGPU crystal with rim light, three orbit rings, a starfield and a fading ground grid, slowly rotating above a dark blue glow. Drag, or use the arrow keys when focused, to orbit the camera.',
+        yaw: DEFAULT_YAW,
+        pitch: DEFAULT_PITCH,
+        pitchMin: PITCH_MIN,
+        pitchMax: PITCH_MAX,
+        wire: true,
+        wgsl: 'WGSL · 4× MSAA',
+        glsl: 'GLSL ES 3.00',
+        readout: function (s) {
+          return 'yaw ' + Math.round(s.yaw * 180 / Math.PI) + '° · pitch ' + Math.round(s.pitch * 180 / Math.PI) + '°';
+        }
+      }
+    };
+    var SCENE_ORDER = ['crystal'];
+    Object.keys(extraDefs).forEach(function (id) {
+      var def = extraDefs[id];
+      if (!def || !def.meta) return;
+      SCENE_META[id] = def.meta;
+      SCENE_ORDER.push(id);
+    });
+    var sceneId = 'crystal';
+    try {
+      var wantedScene = (new URLSearchParams(window.location.search).get('scene') || '').toLowerCase();
+      if (wantedScene && SCENE_META[wantedScene]) sceneId = wantedScene;
+    } catch (e) { /* keep the crystal */ }
+
     var state = {
       time: 1.35,
       paused: prefersReduced,
       wireTarget: 0,
       wireMix: 0,
-      yaw: DEFAULT_YAW,
-      pitch: DEFAULT_PITCH,
+      yaw: SCENE_META[sceneId].yaw,
+      pitch: SCENE_META[sceneId].pitch,
       quality: 'auto',
       starDensity: QUALITY.auto.density,
       dpr: 1,
@@ -1595,6 +1657,7 @@
     var switching = false;
     var disposed = false;
     var lostHandled = false;
+    var sceneToken = 0;
 
     function setStatus(text) {
       if (els.status) els.status.textContent = text;
@@ -1608,9 +1671,21 @@
       return 'probing GPU…';
     }
 
+    function currentMeta() {
+      return SCENE_META[sceneId] || SCENE_META.crystal;
+    }
+
+    function clampPitch(p) {
+      var meta = currentMeta();
+      var lo = meta.pitchMin !== undefined ? meta.pitchMin : PITCH_MIN;
+      var hi = meta.pitchMax !== undefined ? meta.pitchMax : PITCH_MAX;
+      return clamp(p, lo, hi);
+    }
+
     function sceneNote(kind) {
-      if (kind === 'webgpu') return 'WGSL · 4× MSAA · WebGPU raster';
-      if (kind === 'webgl2') return 'GLSL ES 3.00 · WebGL2 raster';
+      var meta = currentMeta();
+      if (kind === 'webgpu') return (meta.wgsl || 'WGSL') + ' · WebGPU raster';
+      if (kind === 'webgl2') return (meta.glsl || 'GLSL ES 3.00') + ' · WebGL2 raster';
       if (kind === '2d') return 'Canvas 2D painter · fallback';
       return 'awaiting GPU';
     }
@@ -1626,7 +1701,7 @@
       }
       if (els.note) els.note.textContent = sceneNote(kind);
       if (kind !== 'boot' && kind !== 'failed') {
-        setStatus(backendLabel(kind) + ' renderer active' + (detail ? ' (' + detail + ')' : '') + '.');
+        setStatus(currentMeta().label + ' scene · ' + backendLabel(kind) + ' renderer active' + (detail ? ' (' + detail + ')' : '') + '.');
       }
     }
 
@@ -1640,10 +1715,29 @@
     }
 
     function updateCameraReadout() {
-      if (!els.camera) return;
-      var yawDeg = Math.round(state.yaw * 180 / Math.PI);
-      var pitchDeg = Math.round(state.pitch * 180 / Math.PI);
-      els.camera.textContent = 'yaw ' + yawDeg + '° · pitch ' + pitchDeg + '°';
+      var meta = currentMeta();
+      var text = meta.readout ? meta.readout(state) : '';
+      for (var i = 0; i < readouts.length; i++) readouts[i].textContent = text;
+    }
+
+    /* Reflect the active scene in tabs, HUD copy, legend (CSS), canvas label
+       and the Wireframe button's visibility. */
+    function updateSceneChrome(id) {
+      var meta = SCENE_META[id] || SCENE_META.crystal;
+      shell.setAttribute('data-scene', id);
+      for (var i = 0; i < tabButtons.length; i++) {
+        var tab = tabButtons[i];
+        var on = tab.getAttribute('data-scene') === id;
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        tab.setAttribute('tabindex', on ? '0' : '-1');
+      }
+      if (els.live) els.live.textContent = meta.live;
+      if (canvas && canvas.setAttribute) canvas.setAttribute('aria-label', meta.aria);
+      if (els.wire) {
+        els.wire.hidden = !meta.wire;
+        if (!meta.wire) els.wire.setAttribute('aria-pressed', 'false');
+      }
+      updateCameraReadout();
     }
 
     function currentDpr() {
@@ -1815,8 +1909,8 @@
     function setPaused(paused, announce) {
       state.paused = !!paused;
       if (els.pause) {
-        els.pause.textContent = state.paused ? 'Resume rotation' : 'Pause rotation';
-        els.pause.title = state.paused ? 'Resume the auto-rotation and twinkle' : 'Pause the auto-rotation and twinkle';
+        els.pause.textContent = state.paused ? 'Resume motion' : 'Pause motion';
+        els.pause.title = state.paused ? 'Resume the scene animation' : 'Pause the scene animation';
       }
       if (state.paused) {
         stopLoop();
@@ -1859,11 +1953,12 @@
     }
 
     function resetView(announce) {
-      state.yaw = DEFAULT_YAW;
-      state.pitch = DEFAULT_PITCH;
+      var meta = currentMeta();
+      state.yaw = meta.yaw;
+      state.pitch = meta.pitch;
       updateCameraReadout();
       if (state.paused) renderFrame();
-      if (announce) setStatus('Camera view reset.');
+      if (announce) setStatus(meta.label + ' view reset.');
     }
 
     if (els.reset) {
@@ -1877,7 +1972,7 @@
     var dragX = 0, dragY = 0, dragYaw = 0, dragPitch = 0;
 
     function orbitChanged() {
-      state.pitch = clamp(state.pitch, PITCH_MIN, PITCH_MAX);
+      state.pitch = clampPitch(state.pitch);
       updateCameraReadout();
       if (state.paused) renderFrame();
     }
@@ -1899,7 +1994,7 @@
     stage.addEventListener('pointermove', function (event) {
       if (!dragging || event.pointerId !== dragId) return;
       state.yaw = dragYaw - (event.clientX - dragX) * 0.0075;
-      state.pitch = clamp(dragPitch + (event.clientY - dragY) * 0.0055, PITCH_MIN, PITCH_MAX);
+      state.pitch = clampPitch(dragPitch + (event.clientY - dragY) * 0.0055);
       orbitChanged();
     });
 
@@ -1920,9 +2015,13 @@
       var handled = true;
       if (event.key === 'ArrowLeft') state.yaw -= step;
       else if (event.key === 'ArrowRight') state.yaw += step;
-      else if (event.key === 'ArrowUp') state.pitch = clamp(state.pitch + step, PITCH_MIN, PITCH_MAX);
-      else if (event.key === 'ArrowDown') state.pitch = clamp(state.pitch - step, PITCH_MIN, PITCH_MAX);
-      else if (event.key === 'Home' || event.key === '0') { state.yaw = DEFAULT_YAW; state.pitch = DEFAULT_PITCH; }
+      else if (event.key === 'ArrowUp') state.pitch = clampPitch(state.pitch + step);
+      else if (event.key === 'ArrowDown') state.pitch = clampPitch(state.pitch - step);
+      else if (event.key === 'Home' || event.key === '0') {
+        var meta = currentMeta();
+        state.yaw = meta.yaw;
+        state.pitch = meta.pitch;
+      }
       else handled = false;
       if (!handled) return;
       event.preventDefault();
@@ -1957,11 +2056,29 @@
     }
 
     async function createFor(kind) {
-      if (kind === 'webgpu') {
-        return createWebGPURenderer(canvas, state, geometry, function (err) { onRuntimeFatal(err); });
+      if (sceneId === 'crystal') {
+        if (kind === 'webgpu') {
+          return createWebGPURenderer(canvas, state, geometry, function (err) { onRuntimeFatal(err); });
+        }
+        if (kind === 'webgl2') return createWebGL2Renderer(canvas, state, geometry);
+        return createCanvas2DRenderer(canvas, state, geometry);
       }
-      if (kind === 'webgl2') return createWebGL2Renderer(canvas, state, geometry);
-      return createCanvas2DRenderer(canvas, state, geometry);
+      var def = extraDefs[sceneId];
+      if (!def) return null;
+      var api = {
+        kit: sceneKit,
+        onFatal: function (err) { onRuntimeFatal(err); }
+      };
+      try {
+        if (kind === 'webgpu') return await def.createWebGPU(canvas, state, api);
+        if (kind === 'webgl2') return def.createWebGL2(canvas, state, api);
+        return def.createCanvas2D(canvas, state, api);
+      } catch (err) {
+        if (window.console && console.warn) {
+          console.warn('Render Lab: ' + sceneId + ' ' + kind + ' renderer unavailable — ' + (err && err.message ? err.message : err));
+        }
+        return null;
+      }
     }
 
     function installRenderer(next, kind) {
@@ -1973,6 +2090,7 @@
       updateBackendChrome(kind, backendDetail);
       applySize();
       state.frames = 0;
+      switching = false;
       if (state.paused) {
         stopLoop();
         updateFpsBadge();
@@ -1983,13 +2101,19 @@
     }
 
     async function bootBackends(order, startIndex) {
+      var token = sceneToken;
       for (var i = startIndex; i < order.length; i++) {
+        if (token !== sceneToken) return false;
         var kind = order[i];
         var next = null;
         try {
           next = await createFor(kind);
         } catch (err) {
           next = null;
+        }
+        if (token !== sceneToken) {
+          if (next && next.dispose) { try { next.dispose(); } catch (e) {} }
+          return false;
         }
         if (next) {
           installRenderer(next, kind);
@@ -2007,6 +2131,7 @@
       if (disposed || switching || lostHandled) return;
       lostHandled = true;
       switching = true;
+      var token = sceneToken;
       try {
         stopLoop();
         if (renderer && renderer.dispose) { try { renderer.dispose(); } catch (e) {} }
@@ -2014,18 +2139,88 @@
         replaceCanvas();
         var fallbacks = activeKind === 'webgpu' ? ['webgl2', '2d'] : ['2d'];
         var ok = await bootBackends(fallbacks, 0);
+        if (token !== sceneToken) return;
         if (!ok) {
           updateBackendChrome('failed', '');
           shell.setAttribute('data-backend', 'failed');
         }
       } finally {
-        switching = false;
+        if (token === sceneToken) switching = false;
       }
     }
 
     function handleRenderError(err) {
       /* One retry through the fallback chain; avoid a render-error loop. */
       if (!lostHandled) onRuntimeFatal(err);
+    }
+
+    /* ---- scene switching ------------------------------------------------ */
+
+    function setScene(id) {
+      if (!SCENE_META[id] || id === sceneId) return Promise.resolve(false);
+      sceneId = id;
+      var token = ++sceneToken;
+      var meta = SCENE_META[id];
+      stopLoop();
+      if (renderer && renderer.dispose) { try { renderer.dispose(); } catch (e) {} }
+      renderer = null;
+      lostHandled = false;
+      switching = false;
+      replaceCanvas();
+      state.yaw = meta.yaw;
+      state.pitch = meta.pitch;
+      state.wireTarget = 0;
+      state.wireMix = 0;
+      state.frames = 0;
+      state.fps = 0;
+      if (els.wire) els.wire.setAttribute('aria-pressed', 'false');
+      updateSceneChrome(id);
+      updateBackendChrome('boot', '');
+      applySize();
+      updateFpsBadge();
+      setStatus(meta.label + ' scene — loading renderer…');
+      switching = true;
+      var bootPromise = bootBackends(requestedOrder(), 0);
+      return bootPromise.then(function (ok) {
+        if (token !== sceneToken) return false;
+        switching = false;
+        if (!ok) {
+          updateBackendChrome('failed', '');
+          shell.setAttribute('data-backend', 'failed');
+          if (els.backend) els.backend.textContent = 'no canvas backend';
+          setStatus('No 3D renderer available for the ' + meta.label + ' scene.');
+        }
+        return ok;
+      }, function () {
+        if (token !== sceneToken) return false;
+        switching = false;
+        updateBackendChrome('failed', '');
+        shell.setAttribute('data-backend', 'failed');
+        return false;
+      });
+    }
+
+    for (var ti = 0; ti < tabButtons.length; ti++) {
+      (function (tab) {
+        tab.addEventListener('click', function () {
+          setScene(tab.getAttribute('data-scene'));
+        });
+        tab.addEventListener('keydown', function (event) {
+          var idx = tabButtons.indexOf(tab);
+          var next = -1;
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (idx + 1) % tabButtons.length;
+          else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (idx - 1 + tabButtons.length) % tabButtons.length;
+          else if (event.key === 'Home') next = 0;
+          else if (event.key === 'End') next = tabButtons.length - 1;
+          if (next < 0) return;
+          event.preventDefault();
+          var nextTab = tabButtons[next];
+          if (nextTab) {
+            nextTab.focus();
+            setScene(nextTab.getAttribute('data-scene'));
+          }
+        });
+      })(tabButtons[ti]);
     }
 
     /* ---- boot ---------------------------------------------------------- */
@@ -2046,11 +2241,11 @@
       }
     });
 
+    updateSceneChrome(sceneId);
     updateBackendChrome('boot', '');
-    updateCameraReadout();
     if (els.pause) {
-      els.pause.textContent = state.paused ? 'Resume rotation' : 'Pause rotation';
-      els.pause.title = state.paused ? 'Resume the auto-rotation and twinkle' : 'Pause the auto-rotation and twinkle';
+      els.pause.textContent = state.paused ? 'Resume motion' : 'Pause motion';
+      els.pause.title = state.paused ? 'Resume the scene animation' : 'Pause the scene animation';
     }
     updateFpsBadge();
     applySize();
@@ -2060,6 +2255,8 @@
         state: function () {
           return {
             ready: !!renderer,
+            scene: sceneId,
+            sceneLabel: currentMeta().label,
             backend: activeKind,
             backendLabel: backendLabel(activeKind),
             backendDetail: backendDetail,
@@ -2072,6 +2269,7 @@
             frames: state.frames,
             paused: state.paused,
             wireframe: state.wireTarget > 0.5,
+            wireAvailable: !!currentMeta().wire,
             wireMix: Math.round(state.wireMix * 1000) / 1000,
             quality: state.quality,
             starDensity: state.starDensity,
@@ -2089,12 +2287,16 @@
             if (state.paused || !running) renderFrame();
           });
         },
-        backends: ['webgpu', 'webgl2', '2d']
+        backends: ['webgpu', 'webgl2', '2d'],
+        scenes: SCENE_ORDER.slice(),
+        setScene: function (id) { return setScene(id); }
       };
     }
 
     var order = requestedOrder();
+    var bootToken = sceneToken;
     bootBackends(order, 0).then(function (ok) {
+      if (bootToken !== sceneToken) return;
       if (!ok) {
         updateBackendChrome('failed', '');
         shell.setAttribute('data-backend', 'failed');
@@ -2102,6 +2304,7 @@
         setStatus('No 3D renderer available on this browser.');
       }
     }, function () {
+      if (bootToken !== sceneToken) return;
       updateBackendChrome('failed', '');
       shell.setAttribute('data-backend', 'failed');
     });

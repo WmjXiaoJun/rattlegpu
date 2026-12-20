@@ -182,6 +182,73 @@ strong {
   backdrop-filter: blur(18px) saturate(1.35);
 }
 
+.release-banner {
+  position: relative;
+  z-index: 5;
+  background: linear-gradient(90deg, rgba(110, 242, 182, 0.1), rgba(82, 200, 255, 0.07));
+  border-bottom: 1px solid var(--line);
+}
+
+.release-banner-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  padding: 0.5rem 0;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.release-banner-tag {
+  flex: none;
+  padding: 0.18rem 0.5rem;
+  border: 1px solid rgba(110, 242, 182, 0.4);
+  border-radius: 999px;
+  background: rgba(110, 242, 182, 0.1);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 0.67rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.release-banner-text {
+  color: var(--text-soft);
+}
+
+.release-banner-link {
+  margin-left: auto;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.release-banner-link:hover,
+.footer-version a:hover {
+  color: #ffffff;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.footer-version {
+  margin: 0.35rem 0 0.25rem;
+  font-family: var(--mono);
+  font-size: 0.67rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.footer-version a {
+  color: var(--muted);
+}
+
+@media (max-width: 760px) {
+  .release-banner-link {
+    margin-left: 0;
+  }
+}
+
 .nav {
   display: flex;
   align-items: center;
@@ -836,6 +903,86 @@ strong {
   box-shadow: 0 44px 120px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
+/* Scene gallery selector: four tabs at the top of the Render Lab shell. */
+.scene-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(7, 13, 25, 0.96), rgba(5, 9, 17, 0.92));
+}
+
+.scene-tab {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 0.58rem 0.72rem;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+}
+
+.scene-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.scene-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.scene-tab[aria-selected="true"] {
+  color: var(--text);
+  border-color: rgba(110, 242, 182, 0.28);
+  background: linear-gradient(180deg, rgba(110, 242, 182, 0.11), rgba(82, 200, 255, 0.045));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.scene-tab-index {
+  flex: none;
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+}
+
+.scene-tab[aria-selected="true"] .scene-tab-index {
+  color: var(--accent);
+}
+
+.scene-tab-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.06rem;
+  min-width: 0;
+}
+
+.scene-tab-title {
+  color: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scene-tab-sub {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .render-stage {
   position: relative;
   isolation: isolate;
@@ -865,6 +1012,18 @@ strong {
   pointer-events: none;
   border-radius: inherit;
   box-shadow: inset 0 0 110px rgba(0, 0, 0, 0.46), inset 0 0 0 1px rgba(255, 255, 255, 0.035);
+}
+
+.render-stage::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 84px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(2, 5, 11, 0), rgba(2, 5, 11, 0.58));
 }
 
 .render-canvas {
@@ -1022,11 +1181,16 @@ strong {
   right: 16px;
   justify-content: space-between;
   gap: 10px;
-  color: rgba(200, 222, 240, 0.42);
+  color: rgba(200, 222, 240, 0.58);
   font-size: 0.55rem;
   letter-spacing: 0.13em;
   line-height: 1.4;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
   text-transform: uppercase;
+}
+
+.render-hud-bottom > span {
+  white-space: nowrap;
 }
 
 .render-bar {
@@ -1147,6 +1311,24 @@ strong {
   font-variant-numeric: tabular-nums;
 }
 
+.render-hint-for {
+  display: none;
+}
+
+#render-shell[data-scene="crystal"] .render-hint-for[data-hint="crystal"],
+#render-shell[data-scene="wave"] .render-hint-for[data-hint="wave"],
+#render-shell[data-scene="galaxy"] .render-hint-for[data-hint="galaxy"],
+#render-shell[data-scene="plasma"] .render-hint-for[data-hint="plasma"] {
+  display: inline;
+}
+
+/* The Wireframe toggle only makes sense on the crystal and wave grid. */
+#render-shell[data-scene="galaxy"] #render-wire,
+#render-shell[data-scene="plasma"] #render-wire,
+#render-wire[hidden] {
+  display: none !important;
+}
+
 .render-legend {
   display: flex;
   flex-wrap: wrap;
@@ -1158,6 +1340,21 @@ strong {
   color: var(--muted);
   font-size: 0.68rem;
   line-height: 1.5;
+}
+
+.render-legend-set {
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  width: 100%;
+}
+
+#render-shell[data-scene="crystal"] .render-legend-set[data-legend="crystal"],
+#render-shell[data-scene="wave"] .render-legend-set[data-legend="wave"],
+#render-shell[data-scene="galaxy"] .render-legend-set[data-legend="galaxy"],
+#render-shell[data-scene="plasma"] .render-legend-set[data-legend="plasma"] {
+  display: flex;
 }
 
 .render-legend-item {
@@ -1198,6 +1395,51 @@ strong {
     linear-gradient(rgba(82, 200, 255, 0.62) 1px, transparent 1px),
     linear-gradient(90deg, rgba(82, 200, 255, 0.62) 1px, transparent 1px);
   background-size: 4px 4px;
+}
+
+.render-swatch-wave {
+  background: linear-gradient(135deg, var(--accent-2), var(--accent) 55%, var(--accent-3));
+  box-shadow: 0 0 9px rgba(82, 200, 255, 0.42);
+}
+
+.render-swatch-wire {
+  border: 1px solid rgba(110, 242, 182, 0.5);
+  background-image:
+    linear-gradient(rgba(110, 242, 182, 0.78) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(82, 200, 255, 0.72) 1px, transparent 1px);
+  background-size: 3px 3px;
+}
+
+.render-swatch-core {
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff0cf 0, var(--warn) 38%, transparent 76%);
+  box-shadow: 0 0 9px rgba(255, 199, 104, 0.55);
+}
+
+.render-swatch-arms {
+  border-radius: 50%;
+  background: conic-gradient(from 20deg, var(--accent) 0 18%, transparent 18% 33%, var(--accent-2) 33% 51%, transparent 51% 66%, var(--accent-3) 66% 84%, transparent 84%);
+}
+
+.render-swatch-sprites {
+  background:
+    radial-gradient(circle at 25% 30%, #ffffff 0 1px, transparent 1.6px),
+    radial-gradient(circle at 70% 40%, var(--accent-2) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 52% 78%, var(--accent-3) 0 1px, transparent 1.6px);
+}
+
+.render-swatch-plasma {
+  background: conic-gradient(from 210deg, var(--accent-3), var(--accent-2), var(--accent), var(--warn), var(--accent-3));
+}
+
+.render-swatch-orbit {
+  border: 2px solid var(--accent-3);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.render-swatch-veins {
+  background: repeating-linear-gradient(115deg, var(--accent-2) 0 1px, transparent 1px 3px);
 }
 
 .render-legend-note {
@@ -2753,6 +2995,9 @@ strong {
 .mix-wgsl-lower { background: #ffc27a; }
 .mix-naga-validate { background: #9fe3a8; }
 .mix-phase6-audit { background: #f2a6d5; }
+.mix-wgsl-emit { background: #a9b8ff; }
+.mix-wgsl-pipeline { background: #ffd08a; }
+.mix-phase7-audit { background: #ff9fb8; }
 
 .mix-legend {
   display: flex;
@@ -2895,7 +3140,7 @@ strong {
 
 .arch-validators {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 7px;
 }
 
@@ -3736,6 +3981,10 @@ strong {
 }
 
 @media (max-width: 760px) {
+  .scene-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .render-stage {
     aspect-ratio: 16 / 10;
   }
@@ -3761,6 +4010,29 @@ strong {
 
   .render-shell {
     border-radius: 18px;
+  }
+
+  .scene-tabs {
+    padding: 6px;
+    gap: 3px;
+  }
+
+  .scene-tab {
+    padding: 0.5rem 0.55rem;
+    gap: 7px;
+    border-radius: 10px;
+  }
+
+  .scene-tab-index {
+    font-size: 0.54rem;
+  }
+
+  .scene-tab-title {
+    font-size: 0.76rem;
+  }
+
+  .scene-tab-sub {
+    font-size: 0.52rem;
   }
 
   .render-hud-top {
@@ -3823,6 +4095,10 @@ strong {
     font-size: 0.62rem;
   }
 
+  .render-legend-set {
+    gap: 7px 13px;
+  }
+
   .render-legend-note {
     font-size: 0.53rem;
   }
@@ -3848,6 +4124,10 @@ strong {
 }
 
 @media (max-width: 420px) {
+  .scene-tab-sub {
+    display: none;
+  }
+
   .render-btn {
     padding: 0.4rem 0.6rem;
     font-size: 0.57rem;

@@ -1,6 +1,6 @@
 [package]
 name = "wgpu-rattle"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.88"
 description = "RattleGPU: a Rattle rewrite of the host-independent validation core of wgpu"

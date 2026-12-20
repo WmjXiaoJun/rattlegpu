@@ -74,6 +74,8 @@ memory safety of safe code.
 | `src/naga_ir.rs` | `naga/src/ir/mod.rs`, `ir/block.rs` | Naga-style IR data model: handles/arenas, types, constants/overrides/globals, functions, expressions, statements, entry points, bindings |
 | `src/wgsl_lower.rs` | WGSL AST + `SemanticProgram` → IR | lower WGSL types/layout, globals, functions, expressions and statements to the Naga-style IR |
 | `src/naga_validate.rs` | `naga/src/valid/{mod,type,expression,function,interface}.rs` | validate IR types/layout, expression/statement typing, operand ordering, call graph, bindings and entry points |
+| `src/wgsl_emit.rs` | IR → WGSL back-end (round-trip) | emit WGSL from the Naga-style IR: types/layout, globals, functions/entry points, expressions/statements with precedence and collision-free temporaries |
+| `src/wgsl_pipeline.rs` | WGSL compiler pipeline orchestration | `compile_wgsl`/`compile_ir`/`roundtrip_wgsl`: parse → semantics → lower → validate → emit, with stage-aware errors |
 | `src/tests.rs` | — | oracle-free tests compiled by both Cargo and Rattle |
 
 `src/lib.rs` is the crate root. There is no dependency on an external crate in
@@ -283,8 +285,13 @@ binding size.
   (`src/wgsl_lower.rs`), and an IR validator covering types/layout,
   expression/statement typing, operand ordering, call graph and entry points
   (`src/naga_validate.rs`). naga IR is a hand-written compatible model, not
-  the naga crate; WGSL type checking remains a subset and backends are still
-  future work.
+  the naga crate; WGSL type checking remains a subset and GPU backends are
+  still future work.
+* **WGSL round-trip (v0.6.1)**: an IR→WGSL emitter (`src/wgsl_emit.rs`) and
+  an end-to-end compiler pipeline (`src/wgsl_pipeline.rs`:
+  parse → semantics → lower → validate → emit), with textual/structural
+  round-trip tests. The live Render Lab now has four selectable scenes
+  (crystal, wave grid, particle galaxy, fractal plasma) via `docs/scenes.js`.
 * **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/scene.js`): a
   16-scenario Rust CLI, an offline browser Validation Lab, and a live
   WebGPU→WebGL2→Canvas2D Render Lab drawing a 3D crystal.

@@ -6,6 +6,10 @@
 > `tests/sampler_tests.rs`; see `docs/phase1-review.md`. The phase-0 gap notes
 > below for those APIs are superseded.
 >
+> **Phase-7 addendum (2026-12-20):** emitter and round-trip pipeline tests
+> live in `tests/wgsl_emit_tests.rs`, `tests/wgsl_pipeline_tests.rs` and
+> `tests/phase7_audit.rs`; the Render Lab gallery covers four live scenes.
+>
 > **Phase-6 addendum (2026-12-20):** IR/lowering/validator tests live in
 > `tests/naga_ir_tests.rs`, `tests/wgsl_lower_tests.rs` and
 > `tests/naga_validate_tests.rs`; the independent phase-6 oracle is

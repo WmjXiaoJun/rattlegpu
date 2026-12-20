@@ -62,6 +62,8 @@ pub mod view;
 pub mod wgsl_lexer;
 pub mod wgsl_lower;
 pub mod wgsl_parser;
+pub mod wgsl_emit;
+pub mod wgsl_pipeline;
 pub mod wgsl_semantics;
 pub mod naga_ir;
 pub mod naga_validate;
