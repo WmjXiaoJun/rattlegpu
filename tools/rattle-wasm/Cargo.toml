@@ -1,0 +1,28 @@
+[package]
+name = "rattle-wasm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "WebAssembly bridge for the wgpu-rattle WGSL Compiler Lab (raw wasm32 exports, manual JSON)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "rattle_wasm"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "rattle-report"
+path = "src/bin/rattle-report.rs"
+
+[dependencies]
+# The real validator crate, compiled to wasm32-unknown-unknown. The Lab does
+# not mirror any of it in JavaScript: every byte of output comes from here.
+wgpu-rattle = { path = "../.." }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

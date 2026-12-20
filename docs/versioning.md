@@ -36,3 +36,7 @@ Earlier provisional `v1.x` labels were withdrawn and renumbered to `v0.1.0`–`v
   version-control hardening (this guide + `VERSION`).
 * `v0.7.0` — WGSL `switch` / `case` / `default` support end-to-end (parser,
   semantics, lowering, emit round-trip; new functional language surface).
+* `v0.7.1` — front-end demo pack: in-browser WGSL Compiler Lab powered by a
+  real WebAssembly build of the Rust pipeline, plus new interactive
+  Validation Labs (texture view, vertex layout, render pipeline). Core `src/`
+  and the v0.7.0 Rattle proof are unchanged.

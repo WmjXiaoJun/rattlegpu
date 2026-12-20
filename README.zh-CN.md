@@ -6,9 +6,9 @@
 
 [![RattleGPU 在线演示：Validation Lab、3D Render Lab、证明证据与架构](docs/screenshot.png)](https://wmjxiaojun.github.io/rattlegpu/)
 
-**v0.7.0** · 阶段一验证核心 + 阶段二 WGSL 前端 / Naga 风格 IR / 往返 / `switch` 端到端（phase-8 batch）· 2026-12-20 · 历史版本：v0.6.1、v0.6.0、v0.5.0、v0.4、v0.3、v0.2、v0.1.0
+**v0.7.1** · 阶段一验证核心 + 阶段二 WGSL 前端 / Naga 风格 IR / 往返 / `switch` / 真 wasm WGSL Compiler Lab 与六页签 Validation Lab（phase-9 batch）· 2026-12-20 · 历史版本：v0.7.0、v0.6.1、v0.6.0、v0.5.0、v0.4、v0.3、v0.2、v0.1.0
 
-> **版本说明：** RattleGPU 尚未到 1.0，发布版本一律使用 `0.x`；目前没有 1.0。当前版本 `0.7.0` 由 [`VERSION`](VERSION) 文件统一声明（`Cargo.toml` / `Cargo.lock` 与两版 README 同步）；`0.x` 的 MINOR/PATCH 规则、发布 checklist，以及「早期里程碑已统一重编号为 `v0.1.0`–`v0.6.0`」见 [`docs/versioning.md`](docs/versioning.md)。
+> **版本说明：** RattleGPU 尚未到 1.0，发布版本一律使用 `0.x`；目前没有 1.0。当前版本 `0.7.1` 由 [`VERSION`](VERSION) 文件统一声明（`Cargo.toml` / `Cargo.lock` 与两版 README 同步）；`0.x` 的 MINOR/PATCH 规则、发布 checklist，以及「早期里程碑已统一重编号为 `v0.1.0`–`v0.6.0`」见 [`docs/versioning.md`](docs/versioning.md)。
 
 用 [Anthropic Rattle](https://github.com/anthropics/rattle) 重写开源 [wgpu](https://github.com/gfx-rs/wgpu) 的第一阶段：把与 GPU 无关的 WebGPU 验证核心移植到 Rattle。
 
@@ -31,9 +31,9 @@
 
 **RattleGPU 是 wgpu 验证层的一次「纵向切片」式重写。** 它不包装 wgpu，也不调用 wgpu：`src/` 中的代码是与上游算法逐条对应、用 Rattle 的 Rust 方言写成的重新实现。输入是一个 WebGPU 描述符或拷贝请求，再加上一份**显式传入**的能力上下文（`Limits`、`Features`、`DownlevelFlags`、`TextureFormatFeatures`）；输出只有两种——`Ok(())`，或按上游检查顺序选出的那个具体错误。
 
-它覆盖的对象包括：纹理与缓冲区描述符、缓冲区绑定、采样器、纹理视图、顶点缓冲布局、bind-group layout（含 binding 计数与数组）与 bind-group 资源 entry、四条 copy command、texture copy range、render-pipeline 的固定功能状态与资源计数上限、render-pass 描述符与 attachment 子资源重叠、pipeline-layout 描述符、query set / timestamp / query resolve 与 pass 级 query 状态机、draw / draw_indexed / indirect draw / dispatch（v0.4 起含 mesh/task）的命令状态，以及这些规则所依赖的格式元数据（含 `sample_type` 与 `guaranteed_format_features` 表）、几何与 limits 运算。**WGSL 前端从 v0.4 起步、在 v0.5.0 补上语义层、在 v0.6.0 接到一份 Naga 风格 IR**：`wgsl_lexer` 负责词法与数字字面量，`wgsl_parser` 是递归下降解析器，`wgsl_semantics` 做名字解析、类型系统与布局/类型检查，`wgsl_const_eval` 求值 `const` / `override` 表达式，`wgsl_interface` 验证入口点接口、绑定与 inter-stage 匹配；`wgsl_lower` 把 AST + 语义程序降级为 `naga_ir::Module`，`naga_validate` 校验 IR 并返回 `ModuleInfo`；v0.6.1 再加入 `wgsl_emit`（IR→WGSL）与 `wgsl_pipeline`（parse → semantics → lower → validate → emit 的往返管线），并把 Render Lab 扩成四场景 gallery。**v0.7.0 把 WGSL 的 `switch` / `case` / `default` 从 parser 一路打通到语义、lowering（`Statement::Switch` / `SwitchValue`）、emit 与 roundtrip**；模块数仍是 35。35 个模块的清单见[已实现范围](#已实现范围)。
+它覆盖的对象包括：纹理与缓冲区描述符、缓冲区绑定、采样器、纹理视图、顶点缓冲布局、bind-group layout（含 binding 计数与数组）与 bind-group 资源 entry、四条 copy command、texture copy range、render-pipeline 的固定功能状态与资源计数上限、render-pass 描述符与 attachment 子资源重叠、pipeline-layout 描述符、query set / timestamp / query resolve 与 pass 级 query 状态机、draw / draw_indexed / indirect draw / dispatch（v0.4 起含 mesh/task）的命令状态，以及这些规则所依赖的格式元数据（含 `sample_type` 与 `guaranteed_format_features` 表）、几何与 limits 运算。**WGSL 前端从 v0.4 起步、在 v0.5.0 补上语义层、在 v0.6.0 接到一份 Naga 风格 IR**：`wgsl_lexer` 负责词法与数字字面量，`wgsl_parser` 是递归下降解析器，`wgsl_semantics` 做名字解析、类型系统与布局/类型检查，`wgsl_const_eval` 求值 `const` / `override` 表达式，`wgsl_interface` 验证入口点接口、绑定与 inter-stage 匹配；`wgsl_lower` 把 AST + 语义程序降级为 `naga_ir::Module`，`naga_validate` 校验 IR 并返回 `ModuleInfo`；v0.6.1 再加入 `wgsl_emit`（IR→WGSL）与 `wgsl_pipeline`（parse → semantics → lower → validate → emit 的往返管线），并把 Render Lab 扩成四场景 gallery。**v0.7.0 把 WGSL 的 `switch` / `case` / `default` 从 parser 一路打通到语义、lowering（`Statement::Switch` / `SwitchValue`）、emit 与 roundtrip**；模块数仍是 35。**v0.7.1 是前端演示版本**：不新增验证规则、`src/` 与 v0.7.0 逐字节相同（因此 v0.7.0 的 Rattle 证明原样沿用、没有重跑）；它新增独立的 **WGSL Compiler Lab**（[`docs/wgsl-lab.html`](docs/wgsl-lab.html)），用真正的 [`docs/rattle_core.wasm`](docs/rattle_core.wasm)（本项目 Rust 管线编成 wasm32，883,796 B，SHA-256 `97de34da…`）在浏览器里跑完整的 WGSL pipeline，并把 Validation Lab 从三个页签扩到六个（新增 texture view、vertex layout、render pipeline，共 45 个新预设）；四场景 Render Lab 不变。35 个模块的清单见[已实现范围](#已实现范围)。
 
-> **当前版本：v0.7.0（2026-12-20）。** phase-8 批次（MINOR）：在 v0.6.1 的 35 个模块、1895 个测试之上，把 WGSL 的 `switch` / `case` / `default` 端到端实现——parser（`StatementKind::Switch` / `SwitchCase` / `SwitchSelector`）、语义检查、lowering（`Statement::Switch` / `SwitchValue`）、emit 与 roundtrip pipeline；模块数仍是 35（改动 `wgsl_parser` / `wgsl_semantics` / `wgsl_lower` / `wgsl_emit`）。`cargo test --locked` **1927 passed / 0 failed / 4 ignored**（1917 unit/integration + 10 passed doc-tests）；原生 arm64 stage 1 编译通过；官方 full Rattle `--proved` 用 **1218 秒**产出了 **2,362,336 字节**的 proved ELF（SHA-256 `319ff44d…`，qemu 下退出码 0）。**v0.6.1（35 模块 / 1895 测试 / 1205 s / 2,323,616 B）、v0.6.0（33 模块 / 1837 测试 / 1150 s / 2,143,080 B）、v0.5.0（30 模块 / 1678 测试 / 792 s / 1,332,712 B）、v0.4（27 模块 / 1420 测试 / 524 s / 635,912 B）、v0.3（23 模块 / 1188 测试 / 400 s / 383,480 B）、v0.2（19 模块 / 968 测试 / 292 s / 360,896 B）与 v0.1.0（16 模块 / 619 测试 / 336 s / 295,592 B）仍是此前的发布版本。** 这是 Rust 方言的**内存安全 verdict**，不是功能正确性证明——细节与限制见[验证与证据](#验证与证据)和[边界与未完成](#边界与未完成)。
+> **当前版本：v0.7.1（2026-12-20）。** phase-9 批次（前端演示 PATCH）：不新增验证规则——`src/` 与 v0.7.0 逐字节相同（tree hash `7ed15807…`，35 模块），因此 v0.7.0 的 stage 1 / `--proved` 证据（145 s / 1218 s、2,362,336 B、`319ff44d…`）**原样沿用、没有重跑**。新增的是独立 **WGSL Compiler Lab**（[`docs/wgsl-lab.html`](docs/wgsl-lab.html)，经真正的 wasm [`docs/rattle_core.wasm`](docs/rattle_core.wasm) 883,796 B / SHA-256 `97de34da…` 调用同一套 Rust WGSL pipeline；`tools/rattle-wasm`、`scripts/build-wasm.sh`）与三个新 Validation Lab（texture view、vertex layout、render pipeline）——Validation Lab 现在六个页签、45 个新预设；四场景 Render Lab 不变。`cargo test --locked` **1935 passed / 0 failed / 4 ignored**（1925 unit/integration across 44 targets + 10 passed doc-tests）。**v0.7.0（35 模块 / 1927 测试 / 1218 s / 2,362,336 B）、v0.6.1（35 模块 / 1895 测试 / 1205 s / 2,323,616 B）、v0.6.0（33 模块 / 1837 测试 / 1150 s / 2,143,080 B）、v0.5.0（30 模块 / 1678 测试 / 792 s / 1,332,712 B）、v0.4（27 模块 / 1420 测试 / 524 s / 635,912 B）、v0.3（23 模块 / 1188 测试 / 400 s / 383,480 B）、v0.2（19 模块 / 968 测试 / 292 s / 360,896 B）与 v0.1.0（16 模块 / 619 测试 / 336 s / 295,592 B）仍是此前的发布版本。** 这是 Rust 方言的**内存安全 verdict**，不是功能正确性证明——细节与限制见[验证与证据](#验证与证据)和[边界与未完成](#边界与未完成)。
 
 ### 名字的含义
 
@@ -43,19 +43,20 @@
 
 ## 在线 Demo
 
-**<https://wmjxiaojun.github.io/rattlegpu/>**
+**主页面：<https://wmjxiaojun.github.io/rattlegpu/>** · **WGSL Compiler Lab：<https://wmjxiaojun.github.io/rattlegpu/wgsl-lab.html>**
 
-页面直接从本仓库的 [`docs/`](docs) 目录由 GitHub Pages 发布：纯静态 HTML/CSS/JS，**没有构建步骤，没有外部字体、图片或脚本，也没有统计埋点**。一次加载只用到本地的 `demo.css`、`demo.js`、`scenes.js` 与 `scene.js`（外加 data-URI favicon）。
+页面直接从本仓库的 [`docs/`](docs) 目录由 GitHub Pages 发布：纯静态 HTML/CSS/JS（外加一个 wasm 模块），**没有构建步骤，没有外部字体、图片或脚本，也没有统计埋点**。主页面只用到本地的 `demo.css`、`demo.js`、`labs.js`、`scenes.js` 与 `scene.js`；独立的 Compiler Lab 只用到 `wgsl-lab.css`、`wgsl-lab.js` 与 `rattle_core.wasm`（外加 data-URI favicon）。
 
-打开页面后，有三块可以动手玩的内容：
+打开页面后，有四块可以动手玩的内容：
 
+- **WGSL Compiler Lab（WGSL 编译实验室）**——独立的 [`docs/wgsl-lab.html`](docs/wgsl-lab.html)：输入 WGSL，按 **Run pipeline**，看到真实编译器的判定与 7 个阶段视图（Tokens → AST → Semantics → IR → Validate → Emit → Round-trip）；失败时给出精确的 stage / message / 行 / 列与 raw JSON report。它由本 crate 的**真实 WebAssembly 构建** `docs/rattle_core.wasm`（883,796 B，SHA-256 `97de34da…`）驱动，不是 JavaScript 镜像；8 个预设覆盖成功、parse / semantic / validation 错误与 round-trip drift。详见 [Demo → WGSL Compiler Lab](#wgsl-compiler-labwgsl-编译实验室) 与 [`docs/wgsl-lab.md`](docs/wgsl-lab.md)。
 - **Render Lab（渲染实验室）**——四场景的实时浏览器 GPU gallery（Crystal、Wave grid、Particle vortex、Fractal plasma；页面在 hero 之后先放这一节），详见 [Demo → 3D Render Lab](#3d-render-lab渲染实验室)。
-- **Validation Lab（验证实验室）**——三个页签：纹理描述符（按上游顺序的 13 步检查）、拷贝布局计算器（用 `BigInt` 模拟 checked-u64 算术）、61 字段 limits 检查器。改一个输入就立刻得到 accept / reject 与错误名；带预设、可分享的 URL hash 状态与键盘操作。
+- **Validation Lab（验证实验室）**——六个页签：纹理描述符（按上游顺序的 13 步检查）、拷贝布局计算器（用 `BigInt` 模拟 checked-u64 算术）、61 字段 limits 检查器，以及 v0.7.1 新增的 texture view（15 步有序检查）、vertex layout（全部 46 个 `VertexFormat`）与 render pipeline（固定功能状态）。共 45 个新预设（14 + 11 + 20），改一个输入就立刻得到 accept / reject 与错误名；带可分享的 URL hash 状态与键盘操作。
 - **证据与文档**——测试数、`--proved` 数据、架构图，以及通往源码和文档的链接。
 
-> **分清主次。** Validation Lab 里的 JavaScript 只是 Rust 规则的一个**独立小镜像**，用于教学和探索：它不参与证明，也不是 Rust 代码，更不是权威实现。权威始终是 [`src/`](src) 里的 Rust 验证器，以及 Rattle 对它的 verdict。Render Lab 则是独立的浏览器图形程序（四场景 gallery），同样**不属于** Rattle 验证核心，也不在证明包里。
+> **分清主次。** Validation Lab（包括 `docs/labs.js` 里三个新页签）里的 JavaScript 只是 Rust 规则的一个**独立小镜像**，用于教学和探索：它不参与证明，也不是 Rust 代码，更不是权威实现。权威始终是 [`src/`](src) 里的 Rust 验证器，以及 Rattle 对它的 verdict。**WGSL Compiler Lab 不一样**：它跑的是编译成 wasm 的真实 `wgpu-rattle` Rust 代码，所以判定与产物就是这个 crate 自己的；但它仍是**前端演示**，不在证明包 / Rattle verdict 里。Render Lab 则是独立的浏览器图形程序（四场景 gallery），同样不属于 Rattle 验证核心，也不在证明包里。三个浏览器页面都不在 `--proved` 的覆盖范围内。
 
-本地打开页面的方法见[快速开始](#快速开始)；更细的页面说明（每个预设、每步检查、可访问性）见 [`docs/demo.md`](docs/demo.md)。
+本地打开页面的方法见[快速开始](#快速开始)；更细的页面说明（每个预设、每步检查、可访问性）见 [`docs/demo.md`](docs/demo.md)，Compiler Lab 有单独的 [`docs/wgsl-lab.md`](docs/wgsl-lab.md)。
 
 ## 为什么做
 
@@ -71,7 +72,7 @@
 
 ## 已实现范围
 
-v0.7.0 的验证核心仍是 **35 个模块**：`wgsl_parser`、`wgsl_semantics`、`wgsl_lower`、`wgsl_emit` 加入 `switch` / `case` / `default` 端到端支持，模块清单与 `naga_ir`、`wgsl_pipeline` 均未变；`src/` 共 37 个 `.rs` 文件（35 个模块 + `lib.rs` + `tests.rs`），其中 `src/tests.rs` 是 14 个不依赖外部 oracle 的单元测试。它们覆盖从「描述符 / 命令 / WGSL 源码进来」到「按上游顺序给出判定」的这条纵线：
+v0.7.1 的验证核心仍是 **35 个模块**，而且 `src/` 与 v0.7.0 **逐字节相同**（tree hash `7ed15807…`）：`src/` 共 37 个 `.rs` 文件（35 个模块 + `lib.rs` + `tests.rs`），其中 `src/tests.rs` 是 14 个不依赖外部 oracle 的单元测试。它们覆盖从「描述符 / 命令 / WGSL 源码进来」到「按上游顺序给出判定」的这条纵线：
 
 ```text
   描述符 / 拷贝请求 / WGSL 源码
@@ -129,9 +130,11 @@ v0.7.0 的验证核心仍是 **35 个模块**：`wgsl_parser`、`wgsl_semantics`
 
 表中的「分组」是七个层次：**基础数据 → 描述符验证 → 拷贝几何 → 顶点与绑定 → 命令、管线与查询 → WGSL 前端 → Naga 风格 IR 与往返**。每个模块对应的上游文件、函数与行号，见 [`ARCHITECTURE.md`](ARCHITECTURE.md) 的模块映射表和 [`docs/upstream-semantics.md`](docs/upstream-semantics.md) 的规则级规格。
 
-**版本沿革。** v0.1.0（2026-12-20）是第一阶段的验证核心：16 个模块、619 个测试、336 s / 295,592 B 的证明。v0.2 加入 next batch 的 3 个模块（19 模块 / 968 测试 / 292 s / 360,896 B）。v0.3 再加 `pipeline_layout`、`query`、`command`、`attachment_overlap` 4 个模块（23 模块 / 1188 测试 / 400 s / 383,480 B）。v0.4 开始 WGSL 前端并收尾 phase 3：`wgsl_lexer`、`wgsl_parser`、`pass_query`、`pipeline_limits` 与 mesh/task（27 模块 / 1420 测试 / 524 s / 635,912 B）。v0.5.0 加入 WGSL 语义层：`wgsl_semantics`、`wgsl_interface`、`wgsl_const_eval`（30 模块 / 1678 测试 / 792 s / 1,332,712 B）。v0.6.0 新增 `naga_ir`、`wgsl_lower`、`naga_validate`，把 WGSL 前端接到 Naga 风格 IR 与 IR validator（33 模块 / 1837 测试 / 1150 s / 2,143,080 B）。v0.6.1 新增 `wgsl_emit` 与 `wgsl_pipeline`（IR→WGSL emitter 与往返管线）、Render Lab 四场景 gallery、`VERSION` 与 `docs/versioning.md`（35 模块 / 1895 测试 / 1205 s / 2,323,616 B）。v0.7.0 是当前这一版（MINOR）：把 WGSL `switch` / `case` / `default` 从 parser 到 emit / roundtrip 端到端打通（35 模块 / 1927 测试 / 1218 s / 2,362,336 B）。**v0.6.1、v0.6.0、v0.5.0、v0.4、v0.3、v0.2 与 v0.1.0 仍是此前的发布版本**；本 README 描述 v0.7.0 的当前状态。
+**验证核心之外的前端演示层（v0.7.1）**：`docs/wgsl-lab.html` / `wgsl-lab.css` / `wgsl-lab.js` / `wgsl-lab.md` 与真实 wasm 构建 `docs/rattle_core.wasm`（883,796 B，SHA-256 `97de34da…`）；`tools/rattle-wasm/`（cdylib 桥、report 序列化、native CLI 与 10 个测试）；`scripts/build-wasm.sh`；以及 `docs/labs.js`（texture view / vertex layout / render pipeline 三个新 Validation Lab，共 45 个预设）。这些不属于 35 个 `src/` 模块，也不在 `--proved` 证明包里。
 
-v0.6.1 把 WGSL 前端闭合成一次往返：`WGSL 源码 → AST → 语义 → IR → validator → WGSL 源码`，`roundtrip_wgsl` 检查第二次 emission 是否与第一次逐字一致。v0.7.0 把这个往返补上了 `switch`：parser 产出 `StatementKind::Switch` / `SwitchCase` / `SwitchSelector`，语义层检查 selector/case 类型、重复 case、唯一 `default` 与控制流，lowering 产出 `Statement::Switch` / `SwitchValue`，emit 生成稳定的 `switch` 文本，`compile_wgsl` 与 `roundtrip_wgsl` 同样走通。`wgsl_emit` / `wgsl_pipeline` 仍是**手写子集**——不是 naga crate，也没有 SPIR-V / HLSL / MSL / GLSL 后端或 GPU 执行。
+**版本沿革。** v0.1.0（2026-12-20）是第一阶段的验证核心：16 个模块、619 个测试、336 s / 295,592 B 的证明。v0.2 加入 next batch 的 3 个模块（19 模块 / 968 测试 / 292 s / 360,896 B）。v0.3 再加 `pipeline_layout`、`query`、`command`、`attachment_overlap` 4 个模块（23 模块 / 1188 测试 / 400 s / 383,480 B）。v0.4 开始 WGSL 前端并收尾 phase 3：`wgsl_lexer`、`wgsl_parser`、`pass_query`、`pipeline_limits` 与 mesh/task（27 模块 / 1420 测试 / 524 s / 635,912 B）。v0.5.0 加入 WGSL 语义层：`wgsl_semantics`、`wgsl_interface`、`wgsl_const_eval`（30 模块 / 1678 测试 / 792 s / 1,332,712 B）。v0.6.0 新增 `naga_ir`、`wgsl_lower`、`naga_validate`，把 WGSL 前端接到 Naga 风格 IR 与 IR validator（33 模块 / 1837 测试 / 1150 s / 2,143,080 B）。v0.6.1 新增 `wgsl_emit` 与 `wgsl_pipeline`（IR→WGSL emitter 与往返管线）、Render Lab 四场景 gallery、`VERSION` 与 `docs/versioning.md`（35 模块 / 1895 测试 / 1205 s / 2,323,616 B）。v0.7.0 把 WGSL `switch` / `case` / `default` 从 parser 到 emit / roundtrip 端到端打通（35 模块 / 1927 测试 / 1218 s / 2,362,336 B）。v0.7.1 是当前这一版（前端演示 PATCH）：不新增验证规则，`src/` 与 v0.7.0 逐字节相同；新增真 wasm WGSL Compiler Lab、三个新 Validation Lab（六页签 / 45 新预设）与版本更新（35 模块 / 1935 测试；proof 沿用 v0.7.0 的 1218 s / 2,362,336 B）。**v0.7.0、v0.6.1、v0.6.0、v0.5.0、v0.4、v0.3、v0.2 与 v0.1.0 仍是此前的发布版本**；本 README 描述 v0.7.1 的当前状态。
+
+v0.6.1 把 WGSL 前端闭合成一次往返：`WGSL 源码 → AST → 语义 → IR → validator → WGSL 源码`，`roundtrip_wgsl` 检查第二次 emission 是否与第一次逐字一致。v0.7.0 把这个往返补上了 `switch`：parser 产出 `StatementKind::Switch` / `SwitchCase` / `SwitchSelector`，语义层检查 selector/case 类型、重复 case、唯一 `default` 与控制流，lowering 产出 `Statement::Switch` / `SwitchValue`，emit 生成稳定的 `switch` 文本，`compile_wgsl` 与 `roundtrip_wgsl` 同样走通。`wgsl_emit` / `wgsl_pipeline` 仍是**手写子集**——不是 naga crate，也没有 SPIR-V / HLSL / MSL / GLSL 后端或 GPU 执行。v0.7.1 不碰这些验证核心；它把这条真实的 Rust pipeline 通过 WebAssembly 搬进一个独立的 Compiler Lab，并把主页面 Validation Lab 扩到六页签——详见 [Demo](#demo) 与[验证与证据](#验证与证据)。
 
 ### 验证入口速查
 
@@ -164,6 +167,8 @@ v0.6.1 把 WGSL 前端闭合成一次往返：`WGSL 源码 → AST → 语义 �
 | IR → WGSL emitter | `wgsl_emit::emit_module` / `emit_module_with_options`、`EmitOptions`、`EmitError` |
 | WGSL 往返 pipeline | `wgsl_pipeline::compile_wgsl`、`compile_wgsl_with_options`、`compile_ir`、`roundtrip_wgsl`、`parse_and_check` |
 | WGSL `switch` / `case` / `default` | `parse_module`（`StatementKind::Switch` / `SwitchCase` / `SwitchSelector`）、`check_module`、`lower_module`（`Statement::Switch` / `SwitchValue`）、`emit_module`、`roundtrip_wgsl` |
+| WGSL Compiler Lab（真 wasm） | [`docs/wgsl-lab.html`](docs/wgsl-lab.html) → [`docs/rattle_core.wasm`](docs/rattle_core.wasm)；`scripts/build-wasm.sh`；`cargo test --manifest-path tools/rattle-wasm/Cargo.toml` |
+| 六页签 Validation Lab（JS 镜像） | [`docs/index.html`](docs/index.html) + [`docs/labs.js`](docs/labs.js)：`validateTextureView`、`validateVertexLayout`、`validateRenderPipeline` |
 | render-pass attachment 重叠 | `validate_color_attachment_overlaps` / `validate_render_pass_attachment_overlaps` |
 | 四条 copy command | `validate_buffer_to_buffer`、`validate_buffer_to_texture`、`validate_texture_to_buffer`、`validate_texture_to_texture`、`validate_copy_within_same_texture` |
 | render-pipeline 固定功能状态 | `validate_render_pipeline_state`（以及 `validate_primitive_state` 等分项） |
@@ -178,43 +183,46 @@ v0.6.1 把 WGSL 前端闭合成一次往返：`WGSL 源码 → AST → 语义 �
 - **Naga 风格 IR 是手写子集，不是 naga crate。** `naga_ir` 按 naga 31 的 IR 建模（handle newtypes、`Arena<T>`、每类实体一个 module arena、函数内 expression arena、naga 风格表达式/语句/运算符；`StorageFormat` 41、`MathFunction` 79 等表与 naga 31 同名同序，`BuiltIn` 取 WGSL 核心 20 项子集）；`wgsl_lower` 消费已通过 `check_module` 的 AST，`naga_validate` 是严格、固定顺序、对 malformed IR 不 panic 的 validator（132 个 error kind、`ModuleInfo`）。边界：**flat expression arena、没有 `Emit`**；`&&` / `||` 不短路右侧调用；没有 uniformity / dominance 分析、常量求值 / 类型布局重推、`special_types`（`Modf`/`Frexp` 被拒）、host-shareable 布局重推或地址空间 layout typing；不是 naga 的 drop-in 替代，也没有 naga-crate round-trip 或后端。完整清单见 [`docs/phase6-review.md`](docs/phase6-review.md) 与本 README 的[边界与未完成](#边界与未完成)。
 - **IR→WGSL emitter 与往返 pipeline 也是手写子集。** `wgsl_emit` 先 `validate_module` 再发射（invalid IR → `InvalidIr`），非叶子表达式提成 `let _emit_tN = …;`；`wgsl_pipeline` 把 parse → semantics → lower → validate → emit 串起，每个失败都带 stage / span / 原始错误。已记录的边界：v0.7.0 起 `switch` 可反复往返（多 selector 子句在第一次 emit 时展开为单 selector 子句，之后是固定点）；`fall_through` 仍报 `UnsupportedStatement`；compare-exchange / `@coherent` / `@volatile` / sub-group barrier / 16-bit int / 非有限与 abstract 字面量 / handle-space pointer / acceleration structure / ray query 明确报错；arrayed sampling 参数顺序随本前端；canonicalization（matrix 构造、loop 前捕获的 `let`、多 selector `switch` 子句展开）第一次可能变化、第二次起固定点；module-scope `i32::MIN` 写成 `-2147483648`、局部 temp 用 `bitcast<i32>(2147483648u)`；F1/F2 修复后比较链 / 位移链自动加括号、i32::MIN 往返值保真。
 - **v0.7.0：`switch` / `case` / `default` 端到端。** parser 支持 `switch <expr> { <clause>+ }`、`case <expr>,(…)[,][:] <block>`、`default[:] <block>`（冒号与尾逗号可省、`default` 可混在 selector 列表、子句顺序自由、可嵌套、selector 可为调用/括号表达式），产出 `StatementKind::Switch` / `SwitchCase` / `SwitchSelector` 与 span；语义层检查 selector（`i32` / `u32`，abstract 会具体化）与 case 的 const 值、重复 case（含不同拼写同值）、恰好一个 `default`、break/continue/return/discard 与类型；lowering 产出 `Statement::Switch` / `SwitchCase` / `SwitchValue`（多 selector 展开、`default` 顺序保留、常量折叠），validator 接受；emit 生成 `switch (…) { case 1i: { … } default: { … } }`，处理 clause 局部临时量与 `flush_before_switch` 捕获顺序，`roundtrip_wgsl` 对 24 个 switch shader + 7 个 clause 构造 + 6 个数值边界稳定（第三次 emission 与第二次相同），`compile_wgsl` 走通。已记录的近似/边界：case 值由语义层小型 mini evaluator 求值，`case A[1]:` 与 `case bitcast<i32>(2u):` 仍被拒（F1）；带默认值的 override 可作 case selector（F2）；`switch` 只在有 `default` 且每个子句必然 return 时才视为必然 return（F3）；多 selector 子句被展开为单 selector 子句（F4）；`case -2147483648:` 用值保真抽象字面量（F5）；`fall_through` 不支持。
+- **v0.7.1：真 wasm Compiler Lab，以及仍是 JS 镜像的 Validation Lab。** [`docs/wgsl-lab.html`](docs/wgsl-lab.html) 不是 JS 重写：它 fetch [`docs/rattle_core.wasm`](docs/rattle_core.wasm)——用 [`tools/rattle-wasm`](tools/rattle-wasm)（`cdylib`，手写 `extern "C"` ABI：`alloc` / `dealloc` / `compile` / `result_len` / `free_result` / `version_ptr` / `version_len`）把本 crate 的 `src/` 编成 `wasm32-unknown-unknown`（[`scripts/build-wasm.sh`](scripts/build-wasm.sh)，`opt-level = "z"`、LTO、strip、无 imports / custom sections；`-A arithmetic_overflow` 只为 wasm32 上 dead 的 `>> 32` 分支，不改 `src/`）。页面从 wasm 返回的 JSON report 显示 7 个阶段（Tokens → AST → Semantics → IR → Validate → Emit → Round-trip）和 8 个预设（4 个编译成功、3 个错误、1 个 round-trip drift），没有 JS fallback；`cargo test --manifest-path tools/rattle-wasm/Cargo.toml` 有 10 个测试（不在根 `cargo test` 里）。它跑的是真实 Rust 代码（但不经 Rattle，也不在证明包 / `--proved` 里）。三个新 Validation Lab（[`docs/labs.js`](docs/labs.js)：texture view 15 步有序检查、vertex layout 全 46 个 `VertexFormat`、render pipeline 固定功能状态）和旧的三个一样，是独立的 JS 小镜像；`src/` 仍是权威。
 - **WGSL 前端：从词法/语法走到语义，但不是 naga 移植。** v0.4 的 `wgsl_lexer`（26 个关键字、146 个保留字、Unicode 13 XID、template-list discovery、带 span 的 `LexError`）与 `wgsl_parser`（手写递归下降、span-carrying AST、`MAX_RECURSION_DEPTH = 128`）仍是基础；lexer 有已记录的 naga-pin 偏离（hex f16、>128 位尾数、`LexError` 形态等），parser 对 module directive 报 `UnsupportedConstruct`（`switch` 自 v0.7.0 起已支持）。v0.5.0 按 WGSL 规范手写了三个语义层（**不是 naga 移植**）：`wgsl_semantics`（名字解析、类型系统、结构布局、表达式/语句类型检查、入口点结构）、`wgsl_interface`（入口点接口、built-in、插值 / `@invariant` / `@blend_src`、workgroup size、资源绑定、inter-stage）、`wgsl_const_eval`（`const` / `override` 求值）。**它们是「有用的 WGSL 子集」的检查器，不是完整 WGSL 验证器**：不做 uniformity/行为分析或 IR；override 以默认值近似；语义层自带的 mini const evaluator 只支持子集；`primitive_index` 按核心 built-in 处理；未知 built-in 报 `UnknownBuiltin`；也没有 naga differential。v0.4 的 `pass_query` 用 `QuerySetRef { id, info }` + `QueryFeatureToggles`，`pipeline_limits` 用 `PipelineVertexProcessor::{Vertex, Mesh}` + `strict_webgpu_compliance` 布尔。
 - **与上游的刻意差异**（均有测试与文档）：省略 `label` 与设备/日志；`view_formats` 作为单独参数传入，使描述符不带生命周期；`Features` / `DownlevelFlags` 使用本地 bit 位（命名常量才是 API，整数字面量不保证稳定）；两个上游可达 panic 被全化成显式错误（`UnsupportedFormatAspect` / `InvalidFormatAspect`、`InvalidBlockDimensions`）；`subsampling_factors` 对非法 plane 返回 `(1,1)` 而不是 panic；`pass` 的 `bytes-per-sample` 对非颜色/压缩格式返回 `UnsupportedTargetFormat` 而不是 panic，`multiview_mask` 的 `Some(0)` 与 ≥32 层做了全化处理。完整清单见 [`ARCHITECTURE.md`](ARCHITECTURE.md) 与 [`docs/rattle-port-guide.md`](docs/rattle-port-guide.md)。
 
 ## 验证与证据
 
-先看全貌——**三层证据回答三个不同的问题，不能互相替代**：
+先看全貌——**三层证据回答三个不同的问题，不能互相替代**。**v0.7.1 是前端演示版本**：`src/` 与 v0.7.0 逐字节相同（`7ed15807…`），smoke 也相同（`efd5bcbc…`），所以下面 stage 1 与 `--proved` 的证据是 **v0.7.0 的 accepted 证据原样沿用（没有重建、没有重新证明）**；审计者重新核对了哈希，并在 19:11 重跑两个 ELF（qemu 退出 0）。v0.7.1 新增的 wasm、Compiler Lab 与 JS labs **不在证明包里**。
 
 | # | 实际执行的是什么 | 结果 | 它能说明什么 |
 |---|---|---|---|
-| 1 | `cargo test --locked`（Rust 1.88 影子套件） | **1927 passed / 0 failed / 4 ignored**（1917 unit/integration + 10 passed doc-tests） | 规则、检查顺序与错误载荷与固定上游一致（差分测试 + 独立 oracle） |
-| 2 | 原生 arm64 Rattle **stage 1** 编译 + smoke | 编译、链接通过；smoke ELF 4,585,800 B（`10e7e71a…`），qemu 下 exit 0 | 源码能被 Rattle 前端解析、类型检查并降级；这是一次实际运行，**不是证明** |
-| 3 | 官方 full Rattle **`--proved`**（x86-64 Linux，qemu 下） | **1218 s**；proved ELF **2,362,336 B**，SHA-256 `319ff44d…`，qemu 下 exit 0 | 对证明包（35 个模块 + smoke main，36 个文件）的 Rust 方言**内存安全 verdict** |
+| 1 | `cargo test --locked`（Rust 1.88 影子套件） | **1935 passed / 0 failed / 4 ignored**（1925 unit/integration + 10 passed doc-tests） | 规则、检查顺序与错误载荷与固定上游一致（差分测试 + 独立 oracle） |
+| 2 | 原生 arm64 Rattle **stage 1** 编译 + smoke（v0.7.0 证据，沿用） | 编译、链接通过；smoke ELF 4,585,800 B（`10e7e71a…`），qemu 下 exit 0 | 源码能被 Rattle 前端解析、类型检查并降级；这是一次实际运行，**不是证明** |
+| 3 | 官方 full Rattle **`--proved`**（x86-64 Linux，qemu 下；v0.7.0 证据，沿用） | **1218 s**；proved ELF **2,362,336 B**，SHA-256 `319ff44d…`，qemu 下 exit 0 | 对证明包（35 个模块 + smoke main，36 个文件）的 Rust 方言**内存安全 verdict** |
 
 表里的 qemu 指 arm64 Alpine Linux 虚拟机里的 `qemu-x86_64`。下面逐层展开。
 
-### 1. Cargo 影子套件：1927 个测试
+### 1. Cargo 影子套件：1935 个测试
 
-`cargo test --locked` 在 Rust 1.88 上得到 **1927 passed、0 failed、4 ignored**，无编译警告：其中 **1917** 个 unit/integration 测试与 **10** 个通过的 doc-test（`wgsl_lexer` 3 个、`wgsl_parser` 1 个、`wgsl_semantics` 1 个、`wgsl_interface` 1 个、`wgsl_const_eval` 1 个、`naga_ir` 1 个、`wgsl_lower` 1 个、`wgsl_pipeline` 1 个）。四个被忽略的分别是 `src/view.rs`、`src/pass.rs`、`src/pipeline_layout.rs` 与 `src/pipeline_limits.rs` 里上下文文档中的 `ignore` doc-test 示例，不是失败用例。
+`cargo test --locked` 在 Rust 1.88 上得到 **1935 passed、0 failed、4 ignored**，无编译警告：其中 **1925** 个 unit/integration 测试（44 个 target，包含新增的 `phase9_audit` 8 个 probe）与 **10** 个通过的 doc-test（`wgsl_lexer` 3 个、`wgsl_parser` 1 个、`wgsl_semantics` 1 个、`wgsl_interface` 1 个、`wgsl_const_eval` 1 个、`naga_ir` 1 个、`wgsl_lower` 1 个、`wgsl_pipeline` 1 个）。四个被忽略的分别是 `src/view.rs`、`src/pass.rs`、`src/pipeline_layout.rs` 与 `src/pipeline_limits.rs` 里上下文文档中的 `ignore` doc-test 示例，不是失败用例。与 v0.7.0 相比，root 套件只多了 8 个 `phase9_audit` 测试：`src/` 与其他 owner 套件未变；`tools/rattle-wasm` 的 10 个测试与 195 项 headless-Chrome 检查不计入这 1935。
 
 | 类别 | 测试目标（数量） | 小计 |
 |---|---|---:|
 | 不依赖 oracle 的单元测试 | `unit`（`src/tests.rs`，Rattle 也能编译）14 | 14 |
 | 对 crates.io `wgpu-types` 31.0.1 的差分 | `format_oracle` 6、`extent_oracle` 7、`copy_oracle` 19、`limits_oracle` 15、`format_features_tests` 22（穷举） | 69 |
 | 规则 / 边界 / 黄金向量 | `validation_tests` 80、`view_tests` 82、`vertex_tests` 67、`bind_group_tests` 102、`copy_command_tests` 53、`pipeline_tests` 82、`sampler_tests` 21、`copy_range_oracle` 26、`pass_tests` 166、`bind_group_resource_tests` 155、`pipeline_layout_tests` 49、`query_tests` 35、`command_tests` 73、`attachment_overlap_tests` 70、`pass_query_tests` 50、`pipeline_limits_tests` 11、`wgsl_lexer_tests` 80、`wgsl_parser_tests` 67、`wgsl_semantics_tests` 74、`wgsl_interface_tests` 57、`wgsl_const_eval_tests` 109、`naga_ir_tests` 41、`wgsl_lower_tests` 24、`naga_validate_tests` 70、`wgsl_emit_tests` 35、`wgsl_pipeline_tests` 18 | 1697 |
-| 独立审计 oracle | `validation_oracle` 21、`phase1_audit` 10、`phase1_batch2_audit` 9、`phase1_final_audit` 5、`phase2_audit` 6、`phase3_audit` 7、`phase4_audit` 10、`phase5_audit` 18、`phase6_audit` 26、`phase7_audit` 13、`phase8_audit` 12 | 137 |
+| 独立审计 oracle | `validation_oracle` 21、`phase1_audit` 10、`phase1_batch2_audit` 9、`phase1_final_audit` 5、`phase2_audit` 6、`phase3_audit` 7、`phase4_audit` 10、`phase5_audit` 18、`phase6_audit` 26、`phase7_audit` 13、`phase8_audit` 12、`phase9_audit` 8 | 145 |
 | 通过的 doc-test | `wgsl_lexer` 3、`wgsl_parser` 1、`wgsl_semantics` 1、`wgsl_interface` 1、`wgsl_const_eval` 1、`naga_ir` 1、`wgsl_lower` 1、`wgsl_pipeline` 1 | 10 |
-| **合计** | 43 个测试目标 + doc-tests | **1927** |
+| **合计** | 44 个测试目标 + doc-tests | **1935** |
 
 这套测试的分量在后面三类：
 
 - **对上游的差分**：`format_oracle` 遍历全部 118 个格式取值与 6 种 aspect、`extent_oracle` 覆盖 118 个格式的 mip/物理尺寸、`copy_oracle` 把线性拷贝布局的每个字段与 `wgpu-types` 31.0.1 对比、`limits_oracle` 跑遍 61 个字段与三类默认值；`format_features_tests` 对 118 个格式 × 16 个 toggle mask × `TEXTURE_ATOMIC` 开/关做 3,776 次 `guaranteed_format_features` 对比，以及 118 × 7 个 aspect × 16 个 mask 的 13,216 次 `sample_type` 对比。对上游的差分合计达到百万次量级；上游只作为 **oracle（参照实现）**，不进入被移植的 crate。
 - **规则与顺序**：每个错误变体都有对应输入，多个规则同时被违反时断言的是上游**最先**触发的那一个。`copy_range_oracle` 没有 `wgpu-core` 依赖，用的是从上游实现与 WebGPU 规范逐条推导的黄金向量。
-- **独立 oracle**：`phase1_audit`、`phase1_batch2_audit`、`phase1_final_audit` 由不参与实现的审计者写成，用第二套实现做随机抽样核对（仅这几份就约 24.5 万个随机/抽样样本）；`phase2_audit` 是 6 个定向 probe，覆盖新模块的优先级与成功路径；`phase3_audit` 是 7 个 probe（6 组定向 probe + 1 个 1,500 次随机 identity 列表的朴素集合模型）；`phase4_audit` 是 10 个 probe（转写 naga 的 lexer 测试向量、数值边界、lexer/parser、pass-query 状态机、pipeline limits、mesh/task 命令）；`phase5_audit` 是 18 个 probe（WGSL 规范基线的 const-eval 运算符/转换/向量/内建、interface 的 built-in/location/workgroup/插值/绑定/inter-stage、semantics 的类型/布局/作用域/表达式/语句/入口点、`@must_use`，以及 F1/F10 修复后的复核）；`phase6_audit` 是 26 个 probe（naga 31 表比较、lower→validate round-trip、手写 valid/malformed IR、F1/F2 修复后的复核）；`phase7_audit` 是 13 个 probe（15 shader 往返语料与比较链/位移链回归、i32::MIN 稳定性、常量值保真、emit error kind、确定性与缩进、gallery 静态接线与版本文件检查、F1/F2 复核）；`phase8_audit` 是 12 个 probe（`switch` parser 形式/span/错误、语义接受/拒绝规则、lowering IR 形状、roundtrip 稳定性（24 shader + 7 clause 构造 + 6 数值边界）、emit 文本、clause 局部临时量与捕获顺序、pipeline stage 归属、版本文件检查）。它们**不调用**移植代码里的判定谓词，因此能发现「实现与自己的测试一起错」的情况。
+- **独立 oracle**：`phase1_audit`、`phase1_batch2_audit`、`phase1_final_audit` 由不参与实现的审计者写成，用第二套实现做随机抽样核对（仅这几份就约 24.5 万个随机/抽样样本）；`phase2_audit` 是 6 个定向 probe，覆盖新模块的优先级与成功路径；`phase3_audit` 是 7 个 probe（6 组定向 probe + 1 个 1,500 次随机 identity 列表的朴素集合模型）；`phase4_audit` 是 10 个 probe（转写 naga 的 lexer 测试向量、数值边界、lexer/parser、pass-query 状态机、pipeline limits、mesh/task 命令）；`phase5_audit` 是 18 个 probe（WGSL 规范基线的 const-eval 运算符/转换/向量/内建、interface 的 built-in/location/workgroup/插值/绑定/inter-stage、semantics 的类型/布局/作用域/表达式/语句/入口点、`@must_use`，以及 F1/F10 修复后的复核）；`phase6_audit` 是 26 个 probe（naga 31 表比较、lower→validate round-trip、手写 valid/malformed IR、F1/F2 修复后的复核）；`phase7_audit` 是 13 个 probe（15 shader 往返语料与比较链/位移链回归、i32::MIN 稳定性、常量值保真、emit error kind、确定性与缩进、gallery 静态接线与版本文件检查、F1/F2 复核）；`phase8_audit` 是 12 个 probe（`switch` parser 形式/span/错误、语义接受/拒绝规则、lowering IR 形状、roundtrip 稳定性（24 shader + 7 clause 构造 + 6 数值边界）、emit 文本、clause 局部临时量与捕获顺序、pipeline stage 归属、版本文件检查）；`phase9_audit` 是 8 个 probe（v0.7.1 版本纪律、wasm 产物 ABI 与大小/导出、WGSL Compiler Lab 静态接线、六页签 Validation Lab 与 45 个预设、F1 byte-cost 回归、rattle-wasm crate / build 脚本契约、core/proof 原样沿用、wgsl-lab 文档与链接）。它们**不调用**移植代码里的判定谓词，因此能发现「实现与自己的测试一起错」的情况。
 
-审计者同时指出：除 `format_features` 的穷举差分以外，这些 oracle 是**有代表性的抽样**，不是对全部 `2^32` 用法掩码的穷举；边界与优先级由黄金向量钉住。完整清单与每个测试的意图在 [`tests/`](tests) 与十一份审计报告中。
+审计者同时指出：除 `format_features` 的穷举差分以外，这些 oracle 是**有代表性的抽样**，不是对全部 `2^32` 用法掩码的穷举；边界与优先级由黄金向量钉住。完整清单与每个测试的意图在 [`tests/`](tests) 与十二份审计报告中。
 
-### 2. 原生 arm64 macOS：stage 1 真的编译了它
+**wasm / 前端测试（不计入上面的 1935）。** `cargo test --manifest-path tools/rattle-wasm/Cargo.toml` → **10 passed, 0 failed**（从 `docs/wgsl-lab.js` 抽 8 个预设；7-stage report、错误路径与 span、drift、raw ABI、version 等）；`python3 tools/rattle-wasm/tests/browser_check.py` → **195 checks passed**（headless Chrome，0 console error）。phase-9 审计另外做了 12 份 wasm 与 native report 的**逐字节**对比、45/45 预设点击、38 view + 16 vertex + 43 pipeline 个手写差分（修复 F1 后 0 不一致）与 wasm ABI 测试。`tools/rattle-wasm` 不是 workspace member，根 `cargo test` 不会运行它。
+
+### 2. 原生 arm64 macOS：stage 1 真的编译了它（v0.7.0 证据，v0.7.1 沿用）
 
 上游 Rattle 假定 x86-64 Linux 主机（AVX2；bootstrap 需要 32 GiB 内存与 4–6 小时）。本仓库在 Apple M1 / arm64 macOS 上，用 `punnerud/rattle` 的 `arm64-macos` fork 预编译的 **stage 1** 编译器，把整条流程固化在 [`scripts/rattle-arm64/`](scripts/rattle-arm64)：
 
@@ -225,21 +233,23 @@ scripts/rattle-arm64/run-linux.sh  # 在 arm64 Alpine Lima VM 的 qemu-x86_64 �
 scripts/rattle-arm64/prove.sh      # 官方 full Rattle 的 --proved（见下一节）
 ```
 
-实际结果（`src/` tree hash `7ed15807…`，smoke 源码 tree hash `efd5bcbc…`）：
+v0.7.0 这一轮的实际结果（`src/` tree hash `7ed15807…`，smoke 源码 tree hash `efd5bcbc…`；v0.7.1 沿用）：
 
-- stage 1 **解析、类型检查并降级**了 `src/`（35 个模块）、`--tests` 测试体与 smoke main；`interface`、`object --baseline`、`link` 全部退出 0。本轮完整重建 145 s（`wgpu_rattle` 4 步 138 s + smoke 3 步 5 s；library 14 步 cached）。
+- stage 1 **解析、类型检查并降级**了 `src/`（35 个模块）、`--tests` 测试体与 smoke main；`interface`、`object --baseline`、`link` 全部退出 0。该轮完整重建 145 s（`wgpu_rattle` 4 步 138 s + smoke 3 步 5 s；library 14 步 cached）。
 - 产出的 **smoke ELF** 为 4,585,800 字节的 x86-64 Linux static-pie，SHA-256 `10e7e71a…`、BuildID `9d46ed9d98a6657a`；在 arm64 Alpine 3.24.4 的 Lima VM 里用 `qemu-x86_64` 11.0.5 运行，**退出码 0**。扩展后的 smoke 在同一 `interface_source` 上走完 `check_module` → `lower_module` → `validate_module` 之后，调用 `wgsl_pipeline::compile_wgsl`（parse → semantics → lower → validate → emit 全链路，失败返回 123），再对一段 u32 `switch`（多 selector + `default`）调用 `roundtrip_wgsl(switch_source)` 并要求 `is_stable()`（失败或不稳定返回 124）；此外还有上一批的 `check_module` + `evaluate_module_constants` 与 `validate_shader_interface` 等入口。
+
+**v0.7.1 沿用，没有重建。** `src/`（`7ed15807…`）与 smoke 源码（`efd5bcbc…`）都与 v0.7.0 逐字节相同；独立审计复核 `build/rattle-arm64/SHA256SUMS` **31/31 OK**，并在 19:11 用 qemu 重跑该 smoke ELF → **exit 0**。
 
 **这一层证不了什么，也要说清楚**：stage 1 编译器没有 verdict 步骤（它自己也是以未证明状态发布的），`--tests` 的测试体只是被编译、没有被执行；输出是 x86-64 Linux ELF，不能在 arm64 上原生运行，只能经 qemu 执行。所以「原生 arm64 stage 1 编译通过」证明的是 **Rattle 前端接受这份源码并成功降级/链接**，外加一次 smoke 实际运行；**内存安全 verdict 来自下一节的 full Rattle**。完整命令、校验和与目标限制见 [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)。
 
-### 3. 官方 full Rattle `--proved`：1218 秒换来的一份内存安全判定
+### 3. 官方 full Rattle `--proved`：1218 秒换来的一份内存安全判定（v0.7.0 证据，v0.7.1 沿用）
 
 官方发布的完整 Rattle（`rattle-3237c1496`，对应上游 commit `3237c1496…`）是 x86-64 Linux 程序。`prove.sh` 在同一个 arm64 Alpine VM 里用 qemu 运行 `rattle-run --proved --build-only --threads 2`，对象是一份**单 crate 证明包**：
 
 - 35 个 `src/*.rs` 模块（与 v0.7.0 的 `src/` **逐字节一致**）＋ 由 [`tools/rattle-smoke/src/main.rs`](tools/rattle-smoke/src/main.rs)（682 行 / 22,142 B）生成的 `main.rs`（24,178 B），共 **36 个 `.rs` 文件**，tree hash `fb5e4bd3…`。
 - 证明包**不包含** `src/lib.rs` 与 `src/tests.rs`，也不包含 `tests/` 下的 Cargo 集成测试。
 
-本轮（2026-12-20）的结果：
+v0.7.0 这一轮（2026-12-20）的结果（v0.7.1 沿用）：
 
 | 项目 | 值 |
 |---|---|
@@ -252,17 +262,19 @@ scripts/rattle-arm64/prove.sh      # 官方 full Rattle 的 --proved（见下一
 
 **它证明了什么。** Rattle 对这份 36 文件 Rust 方言 bundle 给出的是**内存安全 verdict**：在 Rattle 的检查模型下，bundle 中的算术、边界与借用是安全的。这是这个项目目前能拿到的最强机器检查结论，而且它覆盖的是整个证明包的全部路径，不只是测试跑到的那些。
 
+**v0.7.1 没有重新证明。** `src/`、smoke 与 proof crate（`fb5e4bd3…`，36 文件 / main 24,178 B）都与 v0.7.0 逐字节相同，proof 输入未变；`proof_wgpu.bin` 的 mtime 仍是 17:53:14。独立审计复核 `proof/SHA256SUMS` **173/173 OK**，并在 19:11 用 qemu 重跑 proved ELF → **exit 0**。v0.7.1 新增的 `tools/rattle-wasm`、wasm 与 JS labs 都不在证明包里。
+
 **关于可达性（F7）。** proved ELF 的 968 个 `proof_wgpu::` 符号（`wgsl_parser` 74、`wgsl_semantics` 184、`wgsl_lower` 148、`wgsl_emit` 86、`wgsl_pipeline` 10）说明 switch 相关代码已被编译进来；smoke 在原有 `compile_wgsl(interface_source)` 之后，对一段 u32 `switch`（`case 0u`、`case 1u, 2u`、`default`）调用 `roundtrip_wgsl(switch_source)` 并要求 `is_stable()`——只跑通一条成功的 switch roundtrip 路径。case 值求值的错误路径、i32 / abstract / override / const selector、嵌套 switch、loop / continuing 内的 switch、clause 内的大量构造、clause 临时量捕获顺序的多样组合、8 类语法错误、重复 case / 缺 default 等语义错误、pipeline 各阶段的 switch 错误归属等都只在 theorem / owner tests 中；emitter 的 16 类 `EmitErrorKind` 拒绝分支与 `fall_through` 等同样只有测试覆盖。这是覆盖 caveat，不是代码缺陷（与 phase-3 F9、phase-4 F9、phase-6 F9、phase-7 F8 同形）：后续扩展 smoke 后重证即可。
 
-**它没有证明什么。** 它不是功能正确性证明，不是终止性或 panic-freedom 证明，也不是 AnTT 的 `requires` / `ensures` 契约证明——目前 `specs/` 与 `proofs/` 是空的，证明义务写在 [`docs/verification-plan.md`](docs/verification-plan.md)。1927 个 Cargo 测试与 `src/tests.rs` 不在证明包里；smoke 只执行**合法输入**的路径，非法路径由 theorem 覆盖、而不是被 qemu 执行到；stage 1 编译本身没有 verdict；完整 Rattle 是跑在 qemu 下的 x86-64 程序，也不是原生 arm64 代码生成。
+**它没有证明什么。** 它不是功能正确性证明，不是终止性或 panic-freedom 证明，也不是 AnTT 的 `requires` / `ensures` 契约证明——目前 `specs/` 与 `proofs/` 是空的，证明义务写在 [`docs/verification-plan.md`](docs/verification-plan.md)。1935 个 Cargo 测试与 `src/tests.rs` 不在证明包里（`tools/rattle-wasm` 的 10 个测试也不在）；smoke 只执行**合法输入**的路径，非法路径由 theorem 覆盖、而不是被 qemu 执行到；stage 1 编译本身没有 verdict；完整 Rattle 是跑在 qemu 下的 x86-64 程序，也不是原生 arm64 代码生成。
 
-**关于虚拟机与 preflight。** v0.2 的 292 s 证明在成功前曾有两次失败尝试（1 秒的内联 `wgpu_rattle::` 路径编译错误；一次在 2 GiB VM 上于 theorem 阶段被 OOM 杀死，exit 137、397 s），之后 VM 被扩到 4 vCPU / 6 GiB，`prove.sh` 也加入了内存 preflight。v0.3 在 6 GiB 上 400 s 成功，v0.4 在 8 GiB 上 524 s 成功，v0.5.0 在 12 GiB 上 792 s 成功，v0.6.0 在 12 GiB 上 1150 s 成功，v0.6.1 在 12 GiB 上 1205 s 成功；`prove.sh` 的阈值随后提高到 **11,000,000 kB**，新建 VM 的说明为 `--cpus=4 --memory=12`。v0.7.0 的 proof 同样在 **4 vCPU / 12 GiB** 上运行：guest MemTotal 12,231,984 kB（~11.67 GiB），本轮 preflight 行是 `VM memory preflight: guest MemTotal 12231984 kB (~11.67 GiB) >= 11000000 kB; OK`（阈值已是 11,000,000 kB；低于则 exit 2 并打印扩容命令，不会自动改 VM；`--preflight` 只跑 VM/工具/内存检查）。v0.7.0 的 proof-summary date 为 `2026-12-20T09:32:55Z`（CST 2026-12-20 17:32:55），host real 20m18.641s。上面的 145 s 与 1218 s 是本轮 accepted evidence。
+**关于虚拟机与 preflight。** v0.2 的 292 s 证明在成功前曾有两次失败尝试（1 秒的内联 `wgpu_rattle::` 路径编译错误；一次在 2 GiB VM 上于 theorem 阶段被 OOM 杀死，exit 137、397 s），之后 VM 被扩到 4 vCPU / 6 GiB，`prove.sh` 也加入了内存 preflight。v0.3 在 6 GiB 上 400 s 成功，v0.4 在 8 GiB 上 524 s 成功，v0.5.0 在 12 GiB 上 792 s 成功，v0.6.0 在 12 GiB 上 1150 s 成功，v0.6.1 在 12 GiB 上 1205 s 成功；`prove.sh` 的阈值随后提高到 **11,000,000 kB**，新建 VM 的说明为 `--cpus=4 --memory=12`。v0.7.0 的 proof 同样在 **4 vCPU / 12 GiB** 上运行：guest MemTotal 12,231,984 kB（~11.67 GiB），该轮 preflight 行是 `VM memory preflight: guest MemTotal 12231984 kB (~11.67 GiB) >= 11000000 kB; OK`（阈值已是 11,000,000 kB；低于则 exit 2 并打印扩容命令，不会自动改 VM；`--preflight` 只跑 VM/工具/内存检查）。v0.7.0 的 proof-summary date 为 `2026-12-20T09:32:55Z`（CST 2026-12-20 17:32:55），host real 20m18.641s。这两项（145 s / 1218 s）就是 v0.7.1 沿用的 accepted evidence；v0.7.1 没有再次运行 proof。
 
-所有 SHA-256、日志、历史归档与逐条限制见 [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)；独立审计对这轮证据的逐项复核见 [`docs/phase8-review.md`](docs/phase8-review.md) 第 9 节。v0.6.1（`phase-7/`，只保留记录/日志）、v0.6.0（`phase-6/`）、v0.5.0（`phase-5/`，只保留记录/日志）、v0.4（`phase-4/`）、v0.3（`phase-3/`）、v0.2（`next-batch/`）与 v0.1.0（`final-batch/` 等）的 proof 归档都在 `build/rattle-arm64/proof/` 下（部分早期归档未保留二进制，见 `proof/README.txt`）。
+所有 SHA-256、日志、历史归档与逐条限制见 [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)；独立审计对沿用证据的复核见 [`docs/phase9-review.md`](docs/phase9-review.md) 第 7 节，v0.7.0 原始证据的审计见 [`docs/phase8-review.md`](docs/phase8-review.md) 第 9 节。v0.6.1（`phase-7/`，只保留记录/日志）、v0.6.0（`phase-6/`）、v0.5.0（`phase-5/`，只保留记录/日志）、v0.4（`phase-4/`）、v0.3（`phase-3/`）、v0.2（`next-batch/`）与 v0.1.0（`final-batch/` 等）的 proof 归档都在 `build/rattle-arm64/proof/` 下（部分早期归档未保留二进制，见 `proof/README.txt`）。
 
-### 4. 独立审计：十一份报告、已修复缺陷与已关闭缺口
+### 4. 独立审计：十二份报告、已修复缺陷与已关闭缺口
 
-代码不能自己说了算。仓库保留了十一份由**独立审计者**（不参与实现，只写报告与自己的审计测试：`tests/validation_oracle.rs`、`tests/phase1_*_audit.rs`、`tests/phase2_audit.rs`、`tests/phase3_audit.rs`、`tests/phase4_audit.rs`、`tests/phase5_audit.rs`、`tests/phase6_audit.rs`、`tests/phase7_audit.rs`、`tests/phase8_audit.rs`）完成的逐规则复核——phase 0 一份，phase 1 三轮（batch 1、batch 2、final）各一份，phase 2、phase 3、phase 4、phase 5、phase 6、phase 7、phase 8 各一份：
+代码不能自己说了算。仓库保留了十二份由**独立审计者**（不参与实现，只写报告与自己的审计测试：`tests/validation_oracle.rs`、`tests/phase1_*_audit.rs`、`tests/phase2_audit.rs`、`tests/phase3_audit.rs`、`tests/phase4_audit.rs`、`tests/phase5_audit.rs`、`tests/phase6_audit.rs`、`tests/phase7_audit.rs`、`tests/phase8_audit.rs`、`tests/phase9_audit.rs`）完成的逐规则复核——phase 0 一份，phase 1 三轮（batch 1、batch 2、final）各一份，phase 2、phase 3、phase 4、phase 5、phase 6、phase 7、phase 8、phase 9 各一份：
 
 | 文档 | 审计对象 | 结论 |
 |---|---|---|
@@ -277,6 +289,7 @@ scripts/rattle-arm64/prove.sh      # 官方 full Rattle 的 --proved（见下一
 | [`docs/phase6-review.md`](docs/phase6-review.md) | phase 6：Naga 风格 IR、WGSL→IR lowering、IR validator、0.x 版本与 README | **发现 2 个真实缺陷 F1（shadowed `let`/别名 → `DuplicateNamedExpression`）与 F2（`BuiltIn::Position { invariant }` 在 `EntryPointInfo` 中被规范化）；均已修复、补测并复验；26 个独立 probe 全过；复核 1150 s / 2,143,080 B 证明；F9 记录部分可达性 |
 | [`docs/phase7-review.md`](docs/phase7-review.md) | phase 7：IR→WGSL emitter、往返 pipeline、Render Lab 四场景 gallery、VERSION / 版本纪律 | **发现 2 个真实缺陷 F1（module-scope 比较链 / 位移链缺少括号）与 F2（module-scope i32::MIN 往返漂移）；均已修复、补测并复验；13 个独立 probe 全过；复核 1205 s / 2,323,616 B 证明；F8 记录部分可达性 |
 | [`docs/phase8-review.md`](docs/phase8-review.md) | phase 8：WGSL `switch` / `case` / `default` 端到端、0.7.0 版本与 README | **未发现功能缺陷**；12 个独立 probe（parser / semantics / lowering / emit / roundtrip / pipeline）全过；F1–F8 为 INFO / 证据 caveat；复核 1218 s / 2,362,336 B 证明；F7 记录部分可达性 |
+| [`docs/phase9-review.md`](docs/phase9-review.md) | phase 9：真 wasm WGSL Compiler Lab、三个新 Validation Lab、VERSION 0.7.1 / 文档 | **发现 1 个真实缺陷 F1（Render Pipeline Lab 的 `target_pixel_byte_cost` 4→8）**，已修复、补测并复验；8 个独立 probe 全过；wasm 与 native report 12 份逐字节一致、195 项 headless-Chrome 检查、45/45 预设点击；复核 proof 原样沿用（1218 s / 2,362,336 B）；F7 记录沿用证明与可达性不变 |
 
 **F2 的关闭方式（overlap helper）。** phase-2 审计记录的 F2（`validate_render_pass` 没有 texture identity，因而接受同一 texture/mip/layer 的附件别名）在 v0.3 由 [`src/attachment_overlap.rs`](src/attachment_overlap.rs) 关闭：调用方以 `AttachmentIdentity`（`texture_id` 取代 tracker index）传入 identity，`validate_color_attachment_overlaps` 精确复刻上游的 color + resolve 重叠集合（depth-stencil 不参与），`validate_render_pass_attachment_overlaps` 是 port 扩展、把 depth-stencil 也纳入（**比上游更严格**；要精确上游行为时用 color helper）。**`pass.rs` 未改**：`validate_render_pass` 本身仍不查 overlap，调用方必须在与 pass 错误顺序一致的位置、用同一批 identity 调 helper。该模块的 1,500 次随机朴素集合模型与多组定向 probe 全过。
 
@@ -292,11 +305,11 @@ scripts/rattle-arm64/prove.sh      # 官方 full Rattle 的 --proved（见下一
 
 **B2-1：整表校验的错误顺序曾与上游相反（已修复并复验）。** 上游 `create_bind_group_layout_impl` 先用 `EntryMap::from_entries` 在**切片顺序**做重复 binding 的预检，随后按键**升序**遍历 entry；而当时的 `validate_bind_group_layout` 直接按切片顺序验证 entry。结果是：accept / reject 完全相同，但当两个 entry 同时有错时，返回的是错误的那个错误。审计给出的反例（binding 5 的非法 visibility + binding 2 的 multisampled float-filterable 纹理）里，上游报告 binding 2 的 `SampleTypeFloatFilterableBindingMultisampled`，旧实现却报告 binding 5 的 `InvalidVisibility`。修复保留了切片顺序的重复预检，随后对索引做按 binding 的插入排序再逐项验证；两个旧测试改成升序版本，并由独立 oracle 用 20,000 个随机 layout 核对。B2-1 是那次审计最有价值的发现：它不影响「接不接受」，但会影响调用方看到的**第一错误**——而错误优先级正是上游兼容性的一部分。
 
-审计报告里其余发现（B2-2 起的缺口、final review 的 F4–F10、phase 2 的 F2–F11、phase 3 的 F2–F9、phase 4 的 F1–F9、phase 5 的 F1–F10、phase 6 的 F1–F10、phase 7 的 F1–F9、phase 8 的 F1–F8 等）没有被藏起来：它们作为已知缺口列在[边界与未完成](#边界与未完成)里。**到目前为止，审计发现并修复了七个真实的功能性缺陷**：B2-1（phase-1 batch 2，错误优先级）、phase-5 的 F1 与 F10（const-eval 运算符类型规则；`@must_use` 未强制）、phase-6 的 F1 与 F2（shadowed `let` / 别名产生重名表达式；`@invariant` position 在 `EntryPointInfo` 中被规范化丢失）、phase-7 的 F1 与 F2（module-scope 比较链 / 位移链缺少括号；module-scope `i32::MIN` 往返漂移）；七者都已修复、补测并由审计者复验。phase 3/4 没有发现功能缺陷——找到的是文档化缺口与证据 caveat（2 GiB VM 的 OOM、部分可达性 F9）；phase 5 还发现并补上了缺失的 `v0.4.0` git tag（F7）；**phase 8 没有发现功能缺陷**（F1–F8 均为 INFO / 证据 caveat）。
+审计报告里其余发现（B2-2 起的缺口、final review 的 F4–F10、phase 2 的 F2–F11、phase 3 的 F2–F9、phase 4 的 F1–F9、phase 5 的 F1–F10、phase 6 的 F1–F10、phase 7 的 F1–F9、phase 8 的 F1–F8、phase 9 的 F1–F8 等）没有被藏起来：它们作为已知缺口列在[边界与未完成](#边界与未完成)里。**到目前为止，审计发现并修复了八个真实的功能性缺陷**：B2-1（phase-1 batch 2，错误优先级）、phase-5 的 F1 与 F10（const-eval 运算符类型规则；`@must_use` 未强制）、phase-6 的 F1 与 F2（shadowed `let` / 别名产生重名表达式；`@invariant` position 在 `EntryPointInfo` 中被规范化丢失）、phase-7 的 F1 与 F2（module-scope 比较链 / 位移链缺少括号；module-scope `i32::MIN` 往返漂移）、phase-9 的 F1（Render Pipeline Lab 的 `target_pixel_byte_cost` 4→8）；八者都已修复、补测并由审计者复验。phase 3/4 没有发现功能缺陷——找到的是文档化缺口与证据 caveat（2 GiB VM 的 OOM、部分可达性 F9）；phase 5 还发现并补上了缺失的 `v0.4.0` git tag（F7）；**phase 8 没有发现功能缺陷**（F1–F8 均为 INFO / 证据 caveat）；phase 9 修复了 F1，其余为 INFO / 证据 caveat。
 
 ## Demo
 
-Demo 有两套前端：**Rust CLI（权威）** 与**浏览器页面**（教学、展示，外加一个四场景的 Render Lab gallery）。
+Demo 有两套前端：**Rust CLI（权威）** 与**浏览器页面**（教学、展示：六页签 Validation Lab、四场景 Render Lab 与独立的 WGSL Compiler Lab）。
 
 ### CLI：16 个场景
 
@@ -315,17 +328,31 @@ cargo run --example demo -- --help
 
 ### 浏览器 Validation Lab
 
-在线地址：**<https://wmjxiaojun.github.io/rattlegpu/>**。Lab 是三个页签，全部离线、输入即算、无网络请求：
+在线地址：**<https://wmjxiaojun.github.io/rattlegpu/>**。Lab 是六个页签，全部离线、输入即算、无网络请求；前三个模型在 [`docs/demo.js`](docs/demo.js)，后三个（v0.7.1 新增）在 [`docs/labs.js`](docs/labs.js)：
 
 | 页签 | 对应 Rust 实现 | 能力 |
 |---|---|---|
 | 纹理描述符 | `src/texture.rs::validate_texture_descriptor` | 10 种格式、D1/D2/D3、尺寸/层/mip/采样数/6 个 usage；按上游顺序展示 13 步检查 trace；带预设 |
 | 拷贝布局计算器 | `src/copy.rs` 的 `validate_texture_buffer_copy` + `validate_linear_texture_data` | `BigInt` 精确模拟 checked-u64；展示 `row_dense`、`row_stride`、`image_stride_bytes`、`bytes_in_copy`、`contiguous` 等；7 个预设 |
 | Limits 检查 | `src/limits.rs::Limits::check_limits` | 全部 61 个字段、4 个 profile（WebGPU 默认 / Downlevel GLES 3.1 / WebGL2 downlevel / Unlimited）、单字段覆盖；列出全部越界项并标出 Rust 会先报告的那个 |
+| Texture view（v0.7.1 新增） | `src/view.rs::validate_texture_view`、`resolve_texture_view_defaults`、`resolve_texture_view_usage` | 15 步有序检查：源 format / dimension / size / layers / mips / samples / usage，view format、dimension、mip 与 layer 范围、aspect、component swizzle；14 个预设 |
+| Vertex layout（v0.7.1 新增） | `src/vertex.rs::validate_vertex_buffers` / `validate_vertex_steps` | 默认 limits；动态增加 buffer / attribute 行；全部 46 个 `VertexFormat` 与精确大小；stride、对齐、location、重复 location 与 `VERTEX_ATTRIBUTE_64BIT` 规则；11 个预设 |
+| Render pipeline（v0.7.1 新增） | `src/pipeline.rs::validate_render_pipeline_state` 及其子验证器 | topology / strip index、cull / front face、polygon / unclipped / conservative、multisample count、colour target + write mask + blend 预设、depth/stencil、7 个 capability 门；20 个预设 |
 
-页面还带 URL hash 状态（可分享的 permalink）、预设、键盘可访问性与 `prefers-reduced-motion` 支持。开发时用临时 harness 对 JS 模型与 Rust 验证器交叉核对了 1,417 个生成用例（0 不一致），但这个 harness 没有入库；**权威仍是 Rust 的 `src/`、`cargo test` 与 CLI**。
+三个新页签增加 **45 个预设**（14 view + 11 vertex + 20 pipeline；`data-lab-preset` 芯片与表格一致），六页签网格在桌面为 3×2、<600 px 为 2×3。页面还带 URL hash 状态（可分享 permalink，现覆盖全部六个页签）、键盘 / ARIA 操作（六个页签的箭头键 / `Home` / `End`）与 `prefers-reduced-motion` 支持。开发时用临时 harness 对原三个页签的 JS 模型与 Rust 验证器交叉核对了 1,417 个生成用例（0 不一致），对新页签做了 158 个差分用例 + 12 行 format 表（0 不一致）；独立审计又核对了 38 view + 16 vertex + 43 pipeline 个手写用例（修复 F1 后 0 不一致），但这些 harness 没有入库；**权威仍是 Rust 的 `src/`、`cargo test` 与 CLI**。
 
-JS 镜像的边界也是明确的：只覆盖 texture descriptor / copy layout / limits 三块；不模拟 texture creation、方向相关的 copy format guard、`validate_texture_copy_range`、view formats、`STORAGE_ATOMIC` 等。详见 [`docs/demo.md`](docs/demo.md) 第 5、6 节。
+JS 镜像的边界也是明确的：六个页签是各自独立的浅模型，共享固定上下文（默认 limits、全部 downlevel flags、BC + NV12、12 个格式子集）；不模拟 texture creation、方向相关的 copy format guard、`validate_texture_copy_range`、大部分扩展或真实 GPU。详见 [`docs/demo.md`](docs/demo.md) 第 5、6 节。
+
+### WGSL Compiler Lab（WGSL 编译实验室）
+
+[`docs/wgsl-lab.html`](docs/wgsl-lab.html) 是面向真实 WGSL 编译器的独立页面。它**不是 JavaScript 镜像**：它 fetch [`docs/rattle_core.wasm`](docs/rattle_core.wasm)——把 `wgpu-rattle` crate 编成 `wasm32-unknown-unknown`——并渲染 WebAssembly 里由 Rust 测试同一套 `compile_wgsl` / `roundtrip_wgsl` 函数产出的 JSON report。
+
+- **编辑器与预设**：带语法高亮的 textarea、8 个 WGSL 预设（compute particles、textured vertex+fragment、`switch`、overrides、parse error、semantic error、validation error、round-trip drift），⌘/Ctrl+Enter 与 debounce auto-run，`?preset=switch` 深链。Tokens、AST、semantics 与 IR 都是真实 pipeline 产物，不是重写的 parser。
+- **七阶段轨道**：Tokens → AST → Semantics → IR → Validate → Emit → Round-trip。每个阶段显示自己的产物（带 line:col 的 token 表、AST 树、解析后的语义程序、Naga 风格 IR arenas、validation 结果、pretty emitted WGSL 与 copy/download、round-trip 事实与 drift 时的 line diff）。失败时 stage / message / error kind / 行 / 列来自 Rust 的 `PipelineError` / `Span`，被跳过的阶段会说明是哪个阶段停住了 pipeline。
+- **判定与 raw report**：`Compiled` / `Compiled · drift` / `Lex error` / `Parse error` / `Semantics error` / `Lowering error` / `Validation error` / `Emit error`、**STABLE / UNSTABLE** round-trip 戳，以及装有 wasm `compile` export 返回的原始 JSON 的抽屉。
+- **wasm 构建**：[`tools/rattle-wasm`](tools/rattle-wasm) 是一个 `cdylib`，带原始 `extern "C"` ABI（`alloc`、`dealloc`、`compile`、`result_len`、`free_result`、`version_ptr`、`version_len`）、基于 `compile_wgsl` / `roundtrip_wgsl` 的手写 JSON report 与 native `rattle-report` CLI；[`scripts/build-wasm.sh`](scripts/build-wasm.sh) 构建 release wasm32 并复制到 `docs/rattle_core.wasm`（883,796 B，SHA-256 `97de34da…`，wgpu-rattle 0.7.1；无 imports、无 custom sections、无 wasm-bindgen）。`cargo test --manifest-path tools/rattle-wasm/Cargo.toml` 运行它的 **10 个 Cargo 测试**（不在根 `cargo test` 里）。
+- **证据**：**195 项 headless-Chrome 验收**（[`tools/rattle-wasm/tests/browser_check.py`](tools/rattle-wasm/tests/browser_check.py)）、[`tools/rattle-wasm/screenshots/`](tools/rattle-wasm/screenshots/) 下的截图、phase-9 审计的 **12 份 wasm 与 native 逐字节相同的 report JSON** 与 45 次预设点击。完整指南：[`docs/wgsl-lab.md`](docs/wgsl-lab.md)。
+- **边界**：这个 lab 只编译 WGSL，从不执行它（没有 WebGPU、没有像素——Render Lab 才是 GPU 展示）。它需要 HTTP(S)，因为 `fetch` 不能从 `file://` 读 wasm；模块缺失时页面显示 **WASM unavailable** 状态，不会回退到 JavaScript。`scripts/build-wasm.sh` 为 root crate 里 wasm32 上 dead 的 shift 传 `-A arithmetic_overflow`，不改 `src/`。wasm、Compiler Lab 与 JS labs 都**不在证明包**里。
 
 ### 3D Render Lab（渲染实验室）
 
@@ -353,7 +380,7 @@ python3 -m http.server -d docs 8000
 # 打开 http://localhost:8000/
 ```
 
-没有构建步骤，也不需要安装依赖。页面只加载 [`docs/index.html`](docs/index.html)、[`docs/demo.css`](docs/demo.css)、[`docs/demo.js`](docs/demo.js)、[`docs/scene.js`](docs/scene.js) 与 [`docs/scenes.js`](docs/scenes.js) 这几个本地文件；用 `file://` 直接打开 [`docs/index.html`](docs/index.html) 也能看，但 URL hash 状态与「复制永久链接」在 `http://localhost` 下最可靠；另外 **WebGPU 需要安全上下文**（`https://` 或 `http://localhost`），如果浏览器在 `file://` 下不暴露 WebGPU，Render Lab 会自动改用 WebGL2——仍然是真实的 GPU 渲染。页面是纯静态、无外部字体/图片/脚本、无分析；[`docs/screenshot.png`](docs/screenshot.png) 是它的当前截图。
+没有构建步骤，也不需要安装依赖（已检入的 `docs/rattle_core.wasm` 可直接用；要重建时运行 `scripts/build-wasm.sh`）。主页面只加载 [`docs/index.html`](docs/index.html)、[`docs/demo.css`](docs/demo.css)、[`docs/demo.js`](docs/demo.js)、[`docs/labs.js`](docs/labs.js)、[`docs/scene.js`](docs/scene.js) 与 [`docs/scenes.js`](docs/scenes.js)；独立的 Compiler Lab 在 [`docs/wgsl-lab.html`](docs/wgsl-lab.html)，加载 `wgsl-lab.css`、`wgsl-lab.js` 与 `rattle_core.wasm`（打开 `http://localhost:8000/wgsl-lab.html`）。用 `file://` 直接打开主页面 [`docs/index.html`](docs/index.html) 也能看，但 URL hash 状态与「复制永久链接」在 `http://localhost` 下最可靠；另外 **WebGPU 需要安全上下文**（`https://` 或 `http://localhost`），如果浏览器在 `file://` 下不暴露 WebGPU，Render Lab 会自动改用 WebGL2——仍然是真实的 GPU 渲染。**WGSL Compiler Lab 必须经 HTTP(S) 打开**（`fetch` 不能读 `file://` 的 wasm）。页面是纯静态、无外部字体/图片/脚本、无分析；[`docs/screenshot.png`](docs/screenshot.png) 是它的当前截图。
 
 ## 快速开始
 
@@ -363,20 +390,24 @@ python3 -m http.server -d docs 8000
 git clone https://github.com/WmjXiaoJun/rattlegpu.git
 cd rattlegpu
 
-# 1) 1927 个 Cargo 测试（1917 unit/integration + 10 passed doc-tests）
+# 1) 1935 个 Cargo 测试（1925 unit/integration + 10 passed doc-tests）
 cargo test --locked
+cargo test --manifest-path tools/rattle-wasm/Cargo.toml   # 10 个 wasm crate 测试（不在根 cargo test 里）
 
 # 2) 16 场景 CLI Demo
 cargo run --example demo
 cargo run --example demo -- --json
 cargo run --example demo -- --quiet
 
-# 3) 离线网页 Demo（含 Validation Lab 与 Render Lab）
+# 3) 离线网页 Demo（含六页签 Validation Lab、Render Lab 与 WGSL Compiler Lab）
 python3 -m http.server -d docs 8000
-# 浏览器打开 http://localhost:8000/
+# 浏览器打开 http://localhost:8000/ 与 http://localhost:8000/wgsl-lab.html
+
+# 4)（可选）重建 wasm（已检入 docs/rattle_core.wasm；需要 wasm32-unknown-unknown target）
+scripts/build-wasm.sh
 ```
 
-首次运行会由 Cargo 下载 dev-dependency `wgpu-types = "31.0.1"` 与锁文件里的依赖；crate 自身的 `[dependencies]` 为空，示例只用 `std` 与公开 API。CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 `ubuntu-latest` 上跑 `cargo test --locked`，并检查 Rattle 脚本的 bash 语法——**不跑 Rattle 证明**。
+首次运行会由 Cargo 下载 dev-dependency `wgpu-types = "31.0.1"` 与锁文件里的依赖；crate 自身的 `[dependencies]` 为空，示例只用 `std` 与公开 API。Compiler Lab 的 `tools/rattle-wasm` 是独立 crate（不是 workspace member）：`cargo test --locked` 不运行它的 10 个测试，也不运行不需要构建的 195 项 headless-Chrome 检查。CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 `ubuntu-latest` 上跑 `cargo test --locked`，并检查 Rattle 脚本的 bash 语法——**不跑 Rattle 证明**。
 
 ### 在 arm64 macOS 上复现 Rattle 证据
 
@@ -384,11 +415,11 @@ python3 -m http.server -d docs 8000
 scripts/rattle-arm64/setup.sh      # 稀疏检出 fork + 固定 stage 1 release，SHA-256 校验
 scripts/rattle-arm64/build.sh      # 原生 arm64 stage 1：编译 src、--tests bodies、smoke
 scripts/rattle-arm64/run-linux.sh  # 在 arm64 Alpine VM 的 qemu-x86_64 下运行 smoke ELF
-scripts/rattle-arm64/prove.sh      # 官方 full Rattle --proved（本轮 1218 s）
+scripts/rattle-arm64/prove.sh      # 官方 full Rattle --proved（v0.7.0 证据，沿用 1218 s）
 ```
 
 - 只跑 `build.sh` 不需要虚拟机：要求 arm64 macOS 主机，加上 `git`、`curl`、`shasum`。
-- `run-linux.sh` 与 `prove.sh` 需要 Lima + arm64 Alpine 虚拟机 + `qemu-x86_64`；`prove.sh` 首次会下载并校验约 925 MB 的 full Rattle 发行包，然后在 qemu 下跑完整 `--proved`（本轮 1218 s）。**内存**：proof 需要 12 GiB 级 VM（本轮 4 vCPU / 12 GiB，guest MemTotal 12,231,984 kB）；`prove.sh` 自带 preflight——阈值 **11,000,000 kB**（本轮记录即按此通过），低于它直接 exit 2 并打印扩容命令（不会自动改 VM），新建 VM 的说明是 `--cpus=4 --memory=12`，也可用 `--preflight` 只做 VM/工具/内存检查。历史教训与 F11 见 [`docs/phase2-review.md`](docs/phase2-review.md)。
+- `run-linux.sh` 与 `prove.sh` 需要 Lima + arm64 Alpine 虚拟机 + `qemu-x86_64`；`prove.sh` 首次会下载并校验约 925 MB 的 full Rattle 发行包，然后在 qemu 下跑完整 `--proved`（v0.7.0 的 1218 s；v0.7.1 没有重跑，证据原样沿用）。**内存**：proof 需要 12 GiB 级 VM（v0.7.0 的 4 vCPU / 12 GiB，guest MemTotal 12,231,984 kB）；`prove.sh` 自带 preflight——阈值 **11,000,000 kB**，低于它直接 exit 2 并打印扩容命令（不会自动改 VM），新建 VM 的说明是 `--cpus=4 --memory=12`，也可用 `--preflight` 只做 VM/工具/内存检查。历史教训与 F11 见 [`docs/phase2-review.md`](docs/phase2-review.md)。
 - 两条路径不能混：`build.sh` 用**原生 arm64 stage 1**，没有 verdict；`prove.sh` 用**官方 x86-64 full Rattle**，才有 `--proved`。前置条件、固定 SHA-256、逐条命令与限制都在 [`docs/local-rattle-arm64.md`](docs/local-rattle-arm64.md)。
 
 ### 上游 x86-64 Linux / Bazel 路径（可选）
@@ -409,18 +440,21 @@ bazel test //:wgpu_rattle_test
 ```text
 .
 ├── src/                    35 个验证模块 + lib.rs（crate 根）+ tests.rs（14 个 oracle-free 单元测试）
-├── tests/                  42 个集成测试文件：Cargo 差分 / 规则 / 独立审计 oracle（共 43 个测试目标）
+├── tests/                  43 个集成测试文件：Cargo 差分 / 规则 / 独立审计 oracle（共 44 个测试目标）
 ├── examples/demo.rs        16 场景 CLI Demo
-├── docs/                   静态网页 Demo（index.html / demo.css / demo.js / scene.js / scenes.js / screenshot.png）
+├── docs/                   静态网页 Demo（index.html / demo.css / demo.js / labs.js / scene.js / scenes.js /
+│                           wgsl-lab.html / wgsl-lab.css / wgsl-lab.js / rattle_core.wasm / screenshot.png）
 │                           + 规格、审计、验证证据与路线图文档
 ├── scripts/
+│   ├── build-wasm.sh       wasm32 构建 → docs/rattle_core.wasm（真实 WGSL 管线）
 │   ├── check-rattle.sh     x86-64 Linux 上游 Rattle preflight / 测试入口
 │   └── rattle-arm64/       arm64 macOS 可复现的 setup / build / run-linux / prove 工作流
+├── tools/rattle-wasm/      wasm 桥（cdylib、JSON report、native CLI、10 个测试）
 ├── tools/rattle-smoke/     被 Rattle 编译的 smoke 主程序（也是证明包里的 main）
 ├── ARCHITECTURE.md         架构、模块→上游映射、验证流程、设计取舍
 ├── BUILD.bazel / MODULE.bazel / .bazelrc / .bazelversion   Rattle / Bazel 集成
 ├── Cargo.toml / Cargo.lock Cargo 影子工程（dev-dependency 只有 wgpu-types 31.0.1）
-├── VERSION                 当前版本的单一事实来源（0.7.0；政策见 docs/versioning.md）
+├── VERSION                 当前版本的单一事实来源（0.7.1；政策见 docs/versioning.md）
 ├── .github/workflows/ci.yml
 ├── LICENSE.MIT / LICENSE.APACHE / LICENSE.RATTLE / NOTICE.md
 └── build/rattle-arm64/     本机 Rattle 产物与证明证据（被 .gitignore 忽略，需自行生成）
@@ -428,17 +462,20 @@ bazel test //:wgpu_rattle_test
 
 | 路径 | 内容 |
 |---|---|
-| [`src/`](src) | v0.7.0 的 35 个验证模块 + `lib.rs` + `tests.rs`；`src/tests.rs` 是 Cargo 与 Rattle 都能编译的 oracle-free 单元测试 |
-| [`tests/`](tests) | 42 个集成测试文件（连同 `src/tests.rs` 单元测试共 43 个 Cargo 测试目标，另有 10 个通过的 doc-test）：对 `wgpu-types` 31.0.1 的差分、黄金向量、规则/顺序测试，以及审计者写的独立 oracle |
+| [`src/`](src) | v0.7.1 的 35 个验证模块（`src/` 与 v0.7.0 逐字节相同）+ `lib.rs` + `tests.rs`；`src/tests.rs` 是 Cargo 与 Rattle 都能编译的 oracle-free 单元测试 |
+| [`tests/`](tests) | 43 个集成测试文件（连同 `src/tests.rs` 单元测试共 44 个 Cargo 测试目标，另有 10 个通过的 doc-test）：对 `wgpu-types` 31.0.1 的差分、黄金向量、规则/顺序测试，以及审计者写的独立 oracle（新增 `phase9_audit` 8 个 probe） |
 | [`examples/demo.rs`](examples/demo.rs) | 16 场景终端报告（`--json` / `--quiet` / `--color` / `--help`） |
 | [`docs/`](docs) | GitHub Pages 站点与全部文档（见下表） |
+| [`docs/wgsl-lab.html`](docs/wgsl-lab.html) / [`docs/wgsl-lab.md`](docs/wgsl-lab.md) | 真 wasm WGSL Compiler Lab 的页面与指南（7 阶段、8 预设、wasm ABI、195 项验收） |
+| [`tools/rattle-wasm/`](tools/rattle-wasm) | wasm 桥：`cdylib` + raw `extern "C"` ABI、手写 JSON report、native `rattle-report` CLI、10 个测试与 195 项 headless-Chrome 验收 |
+| [`scripts/build-wasm.sh`](scripts/build-wasm.sh) | 可复现的 wasm32 构建 → `docs/rattle_core.wasm`（883,796 B，`97de34da…`） |
 | [`scripts/rattle-arm64/`](scripts/rattle-arm64) | 原生 arm64 stage 1 编译、qemu 运行与 full Rattle `--proved` 的可复现脚本 |
 | [`scripts/check-rattle.sh`](scripts/check-rattle.sh) | 上游 x86-64 Linux Bazel 路径的 preflight + 测试入口 |
 | [`tools/rattle-smoke/`](tools/rattle-smoke) | 被编译进证明包的 smoke 可执行程序（覆盖各验证入口的合法调用） |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 这个切片是什么、模块到上游的映射、验证流程与设计上的偏离 |
 | [`BUILD.bazel`](BUILD.bazel)、[`MODULE.bazel`](MODULE.bazel)、[`.bazelrc`](.bazelrc)、[`.bazelversion`](.bazelversion) | Rattle / Bazel 构建集成 |
-| [`Cargo.toml`](Cargo.toml)、[`Cargo.lock`](Cargo.lock) | Cargo 影子工程；`wgpu-types` 只在 `[dev-dependencies]`；版本 0.7.0 与 [`VERSION`](VERSION) 一致 |
-| [`VERSION`](VERSION) | 当前版本的单一事实来源（`0.7.0`）；`0.x` 政策与发布 checklist 见 [`docs/versioning.md`](docs/versioning.md) |
+| [`Cargo.toml`](Cargo.toml)、[`Cargo.lock`](Cargo.lock) | Cargo 影子工程；`wgpu-types` 只在 `[dev-dependencies]`；版本 0.7.1 与 [`VERSION`](VERSION) 一致 |
+| [`VERSION`](VERSION) | 当前版本的单一事实来源（`0.7.1`）；`0.x` 政策与发布 checklist 见 [`docs/versioning.md`](docs/versioning.md) |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | GitHub Actions：Cargo 影子测试 + Rattle 脚本语法检查 |
 
 ### 文档索引
@@ -464,20 +501,24 @@ bazel test //:wgpu_rattle_test
 | [`docs/phase6-review.md`](docs/phase6-review.md) | phase 6 独立审计：Naga 风格 IR、WGSL→IR lowering、IR validator、0.x 版本与 README |
 | [`docs/phase7-review.md`](docs/phase7-review.md) | phase 7 独立审计：IR→WGSL emitter、往返 pipeline、Render Lab 四场景 gallery、VERSION / 版本纪律 |
 | [`docs/phase8-review.md`](docs/phase8-review.md) | phase 8 独立审计：WGSL `switch` / `case` / `default` 端到端、0.7.0 版本与 README |
+| [`docs/phase9-review.md`](docs/phase9-review.md) | phase 9 独立审计：真 wasm WGSL Compiler Lab、三个新 Validation Lab、VERSION 0.7.1 / 文档 |
+| [`docs/wgsl-lab.md`](docs/wgsl-lab.md) | WGSL Compiler Lab 指南：页面、wasm ABI、报告 schema、构建、测试与证据 |
 | [`docs/demo.md`](docs/demo.md) | CLI、Render Lab、Validation Lab 的完整说明、预设与边界 |
 | [`NOTICE.md`](NOTICE.md) | 上游来源、许可与「非官方」声明 |
 
 ## 边界与未完成
 
-v0.7.0 把 WGSL 的 `switch` / `case` / `default` 从 parser 一路打通到 emit 与 roundtrip；但离完整的 wgpu 仍然很远。下面这张表是诚实的边界：
+v0.7.1 是前端演示 PATCH：验证核心 `src/` 与 v0.7.0 逐字节相同、proof 原样沿用；它把真实 WGSL pipeline 通过 wasm 搬进浏览器（WGSL Compiler Lab），并把 Validation Lab 扩到六页签——但离完整的 wgpu 仍然很远。下面这张表是诚实的边界：
 
-| 能力 | v0.7.0 | 说明 |
+| 能力 | v0.7.1 | 说明 |
 |---|---|---|
 | 35 个模块的纯验证逻辑（含 WGSL 前端、Naga 风格 IR、往返与 `switch`） | ✅ | 见[已实现范围](#已实现范围) |
-| Cargo 差分 / oracle 测试 | ✅ 1927 passed | `cargo test --locked`；1917 unit/integration + 10 passed doc-tests；另有 4 个 ignored doc-test |
+| Cargo 差分 / oracle 测试 | ✅ 1935 passed | `cargo test --locked`；1925 unit/integration across 44 targets + 10 passed doc-tests；另有 4 个 ignored doc-test |
 | 原生 arm64 Rattle stage 1 编译 | ✅ | 编译 + smoke 运行通过；**不是**证明，也没有 verdict |
-| full Rattle `--proved` | ✅ 内存安全 verdict | 1218 s / 2,362,336 B / `319ff44d…`；只针对 36 文件证明包；qemu 可达性是**部分**的（F7） |
+| full Rattle `--proved` | ✅ 内存安全 verdict | v0.7.0 证据原样沿用（未重跑）：1218 s / 2,362,336 B / `319ff44d…`；只针对 36 文件证明包；qemu 可达性是**部分**的（F7） |
 | WGSL `switch` / `case` / `default`（v0.7.0 新增） | ✅ | parser → semantics → lowering → IR validator → emit / roundtrip 全链路；case selector 受 mini evaluator 限制（F1）、override 默认值近似（F2）、保守 return 分析（F3）、多 selector 展开（F4） |
+| WGSL Compiler Lab（v0.7.1 新增） | ✅ 真 wasm，展示，不在证明内 | `docs/wgsl-lab.html` + `docs/rattle_core.wasm`（883,796 B / `97de34da…`）；7 阶段 / 8 预设；`tools/rattle-wasm`；无 JS fallback |
+| Validation Lab 六页签（v0.7.1 新增 3 个） | ✅ 展示，不在证明内 | 新增 texture view / vertex layout / render pipeline 的 JS 小镜像，共 45 个新预设；`docs/labs.js` |
 | Render Lab 四场景 gallery（v0.6.1） | ✅ 展示，不在证明内 | crystal / wave / galaxy / plasma × WebGPU → WebGL2 → Canvas 2D；审计验证了 Canvas 2D 回退，GPU 路径是 owner evidence |
 | 版本纪律（v0.6.1 起） | ✅ `VERSION` + `docs/versioning.md` | `0.x` 政策、`VERSION` 单一事实来源、发布 checklist；尚无脚本自动读取 `VERSION` |
 | render-pass、bind-group 资源 entry、format feature 表（v0.2） | ✅ | 附带的 F2 overlap 缺口在 v0.3 用 helper 关闭（`pass.rs` 未变） |
@@ -487,7 +528,7 @@ v0.7.0 把 WGSL 的 `switch` / `case` / `default` 从 parser 一路打通到 emi
 | Naga 风格 IR 数据模型、WGSL→IR lowering、IR validator（v0.6.0） | ✅ | 手写的 Naga 风格子集：flat expression arena / 无 `Emit`、逻辑与/或不短路、校验器无 uniformity/dominance/常量求值 |
 | IR→WGSL emitter、往返 pipeline（v0.6.1） | ✅ | 手写子集：无 naga/Tint differential；详见下 |
 | AnTT 功能契约证明 | ❌ | `specs/`、`proofs/` 为空；`docs/verification-plan.md` 记录证明义务 |
-| naga crate 集成 / 代码生成 / WGSL 后端 | ❌ | v0.7.0 的 IR 与 emitter 都是自有的 Naga 风格实现；没有 naga crate 往返，也没有 SPIR-V / HLSL / MSL / GLSL 后端、shader module 编译或 GPU 执行 |
+| naga crate 集成 / 代码生成 / WGSL 后端 | ❌ | v0.7.1 的 IR 与 emitter 仍是自有的 Naga 风格实现；没有 naga crate 往返，也没有 SPIR-V / HLSL / MSL / GLSL 后端、shader module 编译或 GPU 执行 |
 | 完整命令编码与资源状态机 | ❌ | phase 3：已有 copy / render-pass / pipeline-layout / query / command-state / pass-query 的纯校验，但仍不是完整 encoder / resource tracker / state machine |
 | GPU 后端 / FFI / device / queue / swapchain | ❌ | phase 4；今天的 Rattle 也到不了 Metal / DX12 / WebGPU |
 | 原生 arm64 代码生成 | ❌ | stage 1 只发 x86-64 代码 |
@@ -495,17 +536,18 @@ v0.7.0 把 WGSL 的 `switch` / `case` / `default` 从 parser 一路打通到 emi
 
 ### 明确不在里面的东西
 
-- **WGSL、Naga 风格 IR、emitter 与后端：链路到 IR→WGSL 往返为止。** v0.7.0 有 `wgsl_lexer`、`wgsl_parser`、`wgsl_semantics`（名字解析、类型系统、结构布局、表达式/语句类型检查）、`wgsl_interface`（入口点接口、built-in、插值 / `@invariant` / `@blend_src`、workgroup size、资源绑定、inter-stage）、`wgsl_const_eval`（`const` / `override` 求值）、`naga_ir`（Naga 风格数据模型）、`wgsl_lower`（WGSL AST + 语义程序 → IR）、`naga_validate`（IR validator + `ModuleInfo`）、`wgsl_emit`（IR → WGSL）与 `wgsl_pipeline`（往返管线）。仍缺：**naga crate 集成与任何代码生成**（SPIR-V / HLSL / MSL / GLSL）、shader module 编译、GPU 执行；uniformity / 行为分析、dominance 分析、IR 层的常量求值与 host-shareable 布局重推、`special_types`（`Modf`/`Frexp` 被拒）、image atomics / cooperative matrices / ray queries；`atomicCompareExchangeWeak` / `modf` / `frexp` 等在语义层被拒；复杂 override 数组长度（只支持裸 override 名）、defaulted override 折叠为常量、`&&` / `||` 不短路右侧调用；完整 built-in 集与精确 overload 检查（`frexp`、`modf`、`atomicCompareExchangeWeak`、subgroup/quad、`bufferView` 等报 `UnknownBuiltin`）；inter-stage 的 limit 扣减与 `invariant` inter-stage 检查；per-entry-point 资源用量、binding-type 兼容性、workgroup storage 大小。`primitive_index` 被当作核心 fragment built-in（WGSL 里需要 `enable`），extension 标量类型也未 gate。`switch` 自 v0.7.0 起支持（见下面专门条目）。
-- **完整的命令编码状态机。** v0.7.0 已有：四条 copy command、render-pipeline 固定功能状态与资源计数上限、render-pass 描述符与 attachment-overlap helper、bind-group 资源 entry、pipeline-layout 描述符、query set / 使用 / 时间戳 / resolve 与 **pass 级 query 状态机**、draw / draw_indexed / indirect draw / dispatch（含 mesh/task）的命令状态。仍未做：**query 的状态机残余**（`reset_queries` 的硬件 reset run 与 HAL 调用、`finish` 非 consuming，phase-4 F2）；**command 的 resource / pass state** 与 **indirect validation readback**（`is_ready`、缺 pipeline/index/vertex buffer、bind groups / immediates、blend constant、error scope、encoder state；indirect 参数内容、`first_instance` 特性、per-draw limits 未校验；mesh/task 同样没有 state，F4）；**pipeline-layout 验证是 summary 输入**（entry 不重验，exclusive pipeline / derived layout / HAL 8-layout 上限省略，F5）；以及 **compute pass**（上游 `begin_compute_pass_inner` 除 timestamp writes 外没有别的描述符校验）、资源跟踪与初始化、提交顺序、device lost。
+- **WGSL、Naga 风格 IR、emitter 与后端：链路到 IR→WGSL 往返为止。** v0.7.1 有 `wgsl_lexer`、`wgsl_parser`、`wgsl_semantics`（名字解析、类型系统、结构布局、表达式/语句类型检查）、`wgsl_interface`（入口点接口、built-in、插值 / `@invariant` / `@blend_src`、workgroup size、资源绑定、inter-stage）、`wgsl_const_eval`（`const` / `override` 求值）、`naga_ir`（Naga 风格数据模型）、`wgsl_lower`（WGSL AST + 语义程序 → IR）、`naga_validate`（IR validator + `ModuleInfo`）、`wgsl_emit`（IR → WGSL）与 `wgsl_pipeline`（往返管线）。仍缺：**naga crate 集成与任何代码生成**（SPIR-V / HLSL / MSL / GLSL）、shader module 编译、GPU 执行；uniformity / 行为分析、dominance 分析、IR 层的常量求值与 host-shareable 布局重推、`special_types`（`Modf`/`Frexp` 被拒）、image atomics / cooperative matrices / ray queries；`atomicCompareExchangeWeak` / `modf` / `frexp` 等在语义层被拒；复杂 override 数组长度（只支持裸 override 名）、defaulted override 折叠为常量、`&&` / `||` 不短路右侧调用；完整 built-in 集与精确 overload 检查（`frexp`、`modf`、`atomicCompareExchangeWeak`、subgroup/quad、`bufferView` 等报 `UnknownBuiltin`）；inter-stage 的 limit 扣减与 `invariant` inter-stage 检查；per-entry-point 资源用量、binding-type 兼容性、workgroup storage 大小。`primitive_index` 被当作核心 fragment built-in（WGSL 里需要 `enable`），extension 标量类型也未 gate。`switch` 自 v0.7.0 起支持（见下面专门条目）。
+- **完整的命令编码状态机。** v0.7.1 已有：四条 copy command、render-pipeline 固定功能状态与资源计数上限、render-pass 描述符与 attachment-overlap helper、bind-group 资源 entry、pipeline-layout 描述符、query set / 使用 / 时间戳 / resolve 与 **pass 级 query 状态机**、draw / draw_indexed / indirect draw / dispatch（含 mesh/task）的命令状态。仍未做：**query 的状态机残余**（`reset_queries` 的硬件 reset run 与 HAL 调用、`finish` 非 consuming，phase-4 F2）；**command 的 resource / pass state** 与 **indirect validation readback**（`is_ready`、缺 pipeline/index/vertex buffer、bind groups / immediates、blend constant、error scope、encoder state；indirect 参数内容、`first_instance` 特性、per-draw limits 未校验；mesh/task 同样没有 state，F4）；**pipeline-layout 验证是 summary 输入**（entry 不重验，exclusive pipeline / derived layout / HAL 8-layout 上限省略，F5）；以及 **compute pass**（上游 `begin_compute_pass_inner` 除 timestamp writes 外没有别的描述符校验）、资源跟踪与初始化、提交顺序、device lost。
 - **GPU 后端与 FFI。** 没有 adapter 枚举、device 创建、queue 提交、资源分配、shader 编译、swapchain 或窗口系统；没有 Vulkan / Metal / DX12 / GLES / 浏览器 WebGPU 后端。Rattle 目前只面向 x86-64 Linux，也没有经过验证的 FFI 故事。
-- **AnTT 功能正确性证明。** 目前只有 Rust 方言的**内存安全 verdict** 与 Cargo 测试；没有 `requires` / `ensures` 契约，`specs/` 与 `proofs/` 为空。Rattle verdict 不包含 `src/tests.rs` 与 1927 个测试，也不代表功能正确性、终止性或 panic-freedom。要补的证明义务列在 [`docs/verification-plan.md`](docs/verification-plan.md)。
+- **AnTT 功能正确性证明。** 目前只有 Rust 方言的**内存安全 verdict** 与 Cargo 测试；没有 `requires` / `ensures` 契约，`specs/` 与 `proofs/` 为空。Rattle verdict 不包含 `src/tests.rs` 与 1935 个测试（`tools/rattle-wasm` 的 10 个测试也不在），也不代表功能正确性、终止性或 panic-freedom。要补的证明义务列在 [`docs/verification-plan.md`](docs/verification-plan.md)。
 - **适配器事实是输入，不是已证事实。** `Limits`、`Features`、`DownlevelFlags`、`TextureFormatFeatures` 由调用方显式给出；移植代码不查询 GPU。调用方若给出与真实适配器不符的表，验证结论也只对那张表成立。
 - **已知的边角与适配（v0.4 及更早）。** `label` 与设备/日志被省略；`view_formats` 是单独参数；`Features` / `DownlevelFlags` 用本地 bit 位；错误 payload 有适配（不保证与上游 `Display` 文本逐字一致）；上游可达 panic 被全化成错误。v0.4 的适配/差异：lexer 相对 naga pin 有已记录偏离（hex f16 按 WGSL 语义实现、>128 位 hex 尾数不回绕、`LexError` / `ParseError` 带 span、关键字/保留字在词法期分类、Unicode 13 的 XID 表，F4）；parser 是语法子集（module directive → `UnsupportedConstruct`，属性通用解析但不校验，无错误恢复，`MAX_RECURSION_DEPTH = 128`，F8；`switch` 自 v0.7.0 起已支持）；`pass_query` 用 `QuerySetRef { id, info }` 替代 Arc / tracker index、in-pass `write_timestamp` 额外要求 `TIMESTAMP_QUERY`、compute occlusion 是 port-local 错误、`PassQueryError` 拍平（F5）；`pipeline_limits` 的 `u32::MAX` 截断替代 upstream panic、`strict_webgpu_compliance` 是布尔（F5）；mesh 的 `has_task_shader` 由调用方给、`Some(0)` multiview → None（F5）。**保留的上游 quirk**：compute `finish()` 没有 `MissingEnd`；`AlreadyStarted` 先 take/clear 旧 active；失败的 begin 仍 mark slot used；pass timestamp writes 只要 `TIMESTAMP_QUERY`（不要求 `INSIDE_PASSES`）；mesh 的 limits 对按 `has_task_shader` 选；indirect count payload `count` 恒为 1；`draw_indexed` 不查 vertex limit；pipeline layout `merge` 丢掉 ray-tracing 桶；未知 pipeline-statistics 位也计数（F6/F7）。**更早批次的适配**：`attachment_overlap` 用 `texture_id` 代替 tracker index、错误新增 `first_location`、`validate_render_pass_attachment_overlaps` 把 depth-stencil 也纳入（比上游严格，F2）；`bytes-per-sample` / multiview mask 全化；`strict_webgpu_compliance` / `selective_multiview` / `float32_filterable` 是调用方布尔；`TextureViewResource` 默认值；storage texture 的 format `required_features` 门未建模；pipeline 的 7 个 capability 门由调用方传布尔；独立审计的随机模型是抽样（`format_features` 穷举除外）。
 - **v0.5.0 的 WGSL 语义子集与偏差。** 三个语义模块是 WGSL 规范驱动的手写实现，不是 naga 差分移植。`wgsl_semantics`：override 以默认值近似（不跟踪 override-expression-ness；无默认值的 override 对数组长度/workgroup size 视为未知）；模块内 mini const evaluator 只支持子集（合法 const-function 仍可能被拒）；return-path 分析保守（`while`/`for` 不视为必然 return）；uniform 地址空间 16 字节数组 stride 未强制；多字母 swizzle 赋值不支持；只校验语义相关属性；`MAX_ERRORS = 200` 且按 span 排序；不做 uniformity / PHI / 行为分析。`wgsl_interface`：不检查函数体；alias first-wins；无 inter-stage invariant 检查与 limit 扣减；per-entry-point 资源用量与 binding-type 兼容性不做；`@interpolate` 在 vertex input / fragment output 上被接受并忽略；workgroup 的合并错误拆成 per-dimension 与 total 两个错误；错误顺序为 port 自身。`wgsl_const_eval`：只覆盖标量与向量（无矩阵/数组/结构体/指针/纹理）；abstract-int 是 i64、abstract-float 是 f64；checked overflow 与 div-by-zero（比 WGSL 的 unbounded/wrapping 更严）；f64 单中间值；有限 built-in 集（`sin`/`cos`/`exp`/`pow`/`extractBits` 等报 `Unsupported`）；首个错误即返回。审计还记录：`primitive_index` 视为核心 fragment 输入（F3）；无 naga/validator differential，审计基于 WGSL 规范 + 独立 probe（F9）；F1/F10 两个真实缺陷已修复并复验；proved ELF 部分可达（F2）。
 - **v0.6.0 的 Naga 风格 IR 子集与偏差。** 这些是**手写的 Naga 风格**模型/降级/校验器，不是 naga crate，也不是 naga 的完整规则集。`naga_ir`：`StorageFormat` 41、`BinaryOperator` 18、`MathFunction` 79、`AtomicFunction` 8、`RelationalFunction` 4、`UnaryOperator` 3 与 naga 31 同名同序，但 `BuiltIn` 只取 WGSL 核心 20 项（naga 50 项；mesh/task/ray builtin 与 stage 省略）；`Emit`、`ValuePointer`、`CooperativeMatrix`、`HitObject`、ray-query 表达式/语句省略；`AtomicResult { comparison: true }` 的约定与 naga 不同（port 要求两个成员都是 atomic 标量类型，naga 是 `{ old_value: T, exchanged: bool }`，只在手写 IR 可达，F3）。`wgsl_lower`：flat expression arena、无 `Emit`；side-effecting 表达式提升为语句；`&&`/`||` 不短路右侧调用（F4）；局部变量总在声明处显式 `Store`；插值默认值物化；只支持裸 override 名做数组长度、defaulted override 折叠为常量；handle 只在 module scope；局部类型从 AST 重解析；`LowerErrorKind::UnsupportedBuiltin` 在正常 `check_module → lower_module` 链路不可达（语义层已先拒）。`naga_validate`：无 uniformity、无 dominance（只检查 `operand < user` 与 result 配对）、无常量求值（只对字面量 `Access` 做边界检查）、无 host-shareable 布局重推或地址空间 layout typing、无 `special_types`、拒绝 float atomics、无 image atomics / cooperative matrix / ray query；`@blend_src` 结构只部分检查；override 更宽松（允许 bool/float、可无默认）；storage atomics 要求 `ATOMIC` 位（naga 只查可写）；对 stage 规则与 override-aware workgroup size 的检查比 naga 31 更多；错误类型 132 种、`ValidationFlags` 只跳过可选规则组。也没有 naga differential：审计基于 naga 31 源码比较 + 26 个独立 probe（F6/F9/F10）。
 - **v0.6.1 的 emitter / 往返 pipeline 子集与偏差。** `wgsl_emit` 先 `validate_module` 再发射（invalid IR → `InvalidIr`）；非叶子表达式提成 `let _emit_tN = …`，局部 `var` 在第一个 `Store` 处重建，结果表达式由所在语句绑定（`ResultUsedBeforeDefinition`）；16 个 `EmitErrorKind`，对 malformed IR 不 panic。已记录的边界：`fall_through`、compare-exchange、`@coherent` / `@volatile`、sub-group / 未知 barrier、16-bit int、abstract / 非有限字面量、handle-space pointer、acceleration structure、ray query 都是明确错误；不可表示或未命名的布局 / 成员是 `UnsupportedLayout` 之类的错误；arrayed sampling 参数顺序随本前端；canonicalization（matrix 构造、loop 前捕获的 `let`，以及 v0.7.0 的多 selector `switch` 子句展开）第一次可能变化、第二次起固定点；module-scope `i32::MIN` 写成值保真的抽象字面量 `-2147483648`，局部 temp 仍用 `bitcast<i32>(2147483648u)`；F1/F2 修复后比较链 / 位移链自动加括号、i32::MIN 往返值保真。`wgsl_pipeline` 的 `PipelineError` 带 stage / span / 原始错误，span 只对 Parse / Semantics / Lower 存在；`compile_wgsl` 只走默认 `ValidationOptions`；`compile_ir` 不重新 parse；`roundtrip_wgsl` 只对**本 crate 的**前端检查逐字稳定，不是 naga / Tint differential。
 - **v0.7.0 的 `switch` 子集与近似。** `switch` 支持的是 WGSL 的一个子集：`switch` 是语句而非表达式；至少一个 `case` / `default` 子句；`case` selector 必须可由语义层的 mini const evaluator 求值（`case A[1]:` 的 const 数组索引与 `case bitcast<i32>(2u):` 会被拒为 `InvalidSwitchCase`，F1）；带默认值的 `override` 可作 case selector（语义层以默认值近似，F2）；`switch` 只有带 `default` 且每个子句都必然 return 时才视为必然 return（`break` / 空子句 / 落出子句末尾都不算，F3）；多 selector 子句与 `default`-in-list 被展开为多个单 selector 的 IR case（子句体复制，第一次 emit 即展开并是固定点，F4）；`case -2147483648:` 用值保真的抽象字面量（F5）；`fall_through = true` 的手写 IR 仍报 `UnsupportedStatement`（不 invent `fallthrough`）；`switch` 内的 `break` 只作用于该 switch，`continue` / `return` / `discard` 正常工作；selector 是调用或被表达式时用一个 temp；子句局部临时量按 `flush_before_switch` 规则处理捕获顺序。没有 naga/Tint differential，也没有 GPU 执行；`switch` 错误仅在成功路径的 smoke 里被间接覆盖（F7）。
-- **Render Lab 与版本纪律的边界（v0.6.1 起）。** Render Lab 是四场景、三后端 fallback ladder 的展示，不属于验证核心也不在证明包；独立审计验证了 `?scene=` 选择器、页签状态与 Canvas 2D 回退，但 WebGPU / WebGL2 路径、owner 的 24 组合矩阵与 60 fps / 亮度数字是 owner evidence（审计环境无 GPU 后端）。`VERSION`（0.7.0）与 `Cargo.toml` / `Cargo.lock` 一致，`docs/versioning.md` 定义 0.x 的 MINOR/PATCH 规则与发布 checklist（v0.7.0 是 MINOR：新增 `switch` 语言面）；但**没有脚本读取 `VERSION`**——它由 checklist 与审计的人工检查保障，不是自动化强制。
+- **v0.7.1 的前端演示层边界。** Compiler Lab 是真 wasm，但仍是前端演示：wasm 是 rustc 编译的普通 Rust（`wasm32-unknown-unknown`），**不是 Rattle 产物，也不在 `--proved` 证明包**；它只编译 WGSL、不执行（无 WebGPU / 无像素）。`scripts/build-wasm.sh` 用 `-A arithmetic_overflow`（wasm32 上 `usize` 32 位，root 的 guarded `>> 32` 是 dead code；不改 `src/`）；`tools/rattle-wasm` 是独立 crate（不是 workspace member，根 `cargo test` 不运行其 10 个测试）；wasm 需经 HTTP(S) 提供，没有 JS fallback，模块缺失时显示 **WASM unavailable**。三个新 Validation Lab（`docs/labs.js`）是独立 JS 小镜像，固定上下文（默认 limits、全部 downlevel flags、BC + NV12、12 个格式子集），不覆盖 texture creation 等；审计发现并修复 F1（byteCost 4→8），owner 的临时 differential harness 没有入库（F3）。12 份 wasm-vs-native report 逐字节一致只是一个样本，不是 naga/Tint differential。
+- **Render Lab 与版本纪律的边界（v0.6.1 起）。** Render Lab 是四场景、三后端 fallback ladder 的展示，不属于验证核心也不在证明包；独立审计验证了 `?scene=` 选择器、页签状态与 Canvas 2D 回退，但 WebGPU / WebGL2 路径、owner 的 24 组合矩阵与 60 fps / 亮度数字是 owner evidence（审计环境无 GPU 后端）。`VERSION`（0.7.1）与 `Cargo.toml` / `Cargo.lock` 一致，`docs/versioning.md` 定义 0.x 的 MINOR/PATCH 规则与发布 checklist（v0.7.0 是 MINOR：新增 `switch` 语言面；v0.7.1 是前端演示 PATCH）；但**没有脚本读取 `VERSION`**——它由 checklist 与审计的人工检查保障，不是自动化强制。
 - **Rattle Rust 方言的边界。** 单 crate、普通 `.rs`、无外部依赖、无 `unsafe`、无 FFI、无线程、无过程宏；没有包管理器。`src/tests.rs` 能被 Rattle 编译，但 `--proved` 证明包不含它。
 
 **F2 的关闭方式与边界（v0.3）。** phase-2 的 F2 在 v0.3 由 [`src/attachment_overlap.rs`](src/attachment_overlap.rs) 的 helper 关闭：调用方传入 `AttachmentIdentity`，`validate_color_attachment_overlaps` 精确复刻上游的 color + resolve 重叠集合，`validate_render_pass_attachment_overlaps` 额外把 depth-stencil 纳入（比上游严格）。**`pass.rs` 未改**——`validate_render_pass` 本身仍不检查 overlap，调用方必须在与 pass 错误顺序一致的位置、用同一批 identity 显式调用 helper。细节见[验证与证据](#验证与证据)与 [`docs/phase3-review.md`](docs/phase3-review.md) §3。
@@ -518,9 +560,13 @@ v0.7.0 把 WGSL 的 `switch` / `case` / `default` 从 parser 一路打通到 emi
 
 **phase-7 的 F1 与 F2（已修复并复验）。** emitter 的比较链 / 位移链现在按 WGSL 语法加括号；module-scope `i32::MIN` 的首次 re-emission 漂移已由值保真的抽象字面量修复（`ConstInfo.value` 双向保持 `Some`）。详见[验证与证据](#验证与证据)与 [`docs/phase7-review.md`](docs/phase7-review.md) 的 F1/F2。
 
+**phase-9 的真实缺陷：F1（已修复并复验）。** Render Pipeline Lab 的 `target_pixel_byte_cost` 把 `Rgba8Unorm` / `Rgba8UnormSrgb` / `Bgra8Unorm` 写成 4，而 Rust `src/pipeline.rs` 是 8——于是 `bytes-per-sample` 合计与判定和上游不一致（如 5×`Rgba8Unorm`：JS 以 20 B 接受，Rust 以 `TooManyBytesPerSample { total: 40, limit: 32 }` 拒绝；9 个 target 去掉一个的翻转也是错的）。修复把 `docs/labs.js` 的 `byteCost` 改为 8，并更新 5×=40 / 8×=64 两个预设与 `docs/demo.md`；补了 `labs_byte_cost_regression_probe`。复验：43 个 pipeline 差分 0 不一致、12 行 format 表一致、45/45 预设点击通过。除此之外 phase 9 没有别的功能缺陷；F2–F8 为 INFO / 证据 caveat（wasm32 `-A arithmetic_overflow`、owner 差分 harness 未入库、labs 是 JS 镜像、build 脚本 export 检查范围、版本状态、proof 沿用与可达性、审计范围）。
+
 **phase-8：`switch` 端到端，无功能缺陷。** 12 个独立 probe 覆盖 parser / semantics / lowering / emit / roundtrip / pipeline；F1–F8 都是 INFO / 证据 caveat（见上）。旧 `switch → UnsupportedConstruct` 断言已被正当替换为 switch-AST probe。详见[验证与证据](#验证与证据)与 [`docs/phase8-review.md`](docs/phase8-review.md)。
 
-**可达性（F7）。** phase-8 的 proved ELF 有 968 个 `proof_wgpu::` 符号（`wgsl_parser` 74、`wgsl_semantics` 184、`wgsl_lower` 148、`wgsl_emit` 86、`wgsl_pipeline` 10），但 smoke 对 v0.7.0 的新调用只有：对一段 u32 `switch`（`case 0u`、`case 1u, 2u`、`default`）调用 `roundtrip_wgsl(switch_source)` 并要求 `is_stable()`——**只跑通一条成功的 switch roundtrip 路径**。case 值求值的错误路径、i32 / abstract / override / const selector、嵌套 switch、loop / continuing 内的 switch、clause 内的大量构造、clause 临时量捕获顺序的多样组合、8 类语法错误、重复 case / 缺 default 等语义错误、pipeline 各阶段的 switch 错误归属等都只在 theorem / owner tests 中；emitter 的 16 类 `EmitErrorKind` 拒绝分支与 `fall_through` 等同样只有测试覆盖。更早轮次的 F9 / F2 残留（`validate_query_use`、`validate_draw`、indirect、`validate_render_pass_attachment_overlaps`、`validate_inter_stage` 等）也仍在。不是代码缺陷；这是六轮证据已记录的覆盖 caveat（见[验证与证据](#验证与证据)）。
+**phase-9 的真实缺陷：F1（已修复并复验）。** Render Pipeline Lab 的 `target_pixel_byte_cost` 把 `Rgba8Unorm` / `Rgba8UnormSrgb` / `Bgra8Unorm` 写成 4，而 Rust `src/pipeline.rs` 是 8——于是 `bytes-per-sample` 合计与判定和上游不一致（如 5×`Rgba8Unorm`：JS 以 20 B 接受，Rust 以 `TooManyBytesPerSample { total: 40, limit: 32 }` 拒绝；9 个 target 去掉一个的翻转也是错的）。修复把 `docs/labs.js` 的 `byteCost` 改为 8，并更新 5×=40 / 8×=64 两个预设与 `docs/demo.md`；补了 `labs_byte_cost_regression_probe`。复验：43 个 pipeline 差分 0 不一致、12 行 format 表一致、45/45 预设点击通过。除此之外 phase 9 没有别的功能缺陷；F2–F8 为 INFO / 证据 caveat（wasm32 `-A arithmetic_overflow`、owner 差分 harness 未入库、labs 是 JS 镜像、build 脚本 export 检查范围、版本状态、proof 沿用与可达性、审计范围）。
+
+**可达性（F7）。** v0.7.1 沿用 v0.7.0 的 proof，可达性与 phase-8 F7 相同：proved ELF 有 968 个 `proof_wgpu::` 符号（`wgsl_parser` 74、`wgsl_semantics` 184、`wgsl_lower` 148、`wgsl_emit` 86、`wgsl_pipeline` 10），但 smoke 对 v0.7.0 的新调用只有：对一段 u32 `switch`（`case 0u`、`case 1u, 2u`、`default`）调用 `roundtrip_wgsl(switch_source)` 并要求 `is_stable()`——**只跑通一条成功的 switch roundtrip 路径**。case 值求值的错误路径、i32 / abstract / override / const selector、嵌套 switch、loop / continuing 内的 switch、clause 内的大量构造、clause 临时量捕获顺序的多样组合、8 类语法错误、重复 case / 缺 default 等语义错误、pipeline 各阶段的 switch 错误归属等都只在 theorem / owner tests 中；emitter 的 16 类 `EmitErrorKind` 拒绝分支与 `fall_through` 等同样只有测试覆盖。更早轮次的 F9 / F2 残留（`validate_query_use`、`validate_draw`、indirect、`validate_render_pass_attachment_overlaps`、`validate_inter_stage` 等）也仍在。不是代码缺陷；这是六轮证据已记录的覆盖 caveat（见[验证与证据](#验证与证据)）。
 
 路线图里 phase 2 已从 WGSL 词法/语法走到语义、IR、IR→WGSL 往返与 `switch`；余下的是 naga 风格的代码生成后端（SPIR-V / HLSL / MSL / GLSL）与 uniformity/行为分析、shader module 编译等，以及 wgpu-core 状态机、GPU 后端（phase 3–4）。完整顺序与理由见 [`docs/porting-roadmap.md`](docs/porting-roadmap.md)。
 
@@ -532,6 +578,6 @@ v0.7.0 把 WGSL 的 `switch` / `case` / `default` 从 parser 一路打通到 emi
 
 ---
 
-**RattleGPU v0.7.0** · [在线 Demo](https://wmjxiaojun.github.io/rattlegpu/) · [GitHub](https://github.com/WmjXiaoJun/rattlegpu) · [English README](README.md) · [MIT OR Apache-2.0](LICENSE.MIT)
+**RattleGPU v0.7.1** · [在线 Demo](https://wmjxiaojun.github.io/rattlegpu/) · [GitHub](https://github.com/WmjXiaoJun/rattlegpu) · [English README](README.md) · [MIT OR Apache-2.0](LICENSE.MIT)
 
 它离完整的 wgpu 还很远；但它站得住，而且把「还差什么」写在了明面上。

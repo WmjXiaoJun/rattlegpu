@@ -118,7 +118,9 @@ IR→WGSL emission (`src/wgsl_emit.rs`) and a round-trip compiler pipeline
 (`src/wgsl_pipeline.rs`), plus extra live Render Lab scenes; see
 `docs/phase7-review.md`. The v0.7.0 batch adds WGSL `switch`/`case`/`default`
 end-to-end (parser, semantics, lowering, emit round-trip); see
-`docs/phase8-review.md`. Still to port below.
+`docs/phase8-review.md`. The v0.7.1 patch is a front-end demo release (WASM
+WGSL Compiler Lab + three new validation labs); core validation/IR is
+unchanged. Still to port below.
 
 Port the rest of the host-independent types, keeping the same error enums and
 ordering:

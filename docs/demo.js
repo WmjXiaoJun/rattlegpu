@@ -1507,6 +1507,35 @@
   var state = null;
   var hashTimer = 0;
 
+  // The three newer Validation Labs (texture view, vertex layout, render
+  // pipeline) live in docs/labs.js. They register here before init(); this
+  // core keeps tab switching, state, presets and the URL hash in one place.
+  var externalLabs = {};
+  var externalOrder = [];
+
+  function registerLab(name, lab) {
+    if (!name || !lab || externalLabs[name]) return;
+    externalLabs[name] = lab;
+    externalOrder.push(name);
+    if (TAB_NAMES.indexOf(name) === -1) TAB_NAMES.push(name);
+    if (state) {
+      // Late registration (after init): adopt the default state and wire up
+      // the lab's own listeners now; the normal path registers before init()
+      // and initForms() attaches the listeners instead.
+      state[name] = lab.normalize(state[name]);
+      lab.applyToDom(state[name]);
+      lab.render(state[name]);
+      lab.updatePresets(state[name]);
+      lab.init(function () {
+        state[name] = lab.readFromDom();
+        lab.updatePresets(state[name]);
+        lab.render(state[name]);
+        scheduleHash();
+      });
+    }
+  }
+  api.registerLab = registerLab;
+
   function byId(id) {
     return document.getElementById(id);
   }
@@ -1568,12 +1597,16 @@
   var DEFAULT_TAB = 'texture';
 
   function freshState() {
-    return {
+    var fresh = {
       tab: DEFAULT_TAB,
       texture: cloneTextureState(DEFAULT_TEXTURE_STATE),
       copy: cloneCopyState(DEFAULT_COPY_STATE),
       limits: cloneLimitsState(DEFAULT_LIMITS_STATE)
     };
+    for (var i = 0; i < externalOrder.length; i++) {
+      fresh[externalOrder[i]] = externalLabs[externalOrder[i]].defaultState();
+    }
+    return fresh;
   }
 
   function normalizeTextureState(raw) {
@@ -1650,6 +1683,9 @@
       out.texture = normalizeTextureState(parsed.texture);
       out.copy = normalizeCopyState(parsed.copy);
       out.limits = normalizeLimitsState(parsed.limits);
+      for (var e = 0; e < externalOrder.length; e++) {
+        out[externalOrder[e]] = externalLabs[externalOrder[e]].normalize(parsed[externalOrder[e]]);
+      }
       return out;
     } catch (error) {
       return null;
@@ -1657,18 +1693,17 @@
   }
 
   function stateHash() {
-    return (
-      '#lab=' +
-      encodeURIComponent(
-        JSON.stringify({
-          v: 1,
-          tab: state.tab,
-          texture: state.texture,
-          copy: state.copy,
-          limits: state.limits
-        })
-      )
-    );
+    var payload = {
+      v: 1,
+      tab: state.tab,
+      texture: state.texture,
+      copy: state.copy,
+      limits: state.limits
+    };
+    for (var i = 0; i < externalOrder.length; i++) {
+      payload[externalOrder[i]] = state[externalOrder[i]];
+    }
+    return '#lab=' + encodeURIComponent(JSON.stringify(payload));
   }
 
   function writeHashNow() {
@@ -1784,6 +1819,10 @@
     applyTextureToDom();
     applyCopyToDom();
     applyLimitsToDom();
+    for (var i = 0; i < externalOrder.length; i++) {
+      var name = externalOrder[i];
+      externalLabs[name].applyToDom(state[name]);
+    }
   }
 
   /* ---- read the DOM back into state ------------------------------------- */
@@ -2161,6 +2200,11 @@
     renderTexture();
     renderCopy();
     renderLimits();
+    for (var i = 0; i < externalOrder.length; i++) {
+      var name = externalOrder[i];
+      externalLabs[name].render(state[name]);
+      externalLabs[name].updatePresets(state[name]);
+    }
   }
 
   /* ---- tabs, presets, forms --------------------------------------------- */
@@ -2205,6 +2249,8 @@
           preset && sameLimitsState(state.limits, normalizeLimitsState(preset.state)) ? 'true' : 'false'
         );
       });
+    } else if (externalLabs[tab]) {
+      externalLabs[tab].updatePresets(state[tab]);
     }
   }
 
@@ -2212,6 +2258,9 @@
     updatePresetButtons('texture');
     updatePresetButtons('copy');
     updatePresetButtons('limits');
+    for (var i = 0; i < externalOrder.length; i++) {
+      updatePresetButtons(externalOrder[i]);
+    }
   }
 
   function selectPreset(tab, name) {
@@ -2230,6 +2279,11 @@
       if (!l) return;
       state.limits = normalizeLimitsState(l.state);
       applyLimitsToDom();
+    } else if (externalLabs[tab]) {
+      var nextState = externalLabs[tab].presetState(name);
+      if (!nextState) return;
+      state[tab] = nextState;
+      externalLabs[tab].applyToDom(nextState);
     } else {
       return;
     }
@@ -2359,6 +2413,39 @@
     byId('limits-reset').addEventListener('click', function () {
       selectPreset('limits', 'webgl2-fits');
     });
+
+    // --- labs registered by docs/labs.js (view / vertex / pipeline) ---
+    externalOrder.forEach(function (name) {
+      var lab = externalLabs[name];
+      lab.init(function () {
+        state[name] = lab.readFromDom();
+        lab.updatePresets(state[name]);
+        lab.render(state[name]);
+        scheduleHash();
+      });
+    });
+
+    // Preset chips and reset links for the registered labs share the same
+    // selectPreset path as the built-in tabs. data-lab-preset is
+    // "<lab>:<preset>"; data-lab-reset names the lab's default preset.
+    var shell = document.querySelector('.lab-shell');
+    if (shell) {
+      shell.addEventListener('click', function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+        var presetButton = target.closest('[data-lab-preset]');
+        if (presetButton) {
+          var spec = (presetButton.getAttribute('data-lab-preset') || '').split(':');
+          if (spec.length === 2 && externalLabs[spec[0]]) selectPreset(spec[0], spec[1]);
+          return;
+        }
+        var resetButton = target.closest('[data-lab-reset]');
+        if (resetButton) {
+          var labName = resetButton.getAttribute('data-lab-reset');
+          if (externalLabs[labName]) selectPreset(labName, externalLabs[labName].defaultPreset);
+        }
+      });
+    }
   }
 
   function initPermalink() {
@@ -2438,9 +2525,21 @@
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
+  // Deferred scripts run at readyState "interactive", after parsing but
+  // *before* DOMContentLoaded. Wait for DOMContentLoaded so docs/labs.js has
+  // registered its three tabs first; a dynamic late load falls back to the
+  // load event (or an immediate boot when the document is already complete).
+  var booted = false;
+  function boot() {
+    if (booted) return;
+    booted = true;
     init();
+  }
+
+  if (document.readyState === 'complete') {
+    boot();
+  } else {
+    document.addEventListener('DOMContentLoaded', boot);
+    window.addEventListener('load', boot);
   }
 })();

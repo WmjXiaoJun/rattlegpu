@@ -716,16 +716,25 @@ fn repo_file(path: &str) -> String {
 
 #[test]
 fn version_discipline_070_probe() {
+    // Version-agnostic since v0.7.1: follows VERSION (single source of truth);
+    // the v0.7.0/v0.6.1 entries stay in the release history.
     let version = repo_file("VERSION");
-    assert_eq!(version.trim(), "0.7.0", "VERSION must be the single source of truth");
+    let current = version.trim().to_string();
+    assert!(
+        current.starts_with("0.") && current.split('.').count() == 3,
+        "VERSION must hold a 0.x.y release: {current:?}"
+    );
     assert_eq!(version.trim().lines().count(), 1);
 
     let cargo = repo_file("Cargo.toml");
-    assert!(cargo.contains("version = \"0.7.0\""), "Cargo.toml does not say 0.7.0");
+    assert!(
+        cargo.contains(&format!("version = \"{current}\"")),
+        "Cargo.toml does not say {current}"
+    );
     let lock = repo_file("Cargo.lock");
     assert!(
-        lock.contains("name = \"wgpu-rattle\"\nversion = \"0.7.0\""),
-        "Cargo.lock root wgpu-rattle entry is not 0.7.0"
+        lock.contains(&format!("name = \"wgpu-rattle\"\nversion = \"{current}\"")),
+        "Cargo.lock root wgpu-rattle entry is not {current}"
     );
 
     let versioning = repo_file("docs/versioning.md");
@@ -738,17 +747,19 @@ fn version_discipline_070_probe() {
         "v0.7.0",
         "v0.6.1",
     ] {
-        assert!(versioning.contains(needle), "docs/versioning.md: missing `{needle}` after the v0.7.0 refresh");
+        assert!(versioning.contains(needle), "docs/versioning.md: missing `{needle}`");
     }
+    assert!(
+        versioning.contains(&format!("v{current}")),
+        "docs/versioning.md does not list the current release v{current}"
+    );
 
-    // The docs/evidence refreshed for v0.7.0 must agree with VERSION (checked
-    // in the auditor's report; here the two READMEs' headline is enough to
-    // catch a missed refresh).
+    // The refreshed docs must agree with VERSION (READMEs' + index headline).
     for file in ["README.md", "README.zh-CN.md", "docs/index.html"] {
         let text = repo_file(file);
         assert!(
-            text.contains("0.7.0"),
-            "{file} has not been refreshed to v0.7.0"
+            text.contains(&current),
+            "{file} has not been refreshed to {current}"
         );
     }
 }

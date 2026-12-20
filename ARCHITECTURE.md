@@ -292,11 +292,13 @@ binding size.
   parse → semantics → lower → validate → emit), with textual/structural
   round-trip tests. The live Render Lab now has four selectable scenes
   (crystal, wave grid, particle galaxy, fractal plasma) via `docs/scenes.js`.
-* **WGSL `switch` (v0.7.0)**: `switch`/`case`/`default` parser support, semantic
-  rules (integer selector, constant case values, duplicates, exactly one
-  default, break/continue/return, no fall-through), lowering to the IR
-  `Switch` statement (multi-selector expansion and default ordering) and
-  emit round-trip with clause-local temporary flushing.
+* **Front-end demos (v0.7.1)**: a standalone WebAssembly-powered WGSL Compiler
+  Lab (`docs/wgsl-lab.html`, `docs/rattle_core.wasm`, `tools/rattle-wasm`)
+  that runs the real Rust pipeline in the browser and shows tokens, AST,
+  semantics, IR, validation and emitted WGSL; plus three additional
+  interactive validation labs in `docs/labs.js` (texture view, vertex layout,
+  render pipeline) alongside the existing Validation Lab and four-scene
+  Render Lab. Core `src/` and the Rattle proof are unchanged from v0.7.0.
 * **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/scene.js`): a
   16-scenario Rust CLI, an offline browser Validation Lab, and a live
   WebGPU→WebGL2→Canvas2D Render Lab drawing a 3D crystal.

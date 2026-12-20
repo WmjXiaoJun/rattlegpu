@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WGSL Compiler Lab — RattleGPU</title>
+  <meta name="description" content="WGSL Compiler Lab: edit WGSL and watch the real wgpu-rattle Rust pipeline run in your browser via WebAssembly — tokens, AST, semantics, Naga-style IR, validation, canonical emission and a round-trip stability verdict. No JS mirror, no server.">
+  <meta name="author" content="RattleGPU contributors">
+  <meta name="theme-color" content="#05080f">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%2308101c'/%3E%3Cpath d='M16 35V13h10a7 7 0 0 1 0 14H16m10 0 7 8' fill='none' stroke='%236ef2b6' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="wgsl-lab.css">
+</head>
+<body id="top">
+  <a class="skip-link" href="#lab">Skip to the compiler lab</a>
+
+  <noscript>
+    <div class="noscript">The WGSL Compiler Lab needs JavaScript and WebAssembly: the editor, the wasm loader and the stage renderers are all local scripts. Nothing is sent anywhere — open this page over HTTP with <code>rattle_core.wasm</code> beside it.</div>
+  </noscript>
+
+  <!-- Shared inline SVG symbols. Everything on this page is local: no CDN,
+       no external fonts, no images, no trackers. -->
+  <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="rg-grad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#6ef2b6"></stop>
+        <stop offset="1" stop-color="#52c8ff"></stop>
+      </linearGradient>
+      <symbol id="rg-mark" viewBox="0 0 48 48">
+        <rect x="2" y="2" width="44" height="44" rx="13" fill="#08111f" stroke="url(#rg-grad)" stroke-width="1.6"></rect>
+        <path d="M9 15H4M9 24H4M9 33H4M39 15h5M39 24h5M39 33h5" fill="none" stroke="url(#rg-grad)" stroke-width="2" stroke-linecap="round" opacity=".55"></path>
+        <path d="M17 34V14h9.5a7 7 0 0 1 0 14H17m10 0 7 6" fill="none" stroke="url(#rg-grad)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"></path>
+      </symbol>
+      <symbol id="rg-arrow" viewBox="0 0 16 16">
+        <path d="M2.5 8h10M8.5 3.5 13 8l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+      </symbol>
+    </defs>
+  </svg>
+
+  <header class="site-header">
+    <div class="wrap nav">
+      <a class="brand" href="index.html" aria-label="RattleGPU — overview">
+        <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true"><use href="#rg-mark"></use></svg>
+        <span class="brand-name">Rattle<span>GPU</span></span>
+        <span class="brand-tag">WGSL Lab</span>
+      </a>
+      <nav class="nav-links" aria-label="Page sections">
+        <a href="#lab">The lab</a>
+        <a href="#pipeline">Pipeline</a>
+        <a href="#truth">What&rsquo;s real</a>
+        <a href="wgsl-lab.md">Guide</a>
+      </nav>
+      <div class="nav-right">
+        <span class="wasm-pill is-loading" id="wasm-pill" role="status" aria-live="polite">
+          <span class="wasm-dot" aria-hidden="true"></span>
+          <span id="wasm-pill-text">Booting WASM…</span>
+        </span>
+        <a class="nav-cta" href="https://github.com/WmjXiaoJun/rattlegpu" target="_blank" rel="noopener">
+          GitHub <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- ================================================================
+         HERO
+         ================================================================ -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-grid-bg" aria-hidden="true"></div>
+      <div class="hero-glow hero-glow-a" aria-hidden="true"></div>
+      <div class="hero-glow hero-glow-b" aria-hidden="true"></div>
+
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot"></span> <span id="version-eyebrow">RattleGPU v0.7.1</span> · WGSL front end · Rust → WebAssembly</p>
+          <h1 class="hero-title" id="hero-title">WGSL <span class="grad">Compiler</span> <em>Lab</em></h1>
+          <p class="hero-tagline">Type WGSL. Watch the <em>real</em> Rust compiler run.</p>
+          <p class="hero-lede">No JavaScript mirror, no server round-trip. This page loads <code>rattle_core.wasm</code> — the actual <code>wgpu-rattle</code> crate compiled to <code>wasm32-unknown-unknown</code> — and shows every stage of its pipeline: tokens, AST, semantics, Naga-style IR, validation, canonical WGSL emission and the round-trip verdict.</p>
+          <p class="hero-zh" lang="zh-CN">在浏览器里运行真实的 Rust WGSL 编译管线：词法、AST、语义、Naga 风格 IR、校验、规范化输出与往返稳定性，逐阶段可见。</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#lab">
+              Open the lab
+              <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><use href="#rg-arrow"></use></svg>
+            </a>
+            <a class="btn" href="wgsl-lab.md">Read the guide</a>
+          </div>
+          <p class="hero-proof-line">
+            <span class="tick" aria-hidden="true">✓</span>
+            <span><strong>Same functions as the test suite</strong> <span class="sep">·</span> <code>compile_wgsl</code> <span class="sep">·</span> <code>roundtrip_wgsl</code> <span class="sep">·</span> raw wasm exports, zero wasm-bindgen</span>
+          </p>
+        </div>
+
+        <div class="hero-visual">
+          <div class="console" role="img" aria-label="The real build: scripts/build-wasm.sh compiles the wgpu-rattle crate to rattle_core.wasm and exports alloc, compile, dealloc, result_len and free_result. A seven-stage pipeline — lex, parse, check, lower, validate, emit, verify — runs inside that module.">
+            <div class="console-bar">
+              <span class="console-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="console-title">wgsl-lab — wasm32-unknown-unknown</span>
+              <span class="console-tag">real build</span>
+            </div>
+            <div class="console-body">
+              <p class="c-line"><span class="c-prompt">$</span> scripts/build-wasm.sh</p>
+              <p class="c-line c-dim">  cargo build --release --lib --target wasm32-unknown-unknown</p>
+              <p class="c-line c-ok">  ✓ docs/rattle_core.wasm <span class="c-dim">· <span id="hero-bytes">measuring…</span></span></p>
+              <p class="c-line c-dim">  sha256 <span id="hero-sha">measuring…</span></p>
+              <div class="c-rule" aria-hidden="true"></div>
+              <div class="c-stages" aria-hidden="true">
+                <span class="c-stage">lex</span><span class="c-arr">→</span>
+                <span class="c-stage">parse</span><span class="c-arr">→</span>
+                <span class="c-stage">check</span><span class="c-arr">→</span>
+                <span class="c-stage">lower</span><span class="c-arr">→</span>
+                <span class="c-stage">validate</span><span class="c-arr">→</span>
+                <span class="c-stage">emit</span><span class="c-arr">→</span>
+                <span class="c-stage c-stage-verify">verify</span>
+              </div>
+              <div class="c-calls">
+                <p class="c-line"><span class="c-call">compile_wgsl</span><span class="c-dim">(source) → Result&lt;Compilation, PipelineError&gt;</span></p>
+                <p class="c-line"><span class="c-call">roundtrip_wgsl</span><span class="c-dim">(source) → Result&lt;Roundtrip, PipelineError&gt;</span></p>
+              </div>
+              <p class="c-line c-foot">One html · one css · one js · one wasm. Nothing is fetched from anywhere else.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         01 · THE LAB
+         ================================================================ -->
+    <section class="lab wrap" id="lab" aria-labelledby="lab-title">
+      <div class="lab-frame">
+        <div class="lab-frame-head">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-index">01</span> The lab · live in your browser</p>
+            <h2 class="lab-title" id="lab-title">Compile WGSL <em>for real.</em></h2>
+          </div>
+          <p class="lab-frame-note">Edit the source, then press <kbd>⌘</kbd><kbd>↵</kbd> or <b>Run pipeline</b>. Every artifact below is returned by <code>rattle_core.wasm</code> — nothing is mirrored in JavaScript.</p>
+        </div>
+
+        <div class="lab-grid">
+          <!-- ------------------------------------------------ editor -->
+          <section class="pane editor-pane" aria-label="Shader editor">
+            <div class="pane-head">
+              <div>
+                <p class="pane-kicker">Source · WGSL</p>
+                <h3 class="pane-title">Shader editor</h3>
+              </div>
+              <span class="pane-tag" id="preset-tag">preset · particles</span>
+            </div>
+
+            <div class="preset-bar" id="preset-bar" role="group" aria-label="WGSL presets"></div>
+            <p class="preset-note" id="preset-note">Loading presets…</p>
+
+            <div class="editor-shell" id="editor-shell">
+              <div class="gutter" id="gutter" aria-hidden="true"></div>
+              <div class="code-area">
+                <pre class="editor-highlight" id="editor-highlight" aria-hidden="true"></pre>
+                <textarea id="editor" name="wgsl" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="WGSL source code" placeholder="Paste WGSL here…"></textarea>
+              </div>
+            </div>
+
+            <div class="editor-foot">
+              <div class="editor-stats">
+                <span id="editor-stat">— lines · —</span>
+                <span class="modified-tag" id="modified-tag">preset</span>
+              </div>
+              <div class="editor-actions">
+                <label class="toggle" for="auto-run">
+                  <input type="checkbox" id="auto-run" checked>
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span>Auto-run</span>
+                </label>
+                <button class="btn btn-ghost btn-sm" id="reset-btn" type="button" title="Restore the selected preset">Reset</button>
+                <button class="btn btn-primary btn-sm run-btn" id="run-btn" type="button">
+                  <span id="run-label">Run pipeline</span>
+                  <kbd>⌘↵</kbd>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ------------------------------------------------ results -->
+          <section class="pane result-pane" aria-label="Compiler output">
+            <div class="pane-head result-pane-head">
+              <div>
+                <p class="pane-kicker">Result · staged</p>
+                <h3 class="pane-title" id="verdict-heading">Ready</h3>
+              </div>
+              <div class="verdict-badges">
+                <span class="badge badge-rt" id="rt-badge">round-trip —</span>
+                <span class="badge" id="time-badge">— ms</span>
+              </div>
+            </div>
+
+            <div class="verdict" id="verdict-card" aria-live="polite">
+              <div class="verdict-icon" aria-hidden="true">…</div>
+              <div class="verdict-main">
+                <p class="verdict-kicker">Loading</p>
+                <p class="verdict-msg">Booting the real compiler from <code>rattle_core.wasm</code>…</p>
+              </div>
+            </div>
+
+            <ol class="stage-rail" id="stage-rail" aria-label="Pipeline stages"></ol>
+
+            <div class="stage-panel">
+              <div class="stage-head">
+                <div class="stage-head-main">
+                  <p class="stage-kicker" id="stage-kicker">Stage 06 · Emit</p>
+                  <h4 class="stage-title" id="stage-title">Emitted WGSL</h4>
+                  <p class="stage-blurb" id="stage-blurb">The canonical WGSL emitted from the validated IR — real output from <code>wgsl_emit::emit_validated</code>.</p>
+                </div>
+                <div class="stage-head-side">
+                  <code class="stage-method" id="stage-method">wgsl_emit::emit_validated</code>
+                  <span class="stage-summary" id="stage-summary">—</span>
+                </div>
+              </div>
+              <div class="stage-body" id="stage-body">
+                <div class="empty-state">Booting the wasm module…</div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <details class="raw-drawer" id="raw-drawer">
+          <summary>
+            <span class="raw-title">Raw WASM report</span>
+            <span class="raw-sub">the exact JSON returned by <code>compile()</code> — every field the page renders comes from here</span>
+            <span class="raw-size" id="raw-size">—</span>
+          </summary>
+          <div class="raw-tools">
+            <button class="btn btn-xs" id="raw-copy-btn" type="button">Copy JSON</button>
+          </div>
+          <pre class="raw-json" id="raw-json" tabindex="0">—</pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         02 · PIPELINE
+         ================================================================ -->
+    <section class="section wrap" id="pipeline" aria-labelledby="pipeline-title">
+      <header class="section-head">
+        <p class="eyebrow"><span class="eyebrow-index">02</span> Under the hood · the real Rust pipeline</p>
+        <h2 class="section-title" id="pipeline-title">Seven stages. <em>One real compiler.</em></h2>
+        <p class="section-lede">Each card is a function in the <code>wgpu-rattle</code> crate. Click one to jump to that stage&rsquo;s live output above — the same call is already running inside the wasm module.</p>
+      </header>
+
+      <ol class="pipeline-grid">
+        <li>
+          <button class="pipe-card" type="button" data-goto-stage="tokens">
+            <span class="pipe-top"><span class="pipe-index">01</span><span class="pipe-tag">LEX</span><span class="pipe-live" data-pipe-live="tokens">—</span></span>
+            <span class="pipe-title">Tokens</span>
+            <code class="pipe-method">wgsl_lexer::lex</code>
+            <span class="pipe-copy">Identifiers, keywords, numeric literals with suffixes, punctuation and template-list brackets — each carrying a byte span that maps to line:column.</span>
+            <span class="pipe-go">Open the token stream <span aria-hidden="true">→</span></span>
+          </button>
+        </li>
+        <li>
+          <button class="pipe-card" type="button" data-goto-stage="ast">
+            <span class="pipe-top"><span class="pipe-index">02</span><span class="pipe-tag">PARSE</span><span class="pipe-live" data-pipe-live="ast">—</span></span>
+            <span class="pipe-title">AST</span>
+            <code class="pipe-method">wgsl_parser::parse_module</code>
+            <span class="pipe-copy">A full syntax tree: module items, attributes, types, statements and expressions, every node span-tagged for diagnostics and reuse.</span>
+            <span class="pipe-go">Open the syntax tree <span aria-hidden="true">→</span></span>
+          </button>
+        </li>
+        <li>
+          <button class="pipe-card" type="button" data-goto-stage="semantics">
+            <span class="pipe-top"><span class="pipe-index">03</span><span class="pipe-tag">CHECK</span><span class="pipe-live" data-pipe-live="semantics">—</span></span>
+            <span class="pipe-title">Semantics</span>
+            <code class="pipe-method">SemanticProgram::check</code>
+            <span class="pipe-copy">Name resolution, the type system, structure layout and constant folding — a resolved <code>SemanticProgram</code>, or every semantic error with its span.</span>
+            <span class="pipe-go">Open the resolved program <span aria-hidden="true">→</span></span>
+          </button>
+        </li>
+        <li>
+          <button class="pipe-card" type="button" data-goto-stage="ir">
+            <span class="pipe-top"><span class="pipe-index">04</span><span class="pipe-tag">LOWER</span><span class="pipe-live" data-pipe-live="ir">—</span></span>
+            <span class="pipe-title">IR</span>
+            <code class="pipe-method">wgsl_lower::lower_module</code>
+            <span class="pipe-copy">Lowers the checked AST to a Naga-style IR: typed arenas, handle-indexed expressions, explicit pointers and SSA-style temporaries.</span>
+            <span class="pipe-go">Open the IR module <span aria-hidden="true">→</span></span>
+          </button>
+        </li>
+        <li>
+          <button class="pipe-card" type="button" data-goto-stage="validation">
+            <span class="pipe-top"><span class="pipe-index">05</span><span class="pipe-tag">VALIDATE</span><span class="pipe-live" data-pipe-live="validation">—</span></span>
+            <span class="pipe-title">Validate</span>
+            <code class="pipe-method">naga_validate::validate_module</code>
+            <span class="pipe-copy">IR validation: capabilities, layouts, bindings, entry-point IO, stage masks and transitive global use — returning a <code>ModuleInfo</code>.</span>
+            <span class="pipe-go">Open the validation result <span aria-hidden="true">→</span></span>
+          </button>
+        </li>
+        <li>
+          <button class="pipe-card" type="button" data-goto-stage="emit">
+            <span class="pipe-top"><span class="pipe-index">06</span><span class="pipe-tag">EMIT</span><span class="pipe-live" data-pipe-live="emit">—</span></span>
+            <span class="pipe-title">Emit</span>
+            <code class="pipe-method">wgsl_emit::emit_validated</code>
+            <span class="pipe-copy">Emits canonical WGSL from the validated IR: structured control flow, explicit temporaries and canonical hex float literals.</span>
+            <span class="pipe-go">Open the emitted WGSL <span aria-hidden="true">→</span></span>
+          </button>
+        </li>
+        <li>
+          <button class="pipe-card" type="button" data-goto-stage="roundtrip">
+            <span class="pipe-top"><span class="pipe-index">07</span><span class="pipe-tag">VERIFY</span><span class="pipe-live" data-pipe-live="roundtrip">—</span></span>
+            <span class="pipe-title">Round-trip</span>
+            <code class="pipe-method">wgsl_pipeline::roundtrip_wgsl</code>
+            <span class="pipe-copy">Compiles the emitted WGSL again and compares the two emissions byte-for-byte: <code>Roundtrip::wgsl_stable()</code>.</span>
+            <span class="pipe-go">Open the stability verdict <span aria-hidden="true">→</span></span>
+          </button>
+        </li>
+      </ol>
+    </section>
+
+    <!-- ================================================================
+         03 · WHAT IS REAL
+         ================================================================ -->
+    <section class="section wrap" id="truth" aria-labelledby="truth-title">
+      <header class="section-head">
+        <p class="eyebrow"><span class="eyebrow-index">03</span> The fine print · what is real</p>
+        <h2 class="section-title" id="truth-title">No smoke, no mirror. <em>Here&rsquo;s the boundary.</em></h2>
+      </header>
+
+      <div class="truth-grid">
+        <article class="truth-card truth-yes">
+          <div class="truth-head"><span class="truth-mark" aria-hidden="true">✓</span><h3>What is real</h3></div>
+          <ul>
+            <li>The whole WGSL front end and Naga-style back end is <code>wgpu-rattle</code>&rsquo;s own Rust code — lexed, parsed, checked, lowered, validated and emitted by <code>compile_wgsl</code> / <code>roundtrip_wgsl</code>.</li>
+            <li><code>tools/rattle-wasm</code> is a thin <code>cdylib</code>: it serializes those real artifacts and <code>PipelineError</code> diagnostics to JSON by hand. No compiler logic lives in JavaScript.</li>
+            <li>Error stage, message, kind and line/column are the real ones: the byte <code>Span</code> from the failing stage is mapped by <code>wgsl_lexer::Span::start_position</code>.</li>
+            <li>The round-trip badge is <code>Roundtrip::wgsl_stable()</code> — pass 1 emits WGSL, pass 2 recompiles that emission and compares bytes.</li>
+            <li>Shaders are only compiled, never executed: there is no GPU call anywhere on this page.</li>
+          </ul>
+        </article>
+
+        <article class="truth-card truth-no">
+          <div class="truth-head"><span class="truth-mark" aria-hidden="true">–</span><h3>What it is not</h3></div>
+          <ul>
+            <li><strong>Not a GPU runtime.</strong> No WebGPU, no shader execution, no rendered pixels — this is the compiler, not the machine.</li>
+            <li><strong>Not a complete WGSL implementation.</strong> The crate is a deliberate subset tracked in <code>docs/porting-roadmap.md</code>; some valid WGSL can be rejected.</li>
+            <li><strong>Not upstream naga.</strong> The IR is a Naga-31-shaped data model implemented in this crate, and validation follows this crate&rsquo;s rules.</li>
+            <li><strong>Not a JS fallback.</strong> If the wasm fails to load, the lab says so and shows nothing rather than faking output.</li>
+            <li><strong>Not the Rattle proof.</strong> This wasm is ordinary Rust compiled by rustc; the Rattle <code>--proved</code> verdict covers the shared crate source separately.</li>
+          </ul>
+        </article>
+      </div>
+
+      <div class="build-card">
+        <div class="build-copy">
+          <p class="eyebrow small"><span class="eyebrow-dot"></span> Reproduce it locally</p>
+          <h3>One script builds this wasm.</h3>
+          <p>No wasm-bindgen, no external crates at runtime: <code>tools/rattle-wasm</code> depends only on the crate in this repo. The build emits a stripped <code>opt-level=z</code> + LTO <code>cdylib</code> and copies it next to this page as <code>docs/rattle_core.wasm</code>.</p>
+          <div class="code-block">
+            <span class="code-label">terminal</span>
+<pre><code><span class="c-prompt">$</span> scripts/build-wasm.sh
+<span class="c-prompt">$</span> python3 -m http.server -d docs 8000
+<span class="c-comment"># → http://localhost:8000/wgsl-lab.html</span></code></pre>
+          </div>
+        </div>
+        <dl class="build-facts">
+          <div><dt>wasm file</dt><dd><code>docs/rattle_core.wasm</code></dd></div>
+          <div><dt>size</dt><dd id="fact-bytes">—</dd></div>
+          <div><dt>sha256</dt><dd class="hash" id="fact-sha">—</dd></div>
+          <div><dt>crate version</dt><dd id="fact-version">—</dd></div>
+          <div><dt>exports</dt><dd id="fact-exports">—</dd></div>
+          <div><dt>wasm boot</dt><dd id="fact-boot">—</dd></div>
+        </dl>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div class="footer-brand">
+        <a class="brand" href="index.html" aria-label="RattleGPU — overview">
+          <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true"><use href="#rg-mark"></use></svg>
+          <span class="brand-name">Rattle<span>GPU</span></span>
+        </a>
+        <p>A Rattle rewrite of wgpu&rsquo;s host-independent validation core.</p>
+        <p class="footer-small">An independent, unofficial project. Not affiliated with, or endorsed by, the wgpu or Rattle projects.</p>
+      </div>
+      <div class="footer-col">
+        <h4>This lab</h4>
+        <a href="#lab">Open the lab</a>
+        <a href="#pipeline">The pipeline</a>
+        <a href="wgsl-lab.md">Guide &amp; ABI</a>
+        <a href="index.html">RattleGPU overview</a>
+      </div>
+      <div class="footer-col">
+        <h4>Evidence</h4>
+        <a href="index.html#lab">Validation Lab</a>
+        <a href="index.html#proof">Proof &amp; test mix</a>
+        <a href="wgsl-lab.md">WASM build &amp; exports</a>
+        <a href="https://github.com/WmjXiaoJun/rattlegpu" target="_blank" rel="noopener">GitHub repository <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="footer-col footer-col-wide">
+        <h4>Self-contained by design</h4>
+        <p>One HTML file, one CSS file, one JS file and one wasm module. No CDN, no external fonts, no analytics. <code>scripts/build-wasm.sh</code> rebuilds <code>docs/rattle_core.wasm</code> from the crate source.</p>
+      </div>
+    </div>
+    <div class="wrap footer-bottom">
+      <p>WGSL Compiler Lab · <span id="footer-version">RattleGPU v0.7.1</span> · real Rust, compiled to wasm32-unknown-unknown.</p>
+      <p><a href="#top">Back to top <span aria-hidden="true">↑</span></a></p>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="wgsl-lab.js" defer></script>
+</body>
+</html>

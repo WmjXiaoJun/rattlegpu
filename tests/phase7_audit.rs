@@ -867,25 +867,33 @@ fn gallery_static_wiring_probe() {
 
 #[test]
 fn version_discipline_probe() {
+    // Version-agnostic since v0.7.1: the current release is whatever VERSION
+    // says (single source of truth), and Cargo.toml, Cargo.lock and the docs
+    // must agree with it. Batch-specific checks live in tests/phase8_audit.rs
+    // and tests/phase9_audit.rs.
     let version = repo_file("VERSION");
-    // Phase-7 probe, re-pointed for the v0.7.0 release (the current release is
-    // the single source of truth; the batch-specific 0.7.0 checks live in
-    // tests/phase8_audit.rs).
-    assert_eq!(version.trim(), "0.7.0", "VERSION must be the single source of truth");
+    let current = version.trim().to_string();
+    assert!(
+        current.starts_with("0.") && current.split('.').count() == 3,
+        "VERSION must hold a 0.x.y release: {current:?}"
+    );
     assert_eq!(version.trim().lines().count(), 1);
 
     let cargo = repo_file("Cargo.toml");
-    assert!(cargo.contains("version = \"0.7.0\""), "Cargo.toml does not say 0.7.0");
+    assert!(
+        cargo.contains(&format!("version = \"{current}\"")),
+        "Cargo.toml does not say {current}"
+    );
     let lock = repo_file("Cargo.lock");
-    let needle = "name = \"wgpu-rattle\"\nversion = \"0.7.0\"";
-    assert!(lock.contains(needle), "Cargo.lock root wgpu-rattle entry is not 0.7.0");
+    let needle = format!("name = \"wgpu-rattle\"\nversion = \"{current}\"");
+    assert!(lock.contains(&needle), "Cargo.lock root wgpu-rattle entry is not {current}");
 
     let versioning = repo_file("docs/versioning.md");
     contains_all("docs/versioning.md", &versioning, &[
         "VERSION", "single source of truth",
         "Never reuse or delete a published `0.x` tag", "MINOR", "PATCH",
     ]);
-    // The policy keeps the historical release series.
+    // The policy keeps the historical release series (v0.6.0/v0.6.1).
     assert!(versioning.contains("v0.6.0") || versioning.contains("v0.6.1"));
 }
 

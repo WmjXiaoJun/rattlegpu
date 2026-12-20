@@ -1,22 +1,29 @@
-# RattleGPU demo — CLI report, Render Lab and offline Validation Lab
+# RattleGPU demo — CLI report, Render Lab, Validation Labs and WGSL Compiler Lab
 
-RattleGPU has two small front ends:
+RattleGPU has three small front ends:
 
 - **`examples/demo.rs`** — a 16-scenario terminal report that calls the real
   `wgpu_rattle` validators and exits non-zero on any mismatch. This is the
   authoritative demo.
-- **`docs/index.html` + `docs/demo.css` + `docs/demo.js` + `docs/scene.js` +
-  `docs/scenes.js`** — a self-contained, offline showcase with a live
-  **Render Lab** gallery (four selectable scenes — crystal, wave grid, particle
-  vortex, fractal plasma — drawn by the browser's GPU through WebGPU or WebGL2,
-  with a Canvas 2D fallback) and a live Validation Lab (texture descriptor,
-  copy layout, limits). The Validation Lab is a deliberately small JavaScript
-  **mirror** of the Rust rules, not the implementation under proof; the Render
-  Lab is a real browser render and a showcase, not part of the proof.
+- **`docs/index.html` + `docs/demo.css` + `docs/demo.js` + `docs/labs.js` +
+  `docs/scene.js` + `docs/scenes.js`** — a self-contained, offline showcase with
+  a live **Render Lab** gallery (four selectable scenes — crystal, wave grid,
+  particle vortex, fractal plasma — drawn by the browser's GPU through WebGPU or
+  WebGL2, with a Canvas 2D fallback) and a live six-tab Validation Lab (texture
+  descriptor, copy layout, limits, texture view, vertex layout, render
+  pipeline). The Validation Lab is a deliberately small JavaScript **mirror** of
+  the Rust rules, not the implementation under proof; the Render Lab is a real
+  browser render and a showcase, not part of the proof.
+- **`docs/wgsl-lab.html`** — the standalone **WGSL Compiler Lab**: the actual
+  Rust WGSL pipeline compiled to WebAssembly (`docs/rattle_core.wasm`), showing
+  seven real stages (tokens → AST → semantics → IR → validate → emit →
+  round-trip), eight presets and edited WGSL, with no JavaScript compiler
+  mirror. See [`docs/wgsl-lab.md`](./wgsl-lab.md).
 
 Everything here works without Rattle installed and without any network
-resource. The only files the site loads are the five local assets next to
-`index.html` (plus a data-URI favicon).
+resource. The only files the showcase page loads are the five local assets next
+to `index.html` (plus a data-URI favicon); the standalone Compiler Lab loads
+its own `wgsl-lab.css`, `wgsl-lab.js` and `rattle_core.wasm`.
 
 | Path | Role |
 |---|---|
@@ -25,23 +32,33 @@ resource. The only files the site loads are the five local assets next to
 | [`docs/scene.js`](./scene.js) | Render Lab controller: crystal scene geometry/shaders, scene tabs, camera, quality, pause, badges and the WebGPU → WebGL2 → Canvas 2D fallback ladder |
 | [`docs/scenes.js`](./scenes.js) | Render Lab gallery scenes 02–04: wave grid, particle vortex, fractal plasma — WGSL + GLSL ES 3.00 + Canvas 2D renderers, registered on `window.RattleSceneDefs` |
 | [`docs/demo.css`](./demo.css) | All page styles, including the Render Lab stage/controls; dark technical theme, responsive, reduced-motion aware |
-| [`docs/demo.js`](./demo.js) | Validation Lab model + UI wiring; also exports the pure model for Node |
+| [`docs/demo.js`](./demo.js) | Validation Lab core + models/UI for texture descriptor, copy layout and limits (shared tabs, state, presets and permalink); exports the pure model for Node |
+| [`docs/labs.js`](./labs.js) | Three newer Validation Lab models + UI wiring: texture view, vertex layout and render pipeline; registers its tabs with `demo.js`; exports the pure model as `window.RattleLabs` / a Node module |
+| [`docs/wgsl-lab.html`](./wgsl-lab.html) | Standalone WGSL Compiler Lab: real wasm compiler, 7 stage artifacts, 8 presets, error stages/spans, round-trip stability |
+| [`docs/wgsl-lab.md`](./wgsl-lab.md) | Guide to the Compiler Lab: wasm ABI, stage artifacts, presets, build script, browser checks and screenshots |
+| [`docs/rattle_core.wasm`](./rattle_core.wasm) | Real wasm build of `tools/rattle-wasm` / `wgpu-rattle` 0.7.1 — 883,796 B, SHA-256 `97de34da…` |
+| [`tools/rattle-wasm/`](../tools/rattle-wasm/) | cdylib bridge, report serializers, native CLI, 10 Cargo tests, 195-check browser test, evidence screenshots |
+| [`scripts/build-wasm.sh`](../scripts/build-wasm.sh) | Reproducible wasm build → `docs/rattle_core.wasm`; verifies header/exports and prints size + SHA-256 |
 | [`docs/demo.md`](./demo.md) | This guide |
 | [`docs/screenshot.png`](./screenshot.png) | 1440×2600 page capture: hero + live Render Lab gallery (WebGPU, Wave grid tab selected, 60 fps) |
-| [`docs/versioning.md`](./versioning.md) | Pre-1.0 release policy, `VERSION` as source of truth, release checklist; `VERSION` is `0.7.0` |
+| [`docs/versioning.md`](./versioning.md) | Pre-1.0 release policy, `VERSION` as source of truth, release checklist; `VERSION` is `0.7.1` |
 
 Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages enabled from `main` / `docs`; HTTP 200).
 
-> **Current v0.7.0 — WGSL `switch` release (phase-8 switch batch) evidence (2026-12-20):**
-> 1927 Cargo tests passing (1917 unit/integration + 10 passing doc-tests; 0
-> failed; 4 ignored doc-tests; 43 test targets); `src/` is 35 modules and the
-> proof crate is 36 files; a full Rattle `--proved` run exited 0 in 1218 s on
-> the 12 GiB VM with a 2,362,336 B proved ELF (SHA-256 `319ff44d…`, BuildID
-> `f2b15ae6d652d60c`). The smoke ELF is 4,585,800 B (`10e7e71a…`, BuildID
-> `9d46ed9d…`), from a 145 s stage-1 full rebuild (138 s wgpu_rattle + 5 s
-> smoke). See [`docs/phase8-review.md`](./phase8-review.md),
-> [`docs/versioning.md`](./versioning.md) and
-> [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
+> **Current v0.7.1 — front-end release (phase-9 real-wasm compiler + labs) evidence (2026-12-20):**
+> 1935 Cargo tests passing (1925 unit/integration + 10 passing doc-tests; 0
+> failed; 4 ignored doc-tests; 44 test targets); `src/` is 35 modules and the
+> proof crate is 36 files. The v0.7.0 Rattle proof is **carried forward
+> unchanged** — `src/` is still `7ed15807…`, so no build/proof rerun was done:
+> 1218 s, 2,362,336 B proved ELF (SHA-256 `319ff44d…`, BuildID
+> `f2b15ae6d652d60c`), 145 s stage-1 rebuild (138 s wgpu_rattle + 5 s smoke),
+> smoke ELF 4,585,800 B (`10e7e71a…`). New in v0.7.1: the standalone **WGSL
+> Compiler Lab** (`docs/wgsl-lab.html`; real wasm `docs/rattle_core.wasm`
+> 883,796 B, SHA-256 `97de34da…`), three new Validation Labs (45 presets) and
+> the wasm bridge (`tools/rattle-wasm`, `scripts/build-wasm.sh`, 10 wasm
+> tests). See [`docs/phase9-review.md`](./phase9-review.md),
+> [`docs/wgsl-lab.md`](./wgsl-lab.md), [`docs/versioning.md`](./versioning.md)
+> and [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
 
 ---
 
@@ -252,6 +269,27 @@ predictable over `http://localhost`. The `--json` CLI output is not embedded
 in the page: the lab computes live, and the site is never rebuilt from the
 Rust run.
 
+### The standalone WGSL Compiler Lab
+
+`docs/wgsl-lab.html` is a separate static page in the same `docs/` folder. It
+does not mirror the compiler in JavaScript: it loads `docs/rattle_core.wasm` —
+the actual `wgpu-rattle` crate built for `wasm32-unknown-unknown` — and shows
+the real 7-stage report (tokens → AST → semantics → IR → validate → emit →
+round-trip) for 8 presets and edited WGSL. Serve the folder over HTTP and open
+<http://localhost:8000/wgsl-lab.html> (`file://` cannot fetch the wasm).
+
+The module is 883,796 B, SHA-256 `97de34da83db5c169c22e13e8d74795b1319751a2982b247ae851a73fee3203b`;
+rebuild it with `scripts/build-wasm.sh`, which builds `tools/rattle-wasm`. That
+crate has 10 Cargo tests (`cargo test --manifest-path tools/rattle-wasm/Cargo.toml`)
+and a 195-check headless browser test (`tools/rattle-wasm/tests/browser_check.py`).
+The [WGSL Lab guide](./wgsl-lab.md) documents the ABI, presets, stage views
+and evidence; screenshots live in
+[`tools/rattle-wasm/screenshots/`](../tools/rattle-wasm/screenshots/) (for
+example [`desktop-full.png`](../tools/rattle-wasm/screenshots/desktop-full.png)).
+The wasm compiler and the three new Validation Labs are **front-end demos**:
+they are not part of the proof crate and the core `src/` is unchanged from
+v0.7.0.
+
 Requirements for the page: a modern evergreen browser. It uses CSS custom
 properties, grid/flex, `clamp()`, `backdrop-filter` (progressively enhanced; the
 page works without it), SVG `<use>`, and no external fonts or images. JavaScript
@@ -454,8 +492,18 @@ edits are outside this demo guide's maintenance scope.
 
 ## 5. What the Live Validation Lab covers
 
-The lab is three tabs inside one panel. Everything is offline and updates as
-you type/select; no state leaves the page.
+The lab is six tabs inside one panel: 01 texture descriptor, 02 copy layout,
+03 limits check (models in `docs/demo.js`), and 04 texture view, 05 vertex
+layout, 06 render pipeline (models in `docs/labs.js`). Everything is offline
+and updates as you type/select; no state leaves the page. The tab grid is 3×2
+on desktop and 2×3 under 600 px; tab keyboard handling (arrows/Home/End) covers
+all six.
+
+The four new-style tabs all share the same advertised context: `Limits::defaults()`,
+all downlevel flags, features BC + NV12, and the WebGPU-guaranteed per-format
+feature table (`docs/upstream-semantics.md` §4.6). The texture view tab can
+additionally toggle three features, and the render pipeline tab exposes the
+seven capability gates; everything else is fixed.
 
 ### 4.1 Texture descriptor (13 ordered checks)
 
@@ -595,13 +643,281 @@ from the same rule as the Rust code (`i32::MAX` for maximums, 32 for the two
 alignment minimums). The lab does not model `or_better_values_from`,
 `or_worse_values_from`, `using_*`, or the other limits operations.
 
+### 4.4 Texture view (15 ordered checks)
+
+Counterpart: `src/view.rs::validate_texture_view`, `resolve_texture_view_defaults`
+and `resolve_texture_view_usage`. The JS functions are `validateTextureView`,
+`viewInputFromState` and `runViewPreset` in `docs/labs.js`; the hash state key
+is `view`. The source texture descriptor is **assumed to exist** — this tab
+mirrors view creation, not texture creation.
+
+Controls:
+
+- source texture: format (12 values: the texture tab's 10 plus `Stencil8` and
+  `R8Unorm`, which appear as aspect-specific/plane view formats), dimension
+  D1/D2/D3, width, height, layers/depth, mip levels, sample count (1/2/4/8),
+  and a usage preset (`RA | TB | COPY_DST`, `TB | COPY_DST`,
+  `RA | TB | STORAGE_BINDING`, `RA | TRANSIENT_ATTACHMENT`; RA =
+  `RENDER_ATTACHMENT`, TB = `TEXTURE_BINDING`);
+- view descriptor: format (`None` = `aspect_specific_format` then the texture
+  format), dimension (`None` = the texture's default view dimension), aspect
+  (`All`, `DepthOnly`, `StencilOnly`, `Plane0`, `Plane1`, `Plane2`), base mip,
+  mip count (blank = rest), base layer, layer count (blank = rest), view usage
+  (`None` = the texture's full usage, or an explicit subset), swizzle
+  (`identity`, `bgra`, `alpha-to-red`), and one optional
+  `texture.view_formats` entry;
+- feature toggles: `TEXTURE_COMPONENT_SWIZZLE`, `MULTISAMPLE_ARRAY`,
+  `MULTIVIEW` (BC + NV12 are always on).
+
+Checks, in order (first failure wins):
+
+1. non-identity swizzle requires `TEXTURE_COMPONENT_SWIZZLE` →
+   `MissingFeatures`
+2. resolve defaults: format (`aspect_specific_format`, else texture format),
+   dimension (`default_view_dimension`), mip count (`texture.mip_level_count
+   - base_mip_level`), array layer count (1 for D1/D2/D3, 6 for Cube, rest for
+   D2Array/CubeArray)
+3. resolve usage: empty → texture usage; explicit usage must be a subset →
+   `InvalidTextureViewUsage`; on a transient texture it must equal the texture
+   usage exactly → `InvalidTransientTextureViewUsage`
+4. resolved format required features → `MissingFeatures`
+5. resolved format allowed usages: `RENDER_ATTACHMENT` →
+   `TextureViewFormatNotRenderable`, `STORAGE_BINDING` →
+   `TextureViewFormatNotStorage`
+6. aspect valid for the source format → `InvalidAspect`
+7. `TextureAspect::All` on a multi-planar resolved format →
+   `MultiplanarFullTexture`
+8. `All`: a changed format must be in `texture.view_formats` →
+   `FormatReinterpretation`; sub-aspect: the format must equal
+   `aspect_specific_format` → `WrongAspectReinterpretation`
+9. multisampled textures may only be viewed as D2, or D2Array with
+   `MULTISAMPLE_ARRAY` → `InvalidMultisampledTextureViewDimension`
+10. view/texture dimension compatibility → `InvalidTextureViewDimension`
+11. layer counts per dimension: 1 for D1/D2/D3 → `InvalidArrayLayerCount`;
+    6 for Cube → `InvalidCubemapTextureDepth`; a multiple of 6 for CubeArray →
+    `InvalidCubemapArrayTextureDepth`; D2Array is unconstrained
+12. Cube/CubeArray require square base-texture width and height →
+    `InvalidCubeTextureViewSize`
+13. mip level count: zero → `ZeroMipLevelCount`; range end beyond the
+    texture's mip count → `TooManyMipLevels`
+14. array layer count: zero → `ZeroArrayLayerCount`; range end beyond the
+    texture's layer count → `TooManyArrayLayers`
+15. render extent result (never an error): the not-renderable reasons are
+    checked in upstream order — `Usage`, `Dimension`, `MipLevelCount`,
+    `ArrayLayerCount`, `Aspects`, `Swizzle` — and shown in the result card.
+    A view can be **accepted** while the render extent is `Err(reason)`.
+
+The result card shows the resolved `TextureViewInfo` fields: resolved format,
+dimension, `hal_format` (the combined depth-stencil format for a component
+view), resolved usage, aspects, mip/layer ranges and ends, sample count, render
+extent (or the not-renderable reason), and the swizzle. The trace follows the
+15 steps above.
+
+Presets and expected results:
+
+| Preset | What changes | Verdict |
+|---|---|---|
+| valid RGBA8 view | Rgba8Unorm D2 64x64, 1 mip, default range | accept; render extent 64x64x1 |
+| sRGB reinterpret (listed) | view format `Rgba8UnormSrgb`, listed in `view_formats` | accept; resolved Rgba8UnormSrgb, render extent 64x64x1 |
+| sRGB reinterpret (not listed) | view format `Rgba8UnormSrgb`, `view_formats` empty | reject `FormatReinterpretation` (step 8) |
+| full mip chain (not renderable) | 4-mip texture viewed with the default full range | accept; not renderable `MipLevelCount(4)` |
+| cube view, 6 layers | 6 layers, view dimension Cube | accept; not renderable `Dimension(Cube)` |
+| cube on non-square texture | 64x32, 6 layers, Cube | reject `InvalidCubeTextureViewSize` (step 12) |
+| mip range past base | 1 mip, explicit mip count 3 | reject `TooManyMipLevels` (step 13) |
+| MSAA array view (no feature) | sample_count 4, 2 layers, D2Array, no `MULTISAMPLE_ARRAY` | reject `InvalidMultisampledTextureViewDimension` (step 9) |
+| swizzle without feature | `bgra` swizzle, feature off | reject `MissingFeatures(TEXTURE_COMPONENT_SWIZZLE)` (step 1) |
+| depth aspect of D24S8 | D24S8 texture, aspect DepthOnly | accept; resolved `Depth24Plus`, `hal_format` D24S8; not renderable `Aspects(DEPTH)` |
+| NV12 plane 0 view | NV12, Plane0, 1 of 2 mips | accept; resolved `R8Unorm`, render extent 64x64x1 |
+| transient texture, narrowed usage | transient usage, view usage RENDER_ATTACHMENT | reject `InvalidTransientTextureViewUsage` (step 3) |
+| storage view of sRGB format | Rgba8UnormSrgb, texture/view usage STORAGE_BINDING | reject `TextureViewFormatNotStorage` (step 5) |
+| invalid aspect for format | Rgba8Unorm, aspect DepthOnly | reject `InvalidAspect` (step 6) |
+
+Verdict flips worth trying: tick `TEXTURE_COMPONENT_SWIZZLE` on the swizzle
+preset → accepted but not renderable (`Swizzle`); tick `MULTISAMPLE_ARRAY` on
+the MSAA array preset → accepted, not renderable (`ArrayLayerCount(2)`); tick
+`MULTIVIEW` as well → renderable 64x64x1.
+
+### 4.5 Vertex layout (default limits)
+
+Counterpart: `src/vertex.rs::validate_vertex_buffers` / `validate_vertex_steps`.
+JS: `validateVertexLayout`, `vertexInputFromState`, `runVertexPreset` in
+`docs/labs.js`; hash state key `vertex`. Limits are fixed to `Limits::defaults()`:
+`max_vertex_buffers` 8, `max_vertex_attributes` 16,
+`max_vertex_buffer_array_stride` 2048; `VERTEX_ALIGNMENT` is 4.
+
+Controls: the `VERTEX_ATTRIBUTE_64BIT` feature toggle, and a dynamic list of
+buffers. Each buffer has a “slot used” checkbox (`Some` layout vs a `None`
+slot), `array_stride`, `step_mode` (Vertex/Instance), and any number of
+attributes (format among all **46** `VertexFormat` variants with their exact
+`size()`, byte offset, shader location). Buffers and attributes can be added
+and removed; the UI caps buffers at 12 and attributes per buffer at 16.
+
+Checks, in order:
+
+1. `buffers.len() > max_vertex_buffers` → `TooManyVertexBuffers` (None slots
+   count toward the limit)
+2. for each buffer in input order (None slots skipped):
+   a. `array_stride > max_vertex_buffer_array_stride` → `VertexStrideTooLarge`
+   b. `array_stride % 4 != 0` → `UnalignedVertexStride`
+   c. `max_stride` = `array_stride`, or the stride limit when stride is 0
+   d. first attribute pass: `offset + format.size() > max_stride` →
+      `VertexAttributeStrideTooLarge`; `offset % min(size, 4) != 0` →
+      `InvalidVertexAttributeOffset`; `shader_location >= 16` →
+      `VertexAttributeLocationTooLarge`; track `last_stride`
+   e. second attribute pass: `offset >= 0x10000000` →
+      `InvalidVertexAttributeOffset`; Float64* without the feature →
+      `MissingFeatures(VERTEX_ATTRIBUTE_64BIT)`; a location already seen in
+      any buffer → `ShaderLocationClash`
+3. `total_attributes > max_vertex_attributes` → `TooManyVertexAttributes`
+   (defensive upstream check; unreachable with consistent limits because
+   locations are unique and below 16)
+
+The result card lists the derived `VertexStep` values per buffer — `stride`,
+`max_stride`, `last_stride` and `mode` — plus every attribute's
+`format @ offset → end` and shader location, and a dynamic trace in the exact
+evaluation order (stride checks, first and second pass per attribute across
+buffers, then the total).
+
+Presets:
+
+| Preset | What changes | Verdict |
+|---|---|---|
+| valid interleaved layout | stride 20, Float32x3@0, Float32x2@12 | accept; last_stride 20 |
+| vertex + instanced buffers | 2 buffers: stride 24 (Vertex) + stride 16 (Instance) | accept |
+| zero stride (bounded by limit) | stride 0, Float32x3@0 | accept; max_stride 2048, last_stride 12 |
+| unaligned stride (18) | stride 18 | reject `UnalignedVertexStride` (index 0) |
+| stride 2052 > 2048 | stride 2052 | reject `VertexStrideTooLarge` (given 2052, limit 2048) |
+| attribute past stride | stride 20, Float32x3@12 → end 24 | reject `VertexAttributeStrideTooLarge` (given 24, limit 20) |
+| misaligned attribute offset | Float32x2@2 (alignment 4) | reject `InvalidVertexAttributeOffset` (offset 2) |
+| duplicate location across buffers | buffer 0 and buffer 1 both use location 0 | reject `ShaderLocationClash(0)` |
+| Float64 without feature | Float64x2 attribute, feature off | reject `MissingFeatures(VERTEX_ATTRIBUTE_64BIT)` |
+| shader location 16 | Float32x4@0, location 16 | reject `VertexAttributeLocationTooLarge` (limit 16) |
+| 9 slots (one None) > 8 | 9 buffer slots, the last a `None` slot | reject `TooManyVertexBuffers` (given 9, limit 8) |
+
+Notes: a zero stride is bounded by the 2048 limit, not by zero; the
+`offset >= 0x10000000` second-pass check is unreachable under the default
+stride limit (the end-offset check fires first), exactly as the Rust module
+documents; ticking `VERTEX_ATTRIBUTE_64BIT` turns the Float64 preset accepted.
+
+### 4.6 Render pipeline (fixed-function state)
+
+Counterpart: `src/pipeline.rs::validate_render_pipeline_state` and its
+sub-validators. JS: `validateRenderPipeline`, `pipelineInputFromState`,
+`runPipelinePreset` in `docs/labs.js`; hash state key `pipeline`. The context is
+`Limits::defaults()` (`max_color_attachments` 8,
+`max_color_attachment_bytes_per_sample` 32), features BC + NV12, and the seven
+capability gates: `DEPTH_CLIP_CONTROL`, `POLYGON_MODE_LINE`,
+`POLYGON_MODE_POINT`, `CONSERVATIVE_RASTERIZATION`, `DUAL_SOURCE_BLENDING`
+(features, off by default) and `INDEPENDENT_BLEND`, `DEPTH_BIAS_CLAMP`
+(downlevel flags, **on** by default because the shared context enables all
+downlevel flags). Shader modules, interfaces, pipeline layout and multiview
+masks are outside this slice.
+
+Controls: topology, `strip_index_format` (None/Uint16/Uint32), front face, cull
+mode, polygon mode, `unclipped_depth`, `conservative`; `multisample.count`
+(0/1/2/3/4/8/16/32 — the pinned upstream code reads only `count`; `mask` and
+`alpha_to_coverage_enabled` are not validated and not exposed); a dynamic list
+of colour targets (slot used = `Some`/`None`, format, `write_mask` bits,
+blend preset: none, alpha, premultiplied, additive, dual-source, min-invalid,
+constant); depth/stencil state (enable, format among the 12, `depth_write_enabled`
+unset/false/true, `depth_compare` unset or one of the 8 functions, stencil preset
+disabled/enabled/depth-fail-replace, bias constant/slope/clamp); and the seven
+capability checkboxes.
+
+Checks, in upstream order:
+
+1. `color_targets.len() > 8` → `ColorAttachment::TooMany` (None slots count)
+2. Some targets differing in `write_mask` or `blend` require
+   `INDEPENDENT_BLEND` → `MissingCapability`
+3. primitive state: `strip_index_format` only on strip topologies →
+   `StripIndexFormatForNonStripTopology`; `unclipped_depth` →
+   `DEPTH_CLIP_CONTROL`; polygon Line/Point → their feature gates; conservative
+   → `CONSERVATIVE_RASTERIZATION`, then requires Fill →
+   `ConservativeRasterizationNonFillPolygonMode`
+4. per Some colour target, first failure wins: unknown `write_mask` bits →
+   `ColorState::InvalidWriteMask`; format required features →
+   `MissingFeatures`; not `RENDER_ATTACHMENT` → `ColorState::FormatNotRenderable`;
+   blend without `BLENDABLE` → `ColorState::FormatNotBlendable`; no colour
+   aspect → `ColorState::FormatNotColor`; unsupported `sample_count > 1` →
+   `ColorState::InvalidSampleCount`; blend factors: Src1* requires
+   `DUAL_SOURCE_BLENDING` and target 0 → `ColorState::BlendFactorOnUnsupportedTarget`;
+   Min/Max require factor One → `ColorState::InvalidMinMaxBlendFactor`
+5. dual-source blending with more than one target slot →
+   `DualSourceBlendingWithMultipleColorTargets`
+6. bytes per sample (WebGPU alignment algorithm) > 32 →
+   `ColorAttachment::TooManyBytesPerSample`
+7. depth/stencil: format; required features; `RENDER_ATTACHMENT`; for a depth
+   aspect `depth_write_enabled` must be `Some` → `MissingDepthWriteEnabled`,
+   and `depth_compare` is required when writes are enabled or a stencil face's
+   `depth_fail_op != Keep` → `MissingDepthCompare`; depth enabled on a
+   stencil-only format → `FormatNotDepth`; stencil enabled without a stencil
+   aspect → `FormatNotStencil`; unsupported sample count →
+   `DepthStencilState::InvalidSampleCount`; `bias.clamp != 0` →
+   `DEPTH_BIAS_CLAMP`; enabled bias (or non-zero clamp) requires a triangle
+   topology → `DepthBiasWithIncompatibleTopology`
+8. no Some colour target and no depth/stencil → `NoTargetSpecified`
+9. `multisample.count` is 0, > 32 or not a power of two →
+   `InvalidSampleCount` (late: per-format sample count errors fire first)
+
+The result card shows target slots/used count, bytes per sample, sample count,
+topology, cull/front face, polygon mode, depth/stencil summary, enabled
+capabilities and a per-target summary (format, write mask, blend, byte cost,
+alignment, colour aspect), plus a dynamic trace in evaluation order.
+
+The byte-cost figures are the WebGPU target byte-cost table from
+`src/pipeline.rs::target_pixel_byte_cost` / `target_component_alignment`, not
+the texel size: **`Rgba8Unorm`, `Rgba8UnormSrgb` and `Bgra8Unorm` cost 8 B per
+sample** (alignment 1), `Rgba16Float` 8 B (alignment 2), `Rg8Unorm` 2 B and
+`R8Unorm` 1 B. So 4 Rgba8Unorm targets = 32 B (accepted), 5 = 40 B (rejected
+`TooManyBytesPerSample`), and 8 = 64 B (still rejected — only 4 fit).
+Depths/stencil, BC1 and NV12 targets have no byte cost and fail earlier
+(renderable / colour-aspect) checks.
+
+Presets:
+
+| Preset | What changes | Verdict |
+|---|---|---|
+| valid triangle + RGBA8 target | TriangleList, cull Back, Rgba8Unorm target | accept |
+| valid strip + depth 24 | TriangleStrip + Uint16, Rgba8UnormSrgb target, Depth24Plus write/Less | accept |
+| strip index on TriangleList | strip_index_format Uint16 on TriangleList | reject `StripIndexFormatForNonStripTopology` |
+| unclipped depth, no feature | `unclipped_depth`, no `DEPTH_CLIP_CONTROL` | reject `MissingCapability(DepthClipControl)` |
+| conservative + Line polygon | conservative, Line, both gates on | reject `ConservativeRasterizationNonFillPolygonMode` |
+| no color target, no depth | only a `None` target slot | reject `NoTargetSpecified` |
+| 9 color targets > 8 | 9 Rgba8Unorm targets | reject `ColorAttachment::TooMany` |
+| 5 x Rgba8Unorm = 40 B > 32 | 5 Rgba8Unorm targets (8 B each) | reject `ColorAttachment::TooManyBytesPerSample` (total 40, limit 32) |
+| 8 x Rgba8Unorm = 64 B > 32 | 8 Rgba8Unorm targets | reject `ColorAttachment::TooManyBytesPerSample` (total 64, limit 32) |
+| 5 x Rgba16Float = 40 B > 32 | 5 Rgba16Float targets (8 B, alignment 2) | reject `ColorAttachment::TooManyBytesPerSample` (total 40, limit 32) |
+| write masks differ, no independent blend | 2 targets masks 15/7, `INDEPENDENT_BLEND` off | reject `MissingCapability(IndependentBlend)` |
+| sample count 8 (x8 not guaranteed) | one Rgba8Unorm target, count 8 | reject `ColorState::InvalidSampleCount` (supported 1, 4) |
+| sample count 0 | one target, count 0 | reject `InvalidSampleCount(0)` (top level) |
+| dual-source + 2 targets | target 0 dual-source, feature on, 2 targets | reject `DualSourceBlendingWithMultipleColorTargets` (2) |
+| depth_write_enabled unset | Depth24Plus, compare Less, write unset | reject `DepthStencilState::MissingDepthWriteEnabled` |
+| depth writes without compare | Depth24Plus, write true, compare unset | reject `DepthStencilState::MissingDepthCompare` |
+| stencil on Depth24Plus | write false, stencil enabled | reject `DepthStencilState::FormatNotStencil` |
+| blend on Depth24Plus target | Depth24Plus colour target + alpha blend | reject `ColorState::FormatNotBlendable` |
+| write mask with unknown bits | write_mask 31 (bits above 15) | reject `ColorState::InvalidWriteMask` |
+| depth bias on LineList | LineList + bias.constant 1 | reject `DepthStencilState::DepthBiasWithIncompatibleTopology` |
+
+Verdict flips: tick `DEPTH_CLIP_CONTROL` on the unclipped preset → accepted;
+tick `INDEPENDENT_BLEND` on the differing-masks preset → accepted (or make
+both masks 15 and turn the gate off); switch count 0 → 1 on the msaa-zero
+preset → accepted; on the depth-write preset set write true → accepted, set
+compare unset → `MissingDepthCompare`; re-enable the target slot on the
+no-targets preset → accepted. For the byte limit, the `5 x Rgba8Unorm` preset
+is the real flip: remove one target → 4 Rgba8Unorm targets = 32 B/sample
+accepted. The `8 x Rgba8Unorm` preset stays rejected (`total 64`) after one
+removal (7 = 56 B) and only becomes accepted at 4 targets (32 B) — removing
+one of the old 9-target preset's targets gives 8 × 8 = 64 B and is still
+rejected, not accepted at 32 B. The `5 x Rgba16Float` preset also flips to
+accepted when reduced to 4 targets (32 B).
+
 ---
 
 ## 6. JS demo vs Rust/Rattle: authority and scope
 
 **The Rust validators in `src/` — and Rattle's verdict over that source — are
-authoritative.** The JavaScript in `docs/demo.js` is an independent, smaller
-model for teaching and exploration. It is not called by the Rust code, is not
+authoritative.** The JavaScript in `docs/demo.js` and `docs/labs.js` is an
+independent, smaller model for teaching and exploration. It is not called by the Rust code, is not
 part of the proof bundle, and is not evidence for the proof. Where the two
 disagree, the Rust implementation wins and the JS should be fixed.
 
@@ -622,22 +938,49 @@ What is the same:
 - All 61 limit fields, their `max`/`min` comparison direction, and the four
   profile presets.
 - The fixed context advertised above (default limits, all downlevel flags,
-  BC + NV12 features, per-format usage/MSAA table).
+  BC + NV12 features, WebGPU-guaranteed per-format features).
+- The 15 ordered texture-view checks, the resolved `TextureViewInfo` fields
+  (format, dimension, `hal_format`, aspects, mip/layer ranges, usage, render
+  extent) and the not-renderable reason order.
+- The vertex-layout checks in upstream order, all 46 `VertexFormat` byte sizes,
+  the 4-byte stride alignment, default `Limits`, zero-stride handling, the
+  64-bit feature gate, the 0x10000000 offset bound and global location
+  uniqueness — plus the derived `VertexStep { stride, last_stride, mode }`.
+- The render-pipeline fixed-function checks in upstream order: target count,
+  independent blending, primitive gates, per-target write mask / format /
+  blendable / colour aspect / sample count, blend factors, dual-source target
+  count, bytes per sample, depth/stencil state, depth bias, target presence and
+  pipeline sample count, with the same seven capability gates.
+- The WebGPU-guaranteed format features for the 12 formats shared by the three
+  new tabs (allowed usages, msaa x4, BLENDABLE, `target_pixel_byte_cost`,
+  `target_component_alignment`), matching `src/format_features.rs` and
+  `docs/upstream-semantics.md` §4.6.
 
 What is intentionally different or missing:
 
-- **Scope.** The lab covers texture descriptor, copy layout and limits only.
-  Texture view, vertex buffer layouts, bind-group layout entries, dynamic
-  offsets, copy range and sampler are covered by the 16-scenario Rust CLI, not
-  by the browser.
-- **Error payloads.** JS error names match Rust variant names; payload strings
-  are human-readable renderings (e.g. `NotMultipleOfBlockWidth { ... }`), not a
-  byte-for-byte `Debug` output. JS error messages are explanatory; the CLI/JSON
-  print the exact Rust `Debug` payload.
+- **Scope.** The browser lab covers six tabs: texture descriptor, copy layout,
+  limits, texture view, vertex layout and render-pipeline fixed-function state.
+  Bind-group layout entries, dynamic offsets, copy range and sampler remain
+  CLI-only (the 16-scenario Rust CLI). Within its own module each new tab is
+  still a slice: the texture-view tab takes the source texture descriptor as
+  given, only mirrors view creation and offers one optional `view_formats`
+  entry; the pipeline tab omits shader module/interface validation, pipeline
+  layout and bind-group compatibility, multiview masks, render-pass pipeline
+  flags and all HAL/driver work; the vertex tab fixes `Limits::defaults()` and
+  (for UI sanity) caps the list at 12 buffers and 16 attributes per buffer.
+- **Error payloads.** JS error names match Rust variant names; nested pipeline
+  errors use the enum path (`ColorState::InvalidSampleCount`,
+  `DepthStencilState::MissingDepthCompare`, `ColorAttachment::TooMany`, …).
+  Payload strings are human-readable renderings (e.g.
+  `NotMultipleOfBlockWidth { ... }`), not a byte-for-byte `Debug` output. JS
+  error messages are explanatory; the CLI/JSON print the exact Rust `Debug`
+  payload.
 - **Trace.** The 13-step texture trace and 3-step copy trace are JS additions
   for teaching; Rust returns only the `Result`. The copy trace's step 2 is the
   raw copy-info arithmetic and step 3 is the rest of
-  `validate_linear_texture_data`.
+  `validate_linear_texture_data`. The texture-view trace follows the 15 checks
+  in `src/view.rs`; the vertex and pipeline traces are generated in evaluation
+  order per buffer/attribute/target, so their length varies with the input.
 - **Short-circuit vs collection.** Rust's `check_limits` returns at the first
   violation; the lab reports all violations (and notes which is first).
   `validate_texture_descriptor` and the copy pipeline do stop at the first
@@ -646,16 +989,34 @@ What is intentionally different or missing:
   all downlevel flags; it does not expose view formats, binding view dimensions,
   `STORAGE_ATOMIC`, or optional MSAA-array/sliced-3D features. For example, a
   block-aligned D3 BC1 texture rejects with `MissingFeatures` in the lab because
-  `TEXTURE_COMPRESSION_BC_SLICED_3D` is deliberately not enabled.
+  `TEXTURE_COMPRESSION_BC_SLICED_3D` is deliberately not enabled. The texture
+  view tab adds toggles for `TEXTURE_COMPONENT_SWIZZLE`, `MULTISAMPLE_ARRAY`
+  and `MULTIVIEW` (all off by default); the pipeline tab adds the seven
+  capability gates (all downlevel flags on, optional feature gates off by
+  default). Format required features are still evaluated against the fixed
+  BC + NV12 feature set, so e.g. `Depth32FloatStencil8` is intentionally not in
+  the format list.
 - **Formats.** The texture lab's 10 formats and usage/MSAA values are the
   WebGPU-guaranteed baseline (x4 MSAA only; no x2/x8/x16, no adapter-specific
-  features). The copy calculator supports five copyable colour formats and does
-  not model depth/multi-planar aspects or the direction guards.
+  features). The view/vertex/pipeline tabs add `Stencil8` and `R8Unorm` (the
+  aspect-specific and NV12-plane view formats) to those 10; the guaranteed
+  table also supplies BLENDABLE and the target byte cost/alignment used by the
+  pipeline lab. Adapter-specific formats and feature toggles such as
+  `BGRA8UNORM_STORAGE`, `RG11B10UFLOAT_RENDERABLE`, `FLOAT32_FILTERABLE` /
+  `_BLENDABLE` are not exposed. The copy calculator supports five copyable
+  colour formats and does not model depth/multi-planar aspects or the direction
+  guards.
 - **Input ranges.** JS numeric inputs are clamped to `u32` (0..=4294967295) or
   to `Number.MAX_SAFE_INTEGER` for buffer offsets/sizes; the CLI passes `u32`/
   `u64` values directly. The copy arithmetic uses `BigInt` and reports
   `SizeOverflow` where Rust's checked u64 does; inputs above JS's safe range are
-  not round-tripped through the UI.
+  not round-tripped through the UI. The vertex tab clamps `array_stride` and
+  attribute offsets to `u32` although Rust's `BufferAddress` is `u64` (which is
+  why the UI cannot reach the `offset >= 0x10000000` second-pass check under
+  the default 2048 stride limit); it caps buffers at 12 and attributes per
+  buffer at 16. The pipeline tab caps colour target slots at 10 so the
+  `9 > 8` error is reachable; `write_mask` accepts 0..65535 so unknown bits can
+  be entered. The view tab allows at most one extra `view_formats` entry.
 - **Proof status.** Neither front end is a proof. Rattle's `--proved` verdict
   is a Rust-dialect memory-safety verdict for the proof bundle, not functional
   correctness; Cargo tests and the JS model are separate.
@@ -687,14 +1048,46 @@ m.runCopyPreset('valid-copy');       // fields are BigInt; use m.fmtBig(fields.b
 m.runLimitsPreset('require-16k');
 ```
 
+The three `docs/labs.js` models were cross-checked the same way against
+`src/view.rs`, `src/vertex.rs` and `src/pipeline.rs` with a second temporary
+harness: 158 cases (44 texture-view, 31 vertex-layout, 83 render-pipeline — all
+presets plus hand-picked edge cases, error-order probes and byte-cost
+regressions such as 4/5/7/8 × Rgba8Unorm), **0 mismatches** in verdict and
+error-name path; pipeline bytes/sample totals also matched the Rust
+`target_pixel_byte_cost` / `target_component_alignment` arithmetic, and the
+12-format feature table (usages, BLENDABLE, x4 MSAA, required features,
+aspects, byte cost, alignment) matched column-for-column. For accepted view
+cases the resolved format, dimension, mip/layer ends, renderability and render
+extent matched `TextureViewInfo`, and for vertex cases the derived
+`VertexStep { stride, last_stride, mode }` list matched `validate_vertex_steps`.
+That harness lives outside the repo and is not checked in; the authoritative
+tests remain `cargo test` and `cargo run --example demo`.
+
+The newer models are exposed as `window.RattleLabs` (and `module.exports` under
+Node): `validateTextureView`, `validateVertexLayout`, `validateRenderPipeline`,
+`runViewPreset`, `runVertexPreset`, `runPipelinePreset`, the preset tables and
+the format/size tables. The older models remain on `window.RattleGPU`:
+
+```js
+const n = window.RattleLabs;
+n.runViewPreset('cube-view');            // accept + not renderable Dimension(Cube)
+n.runVertexPreset('nine-buffers');       // reject TooManyVertexBuffers { given: 9, limit: 8 }
+n.runPipelinePreset('bytes-per-sample'); // reject ColorAttachment::TooManyBytesPerSample
+```
+
 ### Interactive state in the URL hash
 
-When you edit a lab control, the active tab and all three tabs' states are
+When you edit a lab control, the active tab and all six tabs' states are
 mirrored (debounced) into the URL hash as
-`#lab=<URI-encoded JSON>` via `history.replaceState`. Reloading or sharing that
+`#lab=<URI-encoded JSON>` via `history.replaceState`. The payload carries
+`texture`, `copy`, `limits`, `view`, `vertex` and `pipeline` (the
+`docs/labs.js` tabs normalise their own sub-state: unknown formats, enums,
+swizzles and capability keys fall back to defaults; numeric fields are
+clamped). Reloading or sharing that
 URL restores the tab, controls and verdict; the **Copy permalink** button in the
 lab toolbar writes the hash and tries `navigator.clipboard`, falling back to
-“Link in address bar”. Hash state is parsed defensively: unknown formats/
+“Link in address bar”. (`docs/demo.js` now boots on `DOMContentLoaded` so the
+deferred `docs/labs.js` has registered its tabs before the hash is parsed.) Hash state is parsed defensively: unknown formats/
 profiles/fields fall back to defaults, numbers are clamped, and usage names are
 filtered to the known list. No query string or server is involved. Navigating to
 a plain section anchor (`#lab`, `#proof`, …) replaces the hash; the fields keep
@@ -708,12 +1101,18 @@ their current values.
   `aria-labelledby`.
 - Every input has a label (explicit `for` or a wrapping label); fieldsets use
   `legend`; usage checkboxes and the dimension segmented control are native
-  controls.
+  controls. The dynamic vertex-buffer and colour-target editors keep labels via
+  `for`/`aria-label` on every generated control and `aria-label` on the
+  add/remove buttons; the new feature/capability checkboxes are wrapping
+  labels.
 - Results are re-rendered in place; a visually hidden `role="status"`
   `aria-live="polite"` element per tab announces a concise accepted/rejected
   message so screen-reader users do not have to re-read the whole card.
 - The trace and violations regions are real lists; the violations scroller is
   keyboard-focusable. Decorative SVGs/arrows are `aria-hidden`.
+- Preset chips are `aria-pressed` toggles (one pressed when the current state
+  equals a preset), updated after edits; the 14/11/20 preset chips of the new
+  tabs use the same pattern as the older tabs.
 - A skip link jumps to `<main>`; `:focus-visible` outlines are visible on dark
   backgrounds; `prefers-reduced-motion` disables animations.
 - Colour is never the only signal: verdict badges include text and icons,
@@ -744,11 +1143,18 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 | `cargo run --quiet --example demo -- --help` | usage text; exit 0 |
 | `cargo run --quiet --example demo -- --bogus` | exit 2 with usage error |
 | `cargo run --quiet --example demo -- --color=always` | ANSI present; stripping SGR sequences gives the same aligned table |
-| `node --check docs/demo.js` | syntax OK |
+| `node --check docs/demo.js`, `node --check docs/labs.js` | syntax OK |
 | `node --check docs/scene.js`, `node --check docs/scenes.js` | syntax OK (Node 24.22.3) |
 | JS model vs Rust harness (temporary) | 1,417 cases, 0 mismatches (see §6) |
-| HTML static checks | 80 unique `id`s, no duplicates; all `scene.js` `byId`/`getElementById` targets and `aria-controls` targets exist; only local CSS/JS referenced (`demo.css`, `demo.js`, `scenes.js`, `scene.js`); no external fonts/scripts/images |
-| `python3 -m http.server -d docs 8000` + `curl` | `index.html`, `demo.css`, `demo.js`, `scenes.js`, `scene.js` served 200; page loads |
+| New lab models vs Rust harness (temporary) | 158 cases (44 view + 31 vertex + 83 pipeline): 0 mismatches in verdict/error-name path and in pipeline bytes/sample totals; accepted view resolved fields and vertex derived steps also matched; the 12-format feature table (usages, BLENDABLE, x4 MSAA, required features, aspects, byte cost, alignment) matched column-for-column (see §6) |
+| New lab presets (headless Chrome) | 45 preset clicks (14 view + 11 vertex + 20 pipeline) match `docs/labs.js` verdict/error; all 18 old preset clicks still match `docs/demo.js`; one `aria-pressed` chip per state |
+| New lab verdict flips | swizzle feature → accepted/not renderable `Swizzle`; `MULTISAMPLE_ARRAY` → accepted, `MULTIVIEW` → renderable; `VERTEX_ATTRIBUTE_64BIT` → Float64 accepted; stride 20→18→24 → reject/accept; add/remove buffer and attribute; `DEPTH_CLIP_CONTROL` → unclipped accepted; count 0→1 → accepted; `INDEPENDENT_BLEND` and matching masks → accepted; depth write true + compare unset → `MissingDepthCompare`; re-enable target slot → accepted; 9→8 Rgba8Unorm targets → `TooManyBytesPerSample` 64 B (not accepted); 4×Rgba8Unorm = 32 B accepted; 5×→4× Rgba8Unorm flip → accepted; 8×Rgba8Unorm = 64 B rejected; 5×Rgba16Float = 40 B rejected; valid Rgba8Unorm card shows 8 / 32 and `bytes/sample 8` |
+| New lab layout (1440 / 390) | six-tab grid 3×2 at 1440 and 2×3 at 390; no horizontal page overflow and no element crossing the viewport in view/vertex/pipeline at either width; view labels wrap at 390; all six tabs' fresh-load layouts checked at 390 |
+| New lab URL hash | selecting `view:nv12-plane0` + `pipeline:dual-source-two-targets` writes `view`/`pipeline` state into `#lab=…`; reload restores the pipeline tab, preset, verdict and (on switching tabs) the view state; six state keys present |
+| New lab keyboard / a11y | all new-panel inputs/selects have accessible names; no duplicate ids; buttons are named; tablist ArrowRight walks the six tabs in order and wraps; `End` jumps to Render pipeline |
+| Static checks (new tabs) | 45 `data-lab-preset` chips exactly match the preset tables; 6 `role=tab` buttons ↔ 6 `role=tabpanel` ids (`aria-controls`); `labs.js` loaded after `demo.js` via `defer`; no external resources added |
+| HTML static checks | 145 unique `id`s, no duplicates; all `scene.js` `byId`/`getElementById` targets and `aria-controls` targets exist; only local CSS/JS referenced (`demo.css`, `demo.js`, `labs.js`, `scenes.js`, `scene.js`); no external fonts/scripts/images |
+| `python3 -m http.server -d docs 8000` + `curl` | `index.html`, `demo.css`, `demo.js`, `labs.js`, `scenes.js`, `scene.js` served 200; page loads |
 | Headless Chrome (1440 px and 390 px) | screenshots of hero, Render Lab gallery (4 scenes × 3 backends), lab tabs, presets, trace, limits list, proof, architecture, docs/footer reviewed; no page exceptions; 0 console/page problems in every run |
 | Render Lab gallery — 24-combination matrix | 4 scenes × {WebGPU, WebGL2, Canvas 2D} × {1440×1100, 390×844}: 24/24 ready, expected backend chosen, 0 console errors/warnings; 1440 drawing buffer 1158×622; 390 buffer 356×267. WebGPU & WebGL2: 58–60 fps; Canvas 2D: 60 fps. Probe mean luminance 11.6–62.3 (WebGPU/WebGL2), 13.5–47.4 (2D); all non-flat (σ 12.8–53.2) |
 | Render Lab gallery — WebGPU, 1440 | `apple · metal-3`; 60 fps; 1158×622; mean luminance 38.1 (crystal) / 44.4 (wave) / 11.7 (vortex) / 41.6 (plasma); notes `WGSL · 4× MSAA` / `wave lattice` / `additive sprites` / `Julia plasma`, 0 errors |
@@ -761,12 +1167,12 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 | Render Lab — layout (gallery) | no horizontal page overflow at 1440, 1200, 1000, 900, 820, 768, 760, 700, 600, 480, 390, 360, 320 px for each of the four scenes; scene tabs 4 columns → 2×2 below 760 px; hints and legends fit inside the shell |
 | Interactive checks | preset clicks flip verdicts; editing fields updates live; feature toggle flips `UnalignedBytesPerRow` → accepted; limits override defaults; keyboard tab roving; URL hash restores tab/controls/verdict and scrolls to the lab |
 | Link check | every `github.com/.../blob/main/...` path referenced by the page exists in the repo (at time of writing); `demo.md` is linked via GitHub because Pages may transform `.md` |
-| Phase-8 audit (2026-12-20) | [`docs/phase8-review.md`](./phase8-review.md): `cargo test --locked` → 1927 passed (1917 unit/integration + 10 doc-tests), 0 failed, 4 ignored, 43 targets; 12 new independent probes; no functional defect found in `switch` / `case` / `default` parsing, semantics, lowering, emission or round-trip; INFO notes only; `--proved` exit 0 in 1218 s with the 2,362,336 B ELF (`319ff44d…`); CLI still PASS 16/16. This page's statistics were refreshed to those numbers. |
-| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU (`apple · metal-3`), Wave grid tab selected, 60 fps, drawing buffer 1158×622, 0 console/page errors; shows the scene selector, the animated wave terrain, both legends, the v0.7.0 banner and refreshed 1927-test/1218 s stats. |
+| Phase-9 audit (2026-12-20) | [`docs/phase9-review.md`](./phase9-review.md): `cargo test --locked` → 1935 passed (1925 unit/integration + 10 doc-tests), 0 failed, 4 ignored, 44 targets; 8 new independent probes; found and fixed one functional defect in the new Render Pipeline Lab (`target_pixel_byte_cost` for 4-byte colour formats 4→8); 97 differential cases and 45/45 presets after the fix; 12 wasm-vs-native reports byte-identical; 195 headless checks; proof carried forward unchanged (no rerun; `src/` `7ed15807…`); CLI still PASS 16/16. |
+| `docs/screenshot.png` recapture (2026-12-20) | 1440×2600 with Chrome 159 headless: WebGPU (`apple · metal-3`), Wave grid tab selected, 60 fps, drawing buffer 1158×622, 0 console/page errors; shows the v0.7.1 front-end banner, the WGSL Compiler Lab callout, refreshed 1935-test stats, the scene selector and the animated wave terrain. |
 
 The page is fully static. The only browser artifact checked in is
 [`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab
-gallery with Wave grid selected at 60 fps), recaptured for v0.7.0 (phase 8).
+gallery with Wave grid selected at 60 fps), recaptured for v0.7.1 (phase 9).
 
 ---
 
@@ -775,7 +1181,14 @@ gallery with Wave grid selected at 60 fps), recaptured for v0.7.0 (phase 8).
 - **Keeping the mirror honest.** `docs/demo.js` is a model, not generated code.
   If `src/texture.rs`, `src/copy.rs` or `src/limits.rs` changes check order,
   error names, the format table, or limit fields, update the constants and
-  `validateTexture` / `calcCopyLayout` / `checkLimits` in the same change. The
+  `validateTexture` / `calcCopyLayout` / `checkLimits` in the same change.
+  Likewise `docs/labs.js` mirrors `src/view.rs`, `src/vertex.rs` and
+  `src/pipeline.rs`: if those modules change order, payloads, the 46-format
+  vertex size table or the guaranteed format features, update `labs.js` in the
+  same commit. The 12-format feature table there was transcribed from
+  `docs/upstream-semantics.md` §4.6 and checked against
+  `src/format_features.rs`; remember the shared context is part of the model
+  (default limits, all downlevel flags, BC + NV12, WebGPU-guaranteed features). The
   JS step titles reference the numbered comments in `src/texture.rs`; the
   limits arrays were copied from `src/limits.rs`. The 16 CLI scenarios are the
   canary: if the Rust API changes shape, `cargo run --example demo` stops
@@ -790,14 +1203,16 @@ gallery with Wave grid selected at 60 fps), recaptured for v0.7.0 (phase 8).
 - **No network.** The page makes no fetches, loads no external fonts/scripts/
   images, and has no analytics. Links to GitHub are plain hyperlinks. Opening
   DevTools' Network tab should show only `index.html`, `demo.css`, `demo.js`,
-  `scenes.js` and `scene.js`.
+  `labs.js`, `scenes.js` and `scene.js`.
 - **Pages.** If GitHub Pages is not yet enabled, follow §4. If it is enabled and
   the URL 404s, check the Pages environment build and that the files are on
   `main` under `docs/`. A `.nojekyll` is only needed if you want raw `.md` files
   served; the page's documentation links go to GitHub so it is optional.
 - **Copying state.** The permalink is a URL fragment only (no server state).
-  Very long overrides are still small (the full state is under ~1 KB); some
-  chat clients may truncate long URLs.
+  The full state is a few KB at most (the nine-colour-target pipeline preset
+  encodes to about 3 KB); some chat clients may truncate long URLs. The
+  view/vertex/pipeline tabs normalise every field on restore, so truncated or
+  hand-edited JSON falls back to defaults rather than throwing.
 - **JavaScript off.** The Validation Lab and Render Lab are unavailable; the
   Render Lab stage keeps its static gradient, the rest of the page is readable
   and the `<noscript>` blocks point to the CLI. `cargo run --example demo` is
@@ -825,10 +1240,22 @@ gallery with Wave grid selected at 60 fps), recaptured for v0.7.0 (phase 8).
   links, scene switching, the controls and a 390 px viewport. No build step,
   asset pipeline or dependency is involved. `docs/screenshot.png` is a fresh
   1440×2600 capture of the page (WebGPU, Wave grid selected, 60 fps).
+- **WGSL Compiler Lab maintenance.** The standalone page is
+  `docs/wgsl-lab.html` + `wgsl-lab.css` + `wgsl-lab.js`; its compiler is
+  `docs/rattle_core.wasm`, built from `tools/rattle-wasm` by
+  `scripts/build-wasm.sh`. The 8 presets live in `wgsl-lab.js` and are pinned by
+  `tools/rattle-wasm/tests/presets.rs`; the 195-check browser acceptance lives
+  in `tools/rattle-wasm/tests/browser_check.py`. Rebuild the wasm after any
+  `src/` or bridge change (`scripts/build-wasm.sh`), and recheck
+  `docs/rattle_core.wasm`'s size/SHA against `docs/wgsl-lab.md` and the page's
+  build facts. The page must be served over HTTP (not `file://`) so the fetch
+  can load the module; it deliberately has no JavaScript fallback. See
+  [`docs/wgsl-lab.md`](./wgsl-lab.md).
 - **Known bounded inputs.** `examples/demo.rs` uses `Limits::defaults()` and the
   per-format table shown above for every scenario; the CLI is not a general
   fuzzer. The JS lab mirrors only the subset listed in §5/§6. Neither replaces
   the Cargo differential suite or an audit (see
+  [`docs/phase9-review.md`](./phase9-review.md),
   [`docs/phase8-review.md`](./phase8-review.md),
   [`docs/phase7-review.md`](./phase7-review.md),
   [`docs/phase6-review.md`](./phase6-review.md),
