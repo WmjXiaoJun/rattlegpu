@@ -9,6 +9,13 @@
 > present. Remaining copy-command orchestration, texture-view validation and
 > bind-group entry/dynamic-offset work is still out of scope.
 >
+> **Phase-6 addendum (2026-12-20):** a Naga-style IR data model
+> (`src/naga_ir.rs`), WGSL AST/semantic-program → IR lowering
+> (`src/wgsl_lower.rs`), and an IR validator (`src/naga_validate.rs`) are now
+> implemented; see `docs/phase6-review.md`. The IR is a hand-written
+> Naga-compatible model (no naga crate), expression arenas are flat, and full
+> naga validation, uniformity analysis and code generation remain out of scope.
+>
 > **Phase-5 addendum (2026-12-20):** WGSL semantic validation — type model,
 > layout, name resolution and type checking (`src/wgsl_semantics.rs`),
 > constant evaluation (`src/wgsl_const_eval.rs`), and entry-point interface /

@@ -6,6 +6,11 @@
 > `tests/sampler_tests.rs`; see `docs/phase1-review.md`. The phase-0 gap notes
 > below for those APIs are superseded.
 >
+> **Phase-6 addendum (2026-12-20):** IR/lowering/validator tests live in
+> `tests/naga_ir_tests.rs`, `tests/wgsl_lower_tests.rs` and
+> `tests/naga_validate_tests.rs`; the independent phase-6 oracle is
+> `tests/phase6_audit.rs` (if present).
+>
 > **Phase-5 addendum (2026-12-20):** WGSL semantics, interface and const-eval
 > tests live in `tests/wgsl_semantics_tests.rs`, `tests/wgsl_interface_tests.rs`
 > and `tests/wgsl_const_eval_tests.rs`.

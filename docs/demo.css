@@ -2749,6 +2749,10 @@ strong {
 .mix-wgsl-interface { background: #ffad7a; }
 .mix-wgsl-const-eval { background: #68c9e8; }
 .mix-phase5-audit { background: #ffb3d1; }
+.mix-naga-ir { background: #9fd4ff; }
+.mix-wgsl-lower { background: #ffc27a; }
+.mix-naga-validate { background: #9fe3a8; }
+.mix-phase6-audit { background: #f2a6d5; }
 
 .mix-legend {
   display: flex;
@@ -2891,7 +2895,7 @@ strong {
 
 .arch-validators {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 7px;
 }
 

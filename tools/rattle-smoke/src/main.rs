@@ -39,6 +39,7 @@ use wgpu_rattle::format::{TextureAspect, TextureFormat, TextureFormatFeatures};
 use wgpu_rattle::format_features::FormatFeatureToggles;
 use wgpu_rattle::limits::Limits;
 use wgpu_rattle::origin::Origin3d;
+use wgpu_rattle::naga_validate::{validate_module, ValidationOptions};
 use wgpu_rattle::pass_query::PassQueryState;
 use wgpu_rattle::pipeline_layout::{
     validate_pipeline_layout, PipelineLayoutDescriptor, PipelineLayoutValidationContext,
@@ -75,6 +76,7 @@ use wgpu_rattle::view::{
 use wgpu_rattle::wgsl_const_eval::evaluate_module_constants;
 use wgpu_rattle::wgsl_interface::{validate_shader_interface, InterfaceValidationContext};
 use wgpu_rattle::wgsl_lexer::lex;
+use wgpu_rattle::wgsl_lower::lower_module;
 use wgpu_rattle::wgsl_parser::parse_module;
 use wgpu_rattle::wgsl_semantics::check_module;
 
@@ -633,6 +635,17 @@ fn main() -> u8 {
         Ok(module) => {
             if validate_shader_interface(&module, &InterfaceValidationContext::default()).is_err() {
                 return 118;
+            }
+            let program = match check_module(&module) {
+                Ok(program) => program,
+                Err(_) => return 119,
+            };
+            let ir_module = match lower_module(&module, &program) {
+                Ok(ir_module) => ir_module,
+                Err(_) => return 121,
+            };
+            if validate_module(&ir_module, &ValidationOptions::default()).is_err() {
+                return 122;
             }
         }
         Err(_) => return 118,

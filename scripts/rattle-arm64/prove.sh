@@ -20,7 +20,7 @@
 # Preconditions:
 #   * arm64 macOS, Lima VM `rattle-alpine` running, with bash + coreutils +
 #     qemu-x86_64 installed in the VM (setup printed below if missing);
-#   * the VM has ~12 GiB RAM / 4 CPUs: the current 30-module proof needs a
+#   * the VM has ~12 GiB RAM / 4 CPUs: the current 33-module proof needs a
 #     12 GiB guest (an 8 GiB VM was enough for the 27-module phase-4 proof
 #     but is no longer proven sufficient; the 19-module next-batch proof was
 #     OOM-killed on the 2 GiB default VM).  prove.sh reads guest MemTotal
@@ -57,7 +57,7 @@ release if missing, copies the proved ELF + logs to build/rattle-arm64/proof/.
                 without generating the proof crate or starting a proof run
   -h, --help    show this help
 
-Preflight: the current 30-module proof needs a 12 GiB guest (an 8 GiB VM is no
+Preflight: the current 33-module proof needs a 12 GiB guest (an 8 GiB VM is no
 longer proven sufficient; the 2 GiB default VM was OOM-killed during the theorem
 phase).  prove.sh reads the guest's MemTotal and exits 2 with resize instructions
 if it is below 11,000,000 kB; it never resizes the VM.
@@ -144,7 +144,7 @@ Set up the VM once on this arm64 Mac (Lima 2.x; this session used Lima 2.3.1 at
   limactl shell $VM -- sudo apk add --no-cache bash coreutils qemu-x86_64
 
 prove.sh needs $RATTLE_DIR visible at the same path inside the VM (the recorded
-VM mounts it writable).  The current 30-module proof needs 12 GiB: if your VM
+VM mounts it writable).  The current 33-module proof needs 12 GiB: if your VM
 already exists with less (e.g. 8 GiB), resize it before the proof run (prove.sh
 checks this and exits 2 with these commands):
 
@@ -192,7 +192,7 @@ EOF
 fi
 
 # ---------------------------------------------------------------------------
-# Memory preflight: the current 30-module proof needs ~12 GiB of guest RAM.
+# Memory preflight: the current 33-module proof needs ~12 GiB of guest RAM.
 # An 8 GiB VM was enough for the 27-module phase-4 proof, but is no longer
 # proven sufficient; the 19-module next-batch proof was OOM-killed on the
 # default 2 GiB VM during the theorem phase (exit 137 after 397 s).  Read the
@@ -216,10 +216,10 @@ if [ "$_guest_mem_kb" -le 0 ]; then
 fi
 _guest_mem_gib=$(awk -v kb="$_guest_mem_kb" 'BEGIN { printf "%.2f", kb / 1048576 }')
 if [ "$_guest_mem_kb" -lt "$MIN_PROOF_MEM_KB" ]; then
-  rattle_warn "VM '$VM' has too little memory for the 30-module Rattle --proved run (guest MemTotal ${_guest_mem_kb} kB ≈ ${_guest_mem_gib} GiB; need ~12 GiB)"
+  rattle_warn "VM '$VM' has too little memory for the 33-module Rattle --proved run (guest MemTotal ${_guest_mem_kb} kB ≈ ${_guest_mem_gib} GiB; need ~12 GiB)"
   cat >&2 <<EOF
 
-  The current 30-module proof needs a 12 GiB guest.  An 8 GiB VM is no longer
+  The current 33-module proof needs a 12 GiB guest.  An 8 GiB VM is no longer
   proven sufficient for it; the 19-module next-batch proof was OOM-killed on
   the default 2 GiB VM during the theorem phase (exit 137 after 397 s).
   prove.sh does NOT resize the VM automatically.

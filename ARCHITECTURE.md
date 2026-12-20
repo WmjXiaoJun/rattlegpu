@@ -71,6 +71,9 @@ memory safety of safe code.
 | `src/wgsl_const_eval.rs` | WGSL constant-expression rules / naga const-eval | constant evaluation for const/override expressions, array lengths, workgroup sizes and value-returning pure builtins |
 | `src/wgsl_semantics.rs` | naga semantic validation / WGSL spec | WGSL type model, type resolution, layout, name resolution and type checking for the supported subset |
 | `src/wgsl_interface.rs` | WGSL §13 entry-point interface rules / naga validation | entry-point stage IO, builtins, locations, interpolation, inter-stage matching, workgroup sizes, resource bindings and limits |
+| `src/naga_ir.rs` | `naga/src/ir/mod.rs`, `ir/block.rs` | Naga-style IR data model: handles/arenas, types, constants/overrides/globals, functions, expressions, statements, entry points, bindings |
+| `src/wgsl_lower.rs` | WGSL AST + `SemanticProgram` → IR | lower WGSL types/layout, globals, functions, expressions and statements to the Naga-style IR |
+| `src/naga_validate.rs` | `naga/src/valid/{mod,type,expression,function,interface}.rs` | validate IR types/layout, expression/statement typing, operand ordering, call graph, bindings and entry points |
 | `src/tests.rs` | — | oracle-free tests compiled by both Cargo and Rattle |
 
 `src/lib.rs` is the crate root. There is no dependency on an external crate in
@@ -274,8 +277,14 @@ binding size.
   name resolution and type checker (`src/wgsl_semantics.rs`), a constant
   evaluator for const/override expressions, array sizes and workgroup sizes
   (`src/wgsl_const_eval.rs`), and entry-point interface / builtin / binding /
-  inter-stage validation (`src/wgsl_interface.rs`). naga IR, full WGSL
-  validation and backends remain future work.
+  inter-stage validation (`src/wgsl_interface.rs`).
+* **Naga-style IR, lowering and validation (v0.6)**: an IR data model
+  (`src/naga_ir.rs`), a WGSL AST/semantic-program → IR lowering
+  (`src/wgsl_lower.rs`), and an IR validator covering types/layout,
+  expression/statement typing, operand ordering, call graph and entry points
+  (`src/naga_validate.rs`). naga IR is a hand-written compatible model, not
+  the naga crate; WGSL type checking remains a subset and backends are still
+  future work.
 * **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/scene.js`): a
   16-scenario Rust CLI, an offline browser Validation Lab, and a live
   WebGPU→WebGL2→Canvas2D Render Lab drawing a 3D crystal.
