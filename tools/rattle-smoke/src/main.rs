@@ -73,6 +73,7 @@ use wgpu_rattle::vertex::{
 use wgpu_rattle::view::{
     validate_texture_view, FormatAspects, TextureViewDescriptor, TextureViewValidationContext,
 };
+use wgpu_rattle::usage_scope::{BufferUses, TextureUses, UsageScope};
 use wgpu_rattle::wgsl_const_eval::evaluate_module_constants;
 use wgpu_rattle::wgsl_interface::{validate_shader_interface, InterfaceValidationContext};
 use wgpu_rattle::wgsl_lexer::lex;
@@ -688,6 +689,39 @@ fn main() -> u8 {
     .is_err()
     {
         return 114;
+    }
+
+    // v0.9.0: whole-resource usage-scope compatibility. Compatible uses must
+    // be accepted and retained; adding an exclusive use that conflicts with
+    // them must be rejected without changing the stored state. 127 flags an
+    // unexpected positive result, 128 a missing expected conflict.
+    let mut usage_scope = UsageScope::new();
+    let buffer_inclusive = BufferUses::UNIFORM.union(BufferUses::VERTEX);
+    let texture_inclusive = TextureUses::RESOURCE.union(TextureUses::DEPTH_READ);
+    if usage_scope.add_buffer(1, buffer_inclusive).is_err()
+        || usage_scope.add_texture(1, texture_inclusive).is_err()
+    {
+        return 127;
+    }
+    if usage_scope.query_buffer(1) != Some(buffer_inclusive)
+        || usage_scope.query_texture(1) != Some(texture_inclusive)
+        || usage_scope.is_empty()
+    {
+        return 127;
+    }
+    if usage_scope.add_buffer(1, BufferUses::COPY_DST).is_ok()
+        || usage_scope.add_texture(1, TextureUses::COLOR_TARGET).is_ok()
+    {
+        return 128;
+    }
+    if usage_scope.query_buffer(1) != Some(buffer_inclusive)
+        || usage_scope.query_texture(1) != Some(texture_inclusive)
+    {
+        return 128;
+    }
+    usage_scope.clear();
+    if !usage_scope.is_empty() {
+        return 127;
     }
 
     0

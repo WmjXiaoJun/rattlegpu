@@ -5,10 +5,10 @@
 | Claim | Status |
 |---|---|
 | The port has no `unsafe`, FFI, threads or host operating-system calls | **By construction / review** |
-| The Rust-dialect source is accepted by Rattle (v0.8.0: WGSL module directives + extension-gated builtins) | **Yes — actually run.** Native arm64 stage 1 `interface`/`object` accepted the v0.8.0 `src/` and `--tests` bodies; full Rattle `rattle-run --proved` succeeded after the WGSL directives batch and extended smoke in 1279 and produced a 2,414,080-byte proved ELF (SHA-256 `6647c9ff…`; evidence: `docs/local-rattle-arm64.md`, `docs/phase10-review.md`) |
+| The Rust-dialect source is accepted by Rattle (v0.9.0: usage-scope compatibility layer) | **Yes — actually run.** Native arm64 stage 1 `interface`/`object` accepted the v0.9.0 `src/` and `--tests` bodies; full Rattle `rattle-run --proved` succeeded after the usage-scope batch and extended smoke in 1292 and produced a 2,434,704-byte proved ELF (SHA-256 `87073224…`; evidence: `docs/local-rattle-arm64.md`, `docs/phase11-review.md`) |
 | The Rattle memory-safety verdict is obtained | **Yes — for the proved bundle.** A generated single crate of all `src/*.rs` modules + smoke main (excluding `src/tests.rs` and Cargo tests) passed `bodies`/`theorem`/`verdict` and its ELF exited 0 under qemu-x86_64 |
 | Format metadata and copy-layout arithmetic match `wgpu-types` 31.0.1 | **Differentially tested** by Cargo |
-| Descriptor/binding and phase-1 decisions match upstream rules and error ordering | **Golden/oracle-tested** from pinned upstream source; independent phase-0, phase-1, batch-2, final, next-batch, phase-3, phase-4, phase-5, phase-6, phase-7, phase-8, phase-9 and phase-10 reviews recorded in `docs/conformance-review.md`, `docs/phase1-review.md`, `docs/phase1-batch2-review.md`, `docs/phase1-final-review.md`, `docs/phase2-review.md`, `docs/phase3-review.md`, `docs/phase4-review.md`, `docs/phase5-review.md`, `docs/phase6-review.md`, `docs/phase7-review.md`, `docs/phase8-review.md`, `docs/phase9-review.md`, and `docs/phase10-review.md` |
+| Descriptor/binding and phase-1 decisions match upstream rules and error ordering | **Golden/oracle-tested** from pinned upstream source; independent phase-0, phase-1, batch-2, final, next-batch, phase-3, phase-4, phase-5, phase-6, phase-7, phase-8, phase-9, phase-10 and phase-11 reviews recorded in `docs/conformance-review.md`, `docs/phase1-review.md`, `docs/phase1-batch2-review.md`, `docs/phase1-final-review.md`, `docs/phase2-review.md`, `docs/phase3-review.md`, `docs/phase4-review.md`, `docs/phase5-review.md`, `docs/phase6-review.md`, `docs/phase7-review.md`, `docs/phase8-review.md`, `docs/phase9-review.md`, `docs/phase10-review.md`, and `docs/phase11-review.md` |
 | Functional correctness is proved in AnTT | **Not yet.** Proof obligations are specified below; the Rattle verdict is Rust-dialect memory safety, not `ensures` theorems |
 | End-to-end wgpu correctness, including GPU drivers | **No.** Out of scope; wgpu's backends are, and would remain, trusted |
 
@@ -27,7 +27,7 @@ Rust-dialect rule. The verdict was actually obtained on 2026-12-19, and refreshe
 phase-1 batch-2 B2-1 ordering fix: the native arm64 stage-1 compilation and
 the full Rattle `rattle-run --proved` run are documented in
 [`local-rattle-arm64.md`](local-rattle-arm64.md) and
-[`phase10-review.md`](phase10-review.md). On success, Rattle's normal safety
+[`phase11-review.md`](phase11-review.md). On success, Rattle's normal safety
 verdict applies:
 
 * no out-of-bounds access, use-after-free, invalid pointer arithmetic or data

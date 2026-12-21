@@ -103,7 +103,7 @@ fn compiled_presets_report_all_seven_ok_stages_and_stable_roundtrip() {
                 "{id}: stage `{stage}` should appear exactly once"
             );
         }
-        assert_has(&report, "\"version\":\"0.8.0\"", id);
+        assert_has(&report, "\"version\":\"0.9.0\"", id);
         assert_has(&report, "\"tokens\":[", id);
         assert_has(&report, "\"ast\":{", id);
         assert_has(&report, "\"semantics\":{", id);
@@ -432,7 +432,7 @@ fn raw_alloc_compile_result_len_free_result_roundtrip() {
     let bytes = unsafe { std::slice::from_raw_parts(output, length) };
     let text = std::str::from_utf8(bytes).expect("report is UTF-8");
     assert!(text.contains("\"ok\":true"));
-    assert!(text.contains("\"version\":\"0.8.0\""));
+    assert!(text.contains("\"version\":\"0.9.0\""));
     assert!(text.contains("\"emitted\":\"@compute @workgroup_size(1, 1, 1)"));
     assert!(text.contains("\"roundtripStable\":true"));
     rattle_wasm::free_result(output, length);
@@ -477,5 +477,5 @@ fn version_is_exported_as_utf8_without_a_nul() {
     let ptr = rattle_wasm::version_ptr();
     assert!(!ptr.is_null());
     let bytes = unsafe { std::slice::from_raw_parts(ptr, length) };
-    assert_eq!(std::str::from_utf8(bytes).unwrap(), "0.8.0");
+    assert_eq!(std::str::from_utf8(bytes).unwrap(), "0.9.0");
 }

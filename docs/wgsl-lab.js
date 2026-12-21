@@ -933,7 +933,7 @@ fn cs() {
         return decoder.decode(new Uint8Array(ex.memory.buffer, ptr, n));
       }
     } catch (error) { /* fall through */ }
-    return '0.8.0';
+    return '0.9.0';
   }
 
   function sha256Hex(buffer) {

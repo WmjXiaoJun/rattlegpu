@@ -18,6 +18,18 @@ primitive_index;` + `diagnostic(off, derivative_uniformity);` module and the
 same fragment rejected with `BuiltinRequiresExtension` when the `enable`
 directive is missing.
 
+v0.9.0 rebuilt the wasm from the 36-module `src/` tree at `e3567ce8…` (new
+`usage_scope` module: buffer/texture usage-scope merging and compatibility,
+plus its `BufferUses`/`TextureUses` bitsets; audit F1 later touched only
+`usage_scope`, which the wasm does not reference). The Lab's 10 presets and
+report schema are unchanged, so the wasm is the same size — only its SHA-256
+(and the embedded version string) changed.
+
+The wasm artifact was built from `src/` tree `e3567ce8…`; the **final** v0.9.0
+`src/` tree is `53b190ba…` (audit F1 `is_all` fix in `usage_scope`, which the
+wasm does not reference). Rebuilding from `53b190ba…` reproduces the same
+`90a2f040…` hash, so the artifact is valid for the final tree.
+
 No CDN, no external fonts, no analytics, no server round-trip: one HTML file,
 one CSS file, one JS file and one wasm module.
 
@@ -26,7 +38,7 @@ one CSS file, one JS file and one wasm module.
 | [`docs/wgsl-lab.html`](./wgsl-lab.html) | The page: hero, compiler lab, pipeline cards, "what is real" fine print, raw-report drawer |
 | [`docs/wgsl-lab.css`](./wgsl-lab.css) | All styles: RattleGPU ink + mint/cyan palette, two-pane workbench, syntax colours, responsive layout, reduced-motion |
 | [`docs/wgsl-lab.js`](./wgsl-lab.js) | Presets, wasm ABI client, report renderers, syntax-highlight **presentation**, editor overlay, diff view, interactions. No compiler logic |
-| [`docs/rattle_core.wasm`](./rattle_core.wasm) | The v0.8.0 release wasm build of `tools/rattle-wasm` (905,608 B, SHA-256 `8f58dd32…`, wgpu-rattle 0.8.0, module directives) |
+| [`docs/rattle_core.wasm`](./rattle_core.wasm) | The v0.9.0 release wasm build of `tools/rattle-wasm` (905,608 B, SHA-256 `90a2f040…`, wgpu-rattle 0.9.0, 36 modules incl. `usage_scope`) |
 | [`docs/wgsl-lab.md`](./wgsl-lab.md) | This guide |
 | [`tools/rattle-wasm/`](../tools/rattle-wasm/) | The `cdylib` bridge: raw exports, manual JSON writer, AST/IR/validation serializers, native CLI, tests |
 | [`scripts/build-wasm.sh`](../scripts/build-wasm.sh) | Reproducible wasm build → `docs/rattle_core.wasm`; verifies header + exports, prints size/SHA-256 |
@@ -174,7 +186,7 @@ Exports are plain `extern "C"` functions in
 | `compile` | `(src_ptr: *const u8, src_len: usize) -> *mut u8` | run the WGSL pipeline and return a UTF-8 JSON report |
 | `result_len` | `() -> usize` | byte length of the most recent report |
 | `free_result` | `(ptr: *mut u8, len: usize)` | release a report buffer |
-| `version_ptr` / `version_len` | `() -> *const u8` / `() -> usize` | static UTF-8 `wgpu-rattle` version (`0.8.0`) |
+| `version_ptr` / `version_len` | `() -> *const u8` / `() -> usize` | static UTF-8 `wgpu-rattle` version (`0.9.0`) |
 | `memory` | `WebAssembly.Memory` | shared linear memory |
 
 The page uses them like this (`docs/wgsl-lab.js`, `compileInWasm`):
@@ -301,16 +313,16 @@ scripts/build-wasm.sh --check    # build only, leave docs/ untouched
   lint rejects that shift; the build script allows only that lint and leaves
   the root source untouched (no `src/` edits). On native 64-bit builds the
   branch is reachable and correct.
-* Current artifact (`VERSION` = 0.8.0; rebuilt from the final v0.8.0 `src/` tree `607d13dd…`, including audit F1 `Capabilities::SUBGROUP`, with module directives):
+* Current artifact (`VERSION` = 0.9.0; the wasm was built from `src/` tree `e3567ce8…` — 36 modules incl. the new `usage_scope` module — before audit F1. Final `src/` tree is `53b190ba…`: the F1 `is_all` fix is in `usage_scope`, which the wasm does not reference, and rebuilding from `53b190ba…` reproduces the same hash below):
 
   | | |
   |---|---|
   | file | `docs/rattle_core.wasm` |
-  | bytes | **905,608** (884.4 KB) |
-  | SHA-256 | `8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa` |
+  | bytes | **905,608** (884.4 KB — unchanged from v0.8.0) |
+  | SHA-256 | `90a2f040208c3bde9c7f44d89aed7ecb28d5548dac27d56a57eec3e19a092564` |
   | exports | `alloc`, `dealloc`, `compile`, `result_len`, `free_result`, `version_ptr`, `version_len`, `memory` |
   | metadata | no name/debug custom sections (`strip = true`); imports: none |
-  | crate versions | `rattle-wasm` 0.8.0 → `wgpu-rattle` 0.8.0 (`tools/rattle-wasm/Cargo.toml` + `Cargo.lock` bumped from 0.1.0/0.7.1) |
+  | crate versions | `rattle-wasm` 0.9.0 → `wgpu-rattle` 0.9.0 (`tools/rattle-wasm/Cargo.toml` + `Cargo.lock` bumped 0.8.0 → 0.9.0 for this release) |
 
   The SHA-256 is for this checkout's wasm; rebuilds with another rustc version
   may produce different bytes. The page computes the SHA-256 of the fetched
@@ -339,7 +351,7 @@ cargo test --manifest-path tools/rattle-wasm/Cargo.toml
 extracts all 10 preset sources out of `docs/wgsl-lab.js` and checks:
 
 * every compiled preset reports 7 `ok` stages and `roundtripStable: true`;
-  `version: 0.8.0`; `tokens`, `ast`, `semantics`, `ir`, `validation`,
+  `version: 0.9.0`; `tokens`, `ast`, `semantics`, `ir`, `validation`,
   `emitted`, `roundtrip` serialized;
 * parse error → `ok:false`, `stage:"parse"`, `line:13,column:5`,
   `UnexpectedToken`, Tokens ok / AST error / rest skipped, AST & semantic
@@ -372,7 +384,7 @@ extracts all 10 preset sources out of `docs/wgsl-lab.js` and checks:
   `enable primitive_index;` + `diagnostic(off, derivative_uniformity);`);
 * the raw `alloc → compile → result_len → free_result` ABI round-trips a
   compiling shader, a failing shader and an empty source; the version export
-  is exactly `0.8.0`.
+  is exactly `0.9.0`.
 
 ### 2. Headless Chrome acceptance test
 
@@ -388,8 +400,8 @@ is stdlib-only: it starts a local HTTP server for `docs/`, finds Chrome
 tiny raw-WebSocket client, and asserts:
 
 * the page boots, the wasm size/SHA-256 it computes match the file on disk
-  (905,608 B / `8f58dd32…`), the required raw exports exist,
-  `version == 0.8.0`, and the preset bar has **10** presets;
+  (905,608 B / `90a2f040…`), the required raw exports exist,
+  `version == 0.9.0`, and the preset bar has **10** presets;
 * only `wgsl-lab.html`, `wgsl-lab.css`, `wgsl-lab.js` and `rattle_core.wasm`
   are requested — all from `127.0.0.1`; **no console errors, warnings or
   exceptions** on load or through every interaction;
@@ -424,9 +436,9 @@ The same test run saved the evidence screenshots (in
 
 | File | Shows |
 |---|---|
-| `desktop-full.png` | 1440-wide full page: hero, lab (v0.8.0 + 10 presets), pipeline cards, what's-real, footer |
+| `desktop-full.png` | 1440-wide full page: hero, lab (v0.9.0 + 10 presets), pipeline cards, what's-real, footer |
 | `lab-particles.png` | Default preset: Compiled, STABLE, all 7 stages ok, Emit tab |
-| `lab-directives.png` | v0.8.0 `directives` preset: Compiled, STABLE, emit starts with `enable primitive_index;` + `diagnostic(off, derivative_uniformity);` |
+| `lab-directives.png` | `directives` preset (v0.8.0 feature): Compiled, STABLE, emit starts with `enable primitive_index;` + `diagnostic(off, derivative_uniformity);` |
 | `stage-directives-ast.png` | AST: `Enable` + `Diagnostic` nodes (pink) before the fragment |
 | `stage-directives-semantics.png` | `Module directives` block (enable / diagnostic severity off) + `enabled primitive_index` |
 | `stage-directives-ir.png` | IR `Module directives` carried through lowering + `enabled primitive_index` |
@@ -539,6 +551,7 @@ this guide and the "current artifact" table.
 * [`docs/index.html`](./index.html) — main showcase: Render Lab, six-tab Validation Lab and evidence
 * [`docs/demo.md`](./demo.md) — main showcase, CLI report and Render Lab
 * [`docs/porting-roadmap.md`](./porting-roadmap.md) — WGSL front-end/IR scope
+* [`docs/phase11-review.md`](./phase11-review.md) — independent review of the v0.9.0 usage-scope layer, wasm refresh and fresh proof
 * [`docs/phase10-review.md`](./phase10-review.md) — independent review of module directives, extension gating and the v0.8.0 wasm pipeline
 * [`docs/phase9-review.md`](./phase9-review.md) — independent review of this lab, the wasm bridge and the three new Validation Labs
 * [`docs/phase8-review.md`](./phase8-review.md) — switch end-to-end review

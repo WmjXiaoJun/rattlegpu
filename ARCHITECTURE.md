@@ -66,6 +66,7 @@ memory safety of safe code.
 | `src/attachment_overlap.rs` | `wgpu-core/src/command/render.rs` (`check_attachment_overlap`) | color/resolve subresource-overlap validation from caller-supplied identities |
 | `src/pass_query.rs` | `wgpu-core/src/command/render.rs`, `command/compute.rs`, `command/pass.rs` | per-pass query state: active occlusion/pipeline-statistics queries, used-query tracking, timestamps |
 | `src/pipeline_limits.rs` | `wgpu-core/src/device/resource.rs` (`create_render_pipeline_or_error_inner` ~5274-5306) | bind-groups-plus-vertex-buffers and per-stage buffer/acceleration resource limits |
+| `src/usage_scope.rs` | `wgpu-core/src/track/{mod,buffer,texture}.rs` (`BufferUses`, `TextureUses`, usage-scope `is_invalid`, `UsageScope`) | whole-resource usage compatibility: `BufferUses`/`TextureUses` flags, inclusive/exclusive invalid-combination rule, `UsageScope` add/merge/query and conflict errors |
 | `src/wgsl_lexer.rs` | `naga/src/front/wgsl/parse/lexer.rs`, `number.rs` | full WGSL tokenizer, spans, keywords/reserved words, numeric literal parsing (f16/f32/f64/i32/u32/i64/u64) |
 | `src/wgsl_parser.rs` | `naga/src/front/wgsl/parse/{ast,mod,conv}.rs` | recursive-descent WGSL parser + AST for the supported syntax subset |
 | `src/wgsl_const_eval.rs` | WGSL constant-expression rules / naga const-eval | constant evaluation for const/override expressions, array lengths, workgroup sizes and value-returning pure builtins |
@@ -305,6 +306,12 @@ binding size.
   `linear_indexing`, `subgroups`) require their enabling directive in both
   semantics and interface validation. Scalar `f16`/`f64`/`i64` extension
   gating remains intentionally unenforced in this subset.
+* **Usage-scope compatibility (v0.9.0)**: `src/usage_scope.rs` adds the first
+  slice of wgpu-core's resource tracking: `BufferUses` / `TextureUses` flags,
+  the upstream `any(exclusive) ⇒ exactly one bit` validity rule (including the
+  depth/stencil override), and a whole-resource `UsageScope` with
+  add/merge/query and conflict errors. Subresource selectors, HAL transitions
+  and the state tracker remain future work.
 * **Demo** (`examples/demo.rs`, `docs/index.html`, `docs/scene.js`): a
   16-scenario Rust CLI, an offline browser Validation Lab, and a live
   WebGPU→WebGL2→Canvas2D Render Lab drawing a 3D crystal.

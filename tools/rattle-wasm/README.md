@@ -34,13 +34,16 @@ The script adds `-A arithmetic_overflow` to `RUSTFLAGS`: on wasm32 `usize` is
 helpers contain a shift that is dead on 32-bit targets, but release rustc still
 lints it. `src/` is not changed.
 
-Current artifact (v0.8.0 module-directives release, built from the final
-`src/` tree `607d13dd…` incl. audit F1 `Capabilities::SUBGROUP`):
-`docs/rattle_core.wasm`, **905,608 B**, SHA-256
-`8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa`
-(wgpu-rattle `0.8.0`, rustc 1.88, wasm32-unknown-unknown, opt-level=z, LTO,
+Current artifact (v0.9.0 usage-scope release): the wasm was built from
+`src/` tree `e3567ce8…` — 36 modules incl. the new `usage_scope` module —
+before audit F1. Final `src/` tree is `53b190ba…`: the F1 `is_all` fix in
+`usage_scope` is not referenced by the wasm, and rebuilding from `53b190ba…`
+reproduces the same hash.
+`docs/rattle_core.wasm`, **905,608 B** (same size as v0.8.0), SHA-256
+`90a2f040208c3bde9c7f44d89aed7ecb28d5548dac27d56a57eec3e19a092564`
+(wgpu-rattle `0.9.0`, rustc 1.88, wasm32-unknown-unknown, opt-level=z, LTO,
 strip, no custom sections, no imports). `Cargo.toml` / `Cargo.lock` are bumped
-to `rattle-wasm` 0.8.0 + `wgpu-rattle` 0.8.0.
+to `rattle-wasm` 0.9.0 + `wgpu-rattle` 0.9.0.
 
 ## Raw exports
 

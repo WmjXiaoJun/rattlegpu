@@ -631,7 +631,7 @@ def main() -> int:
         info = snap["wasm"]
         check(info["size"] == len(wasm_bytes), "page fetched the whole wasm", f"{info['size']} vs {len(wasm_bytes)}")
         check(info["sha"] == wasm_sha, "page-computed SHA-256 matches the file on disk", info["sha"])
-        check(info["version"] == "0.8.0", "wasm embeds wgpu-rattle version", info["version"])
+        check(info["version"] == "0.9.0", "wasm embeds wgpu-rattle version", info["version"])
         check(info["bootMs"] < 10000, "wasm boot time is sane", f"{info['bootMs']} ms")
         check(
             {"alloc", "dealloc", "compile", "result_len", "free_result"}.issubset(set(info["exports"])),
@@ -639,7 +639,7 @@ def main() -> int:
             str(info["exports"]),
         )
         raw_now = console.eval("window.__lab.getRaw()")
-        check(snap["rawLen"] > 50000 and raw_now.startswith('{\n  "version": "0.8.0"') and json.loads(raw_now)["ok"] is True,
+        check(snap["rawLen"] > 50000 and raw_now.startswith('{\n  "version": "0.9.0"') and json.loads(raw_now)["ok"] is True,
               "raw JSON report is available and is the wasm report")
         check(console.eval("document.getElementById('wasm-pill-text').textContent").startswith("WASM ready"),
               "header shows the WASM-ready status")
@@ -882,7 +882,7 @@ def main() -> int:
         console.eval("document.getElementById('raw-drawer').open = true")
         console.pump(0.15)
         raw_text = console.eval("document.getElementById('raw-json').textContent")
-        check(raw_text.startswith('{\n  "version": "0.8.0"'), "raw report drawer shows the pretty wasm JSON")
+        check(raw_text.startswith('{\n  "version": "0.9.0"'), "raw report drawer shows the pretty wasm JSON")
         check(json.loads(raw_text)["ok"] is True, "raw report JSON is valid")
 
         # copy button + toast

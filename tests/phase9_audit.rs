@@ -96,7 +96,7 @@ fn version_discipline_probe() {
     }
     // ...and the docs still report the unchanged core module count.
     let readme = repo_file("README.md");
-    assert!(readme.contains("35 modules"), "README.md must report 35 modules");
+    assert!(readme.contains("36 modules"), "README.md must report 36 modules");
 }
 
 // ===========================================================================
@@ -160,7 +160,8 @@ fn wasm_exports(data: &[u8]) -> Vec<String> {
 #[test]
 fn wasm_artifact_abi_probe() {
     let data = repo_bytes("docs/rattle_core.wasm");
-    // v0.8.0 module-directives rebuild (was 883_796 in v0.7.1).
+    // v0.9.0 usage-scope rebuild: same byte size as v0.8.0 (report schema and
+    // 10 presets unchanged; only the embedded version string changed).
     assert_eq!(data.len(), 905_608, "docs/rattle_core.wasm size");
     assert_eq!(&data[..8], b"\0asm\x01\0\0\0", "wasm magic/version");
 
@@ -206,12 +207,16 @@ fn wasm_artifact_abi_probe() {
             String::from_utf8_lossy(needle)
         );
     }
-    // The embedded version is the current VERSION (0.8.0 at this batch).
-    assert!(data.windows(5).any(|w| w == b"0.8.0"), "wasm does not embed version 0.8.0");
+    // The embedded version is the current VERSION (0.9.0 at this batch).
+    let current = repo_file("VERSION").trim().to_string();
+    assert!(
+        data.windows(current.len()).any(|w| w == current.as_bytes()),
+        "wasm does not embed version {current}"
+    );
 }
 
 // ===========================================================================
-// 3. The Compiler Lab page and its JS: real wasm calls, 7 stages, 8 presets
+// 3. The Compiler Lab page and its JS: real wasm calls, 7 stages, 10 presets
 // ===========================================================================
 
 #[test]
@@ -426,7 +431,7 @@ fn wasm_crate_and_build_script_probe() {
     }
     let readme = repo_file("tools/rattle-wasm/README.md");
     contains_all("rattle-wasm README", &readme, &[
-        "8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa",
+        "90a2f040208c3bde9c7f44d89aed7ecb28d5548dac27d56a57eec3e19a092564",
         "905,608",
         "12 passed",
         "250 checks passed",
@@ -439,7 +444,7 @@ fn wasm_crate_and_build_script_probe() {
 
 #[test]
 fn core_snapshot_probe() {
-    // The core module layout: 35 modules + lib.rs + tests.rs.
+    // The core module layout: 36 modules + lib.rs + tests.rs = 38 files.
     let src = root().join("src");
     let mut rs = 0;
     for entry in std::fs::read_dir(&src).expect("read src") {
@@ -448,13 +453,13 @@ fn core_snapshot_probe() {
             rs += 1;
         }
     }
-    assert!(rs >= 37, "src/*.rs must contain at least 37 files (35 modules + lib.rs + tests.rs)");
+    assert!(rs >= 38, "src/*.rs must contain at least 38 files (36 modules + lib.rs + tests.rs)");
     let lib = repo_file("src/lib.rs");
-    assert_eq!(lib.matches("\npub mod ").count(), 35, "35 public modules");
+    assert_eq!(lib.matches("\npub mod ").count(), 36, "36 public modules");
     // The refreshed docs describe the current core snapshot (version-agnostic;
     // batch-specific proof evidence is checked by tests/phase10_audit.rs).
     let readme = repo_file("README.md");
-    assert!(readme.contains("35 modules"), "README.md must report 35 modules");
+    assert!(readme.contains("36 modules"), "README.md must report 36 modules");
     let lr = repo_file("docs/local-rattle-arm64.md");
     assert!(lr.contains("VERSION") || lr.contains("proved"), "local-rattle must describe the proof");
 }
@@ -468,8 +473,8 @@ fn wgsl_lab_docs_and_links_probe() {
     let md = repo_file("docs/wgsl-lab.md");
     contains_all("docs/wgsl-lab.md", &md, &[
         "905,608",
-        "8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa",
-        "0.8.0",
+        "90a2f040208c3bde9c7f44d89aed7ecb28d5548dac27d56a57eec3e19a092564",
+        "0.9.0",
         "12 Cargo tests",
         "250",
     ]);
@@ -498,7 +503,7 @@ fn wgsl_lab_docs_and_links_probe() {
     }
     assert!(links >= 10, "expected the guide to link its files, got {links}");
     // index.html points at the standalone Compiler Lab; the guide describes the
-    // 7 stages and the 8 presets; the wasm size/sha are in the guide.
+    // 7 stages and the 10 presets; the wasm size/sha are in the guide.
     let index = repo_file("docs/index.html");
     assert!(index.contains("wgsl-lab.html"), "index.html must link the Compiler Lab");
     assert!(md.contains("7 stage") || md.contains("seven stage") || md.contains("7-stage"));

@@ -36,29 +36,29 @@ its own `wgsl-lab.css`, `wgsl-lab.js` and `rattle_core.wasm`.
 | [`docs/labs.js`](./labs.js) | Three newer Validation Lab models + UI wiring: texture view, vertex layout and render pipeline; registers its tabs with `demo.js`; exports the pure model as `window.RattleLabs` / a Node module |
 | [`docs/wgsl-lab.html`](./wgsl-lab.html) | Standalone WGSL Compiler Lab: real wasm compiler, 7 stage artifacts, 10 presets, error stages/spans, round-trip stability |
 | [`docs/wgsl-lab.md`](./wgsl-lab.md) | Guide to the Compiler Lab: wasm ABI, stage artifacts, presets, build script, browser checks and screenshots |
-| [`docs/rattle_core.wasm`](./rattle_core.wasm) | Real wasm build of `tools/rattle-wasm` / `wgpu-rattle` 0.8.0 — 905,608 B, SHA-256 `8f58dd32…` |
+| [`docs/rattle_core.wasm`](./rattle_core.wasm) | Real wasm build of `tools/rattle-wasm` / `wgpu-rattle` 0.9.0 — 905,608 B, SHA-256 `90a2f040…` |
 | [`tools/rattle-wasm/`](../tools/rattle-wasm/) | cdylib bridge, report serializers, native CLI, 12 Cargo tests, 250-check browser test, evidence screenshots |
 | [`scripts/build-wasm.sh`](../scripts/build-wasm.sh) | Reproducible wasm build → `docs/rattle_core.wasm`; verifies header/exports and prints size + SHA-256 |
 | [`docs/demo.md`](./demo.md) | This guide |
 | [`docs/screenshot.png`](./screenshot.png) | 1440×2600 page capture: hero + live Render Lab gallery (WebGPU, Wave grid tab selected, 60 fps) |
-| [`docs/versioning.md`](./versioning.md) | Pre-1.0 release policy, `VERSION` as source of truth, release checklist; `VERSION` is `0.8.0` |
+| [`docs/versioning.md`](./versioning.md) | Pre-1.0 release policy, `VERSION` as source of truth, release checklist; `VERSION` is `0.9.0` |
 
 Live: <https://wmjxiaojun.github.io/rattlegpu/> (GitHub Pages enabled from `main` / `docs`; HTTP 200).
 
-> **Current v0.8.0 — directives + extension-gating release (phase-10 batch) evidence (2026-12-21):**
-> 1974 Cargo tests passing (1964 unit/integration + 10 passing doc-tests; 0
-> failed; 4 ignored doc-tests; 45 test targets); `src/` is 35 modules and the
-> proof crate is 36 files; a full Rattle `--proved` run exited 0 after
-> 1279 s on the 12 GiB VM with a 2,414,080 B proved ELF (SHA-256
-> `6647c9ff…`, BuildID `f22586f9ee1ae8db`). The smoke ELF is 4,674,264 B
-> (`bebefbd1…`, BuildID `6cec3bda…`), from a 154 s stage-1 full rebuild
-> (143 s wgpu_rattle + 5 s smoke). New in v0.8.0: WGSL module directives
-> (`enable` / `requires` / `diagnostic`) and extension-gated built-ins
-> end-to-end; rebuilt real wasm `docs/rattle_core.wasm` 905,608 B
-> (`8f58dd32…`), 10 WGSL Lab presets, 12 wasm tests and 250 browser checks.
-> See [`docs/phase10-review.md`](./phase10-review.md),
-> [`docs/wgsl-lab.md`](./wgsl-lab.md), [`docs/versioning.md`](./versioning.md)
-> and [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
+> **Current v0.9.0 — usage-scope layer (phase-11 batch) evidence (2026-12-21):**
+> 2031 Cargo tests passing (2021 unit/integration + 10 passing doc-tests; 0
+> failed; 4 ignored doc-tests; 47 test targets); `src/` is 36 modules / 38
+> `.rs` files and the proof crate is 37 files; a full Rattle `--proved` run
+> exited 0 after 1292 s on the 12 GiB VM with a 2,434,704 B
+> proved ELF (SHA-256 `87073224…`, BuildID `bc2cdf68fe6ef467`). The smoke
+> ELF is 4,799,616 B (`d2feec7b…`, BuildID `43850092…`), from a 154 s stage-1
+> full rebuild (146 s wgpu_rattle + 5 s smoke). New in v0.9.0: the whole-resource
+> usage-scope compatibility layer (`BufferUses` / `TextureUses`, `is_invalid`,
+> `UsageScope`); wasm `docs/rattle_core.wasm` 905,608 B, new SHA `90a2f040…`
+> (same 10 WGSL Lab presets, 12 wasm tests, 250 browser checks). See
+> [`docs/phase11-review.md`](./phase11-review.md),
+> [`docs/versioning.md`](./versioning.md) and
+> [`docs/local-rattle-arm64.md`](./local-rattle-arm64.md).
 
 ---
 
@@ -275,15 +275,16 @@ Rust run.
 does not mirror the compiler in JavaScript: it loads `docs/rattle_core.wasm` —
 the actual `wgpu-rattle` crate built for `wasm32-unknown-unknown` — and shows
 the real 7-stage report (tokens → AST → semantics → IR → validate → emit →
-round-trip) for 10 presets and edited WGSL. v0.8.0 adds module directives:
+round-trip) for 10 presets and edited WGSL. v0.8.0 added module directives:
 the `directives` preset compiles `enable primitive_index;` +
 `diagnostic(off, derivative_uniformity);` end-to-end and the
 `directive-gating` preset shows the same fragment rejected with
-`BuiltinRequiresExtension` when the `enable` is missing. Serve the folder over
-HTTP and open <http://localhost:8000/wgsl-lab.html> (`file://` cannot fetch
-the wasm).
+`BuiltinRequiresExtension` when the `enable` is missing. The wasm is rebuilt
+for v0.9.0 (same size/schema, new SHA `90a2f040…`). Serve the folder over HTTP
+and open <http://localhost:8000/wgsl-lab.html> (`file://` cannot fetch the
+wasm).
 
-The module is 905,608 B, SHA-256 `8f58dd3211ad9372aeef15e24163f736fd7b829dcf1a814d68b1a25cd1bff8fa`;
+The module is 905,608 B, SHA-256 `90a2f040208c3bde9c7f44d89aed7ecb28d5548dac27d56a57eec3e19a092564`;
 rebuild it with `scripts/build-wasm.sh`, which builds `tools/rattle-wasm`. That
 crate has 12 Cargo tests (`cargo test --manifest-path tools/rattle-wasm/Cargo.toml`)
 and a 250-check headless browser test (`tools/rattle-wasm/tests/browser_check.py`).
@@ -315,6 +316,27 @@ also carries matching capability bits, including `Capabilities::SUBGROUP`.
 Documented limits: scalar `f16` / `f64` / `i64` / `u64` extension types remain
 ungated, `@blend_src` is not gated on `enable dual_source_blending`, and
 duplicate `enable` entries are rejected even though WGSL permits redundancy.
+
+### Usage-scope compatibility layer (v0.9.0)
+
+`src/usage_scope.rs` is the first slice of wgpu-core's resource tracking: the
+pure usage-scope compatibility rule. It defines the 16 `BufferUses` and 19
+`TextureUses` bitflags (same names, bits, `INCLUSIVE`/`EXCLUSIVE`/`KNOWN` masks
+as `wgpu-types` 31.0.1), `is_invalid` — the inclusive/exclusive rule
+(`any(exclusive) && popcount != 1`),
+plus upstream's seven-combination depth/stencil `valid_ds` override for
+textures — and a whole-resource `UsageScope` with deterministic `BTreeMap`
+state (`add_buffer` / `add_texture`, `merge`, queries, `clear`, lengths).
+Conflicts carry `InvalidUse { current_state, new_state }`; unsupported texture
+inputs (`TRANSIENT`, `COMPLEX`, `UNKNOWN`, bits outside `KNOWN`) are rejected by
+a port addition, `UnsupportedTextureUses`.
+
+Documented limits: whole-resource only — no subresource/mip/layer selectors,
+`ComplexTextureState`, tracker/HAL state, command/pass/render-bundle state or
+pool; errors use `u64` ids and omit mip/layer ranges; no `Display`/`Error`;
+untracked-invalid first use is totalized with an empty current state. The v0.9.0
+smoke block accumulates inclusive buffer/texture uses, rejects two exclusive
+conflicts without changing stored state, and clears the scope.
 
 Requirements for the page: a modern evergreen browser. It uses CSS custom
 properties, grid/flex, `clamp()`, `backdrop-filter` (progressively enhanced; the
@@ -1193,12 +1215,12 @@ Run from the repository root with Rust 1.88.0 and Node 24.22.3:
 | Render Lab — layout (gallery) | no horizontal page overflow at 1440, 1200, 1000, 900, 820, 768, 760, 700, 600, 480, 390, 360, 320 px for each of the four scenes; scene tabs 4 columns → 2×2 below 760 px; hints and legends fit inside the shell |
 | Interactive checks | preset clicks flip verdicts; editing fields updates live; feature toggle flips `UnalignedBytesPerRow` → accepted; limits override defaults; keyboard tab roving; URL hash restores tab/controls/verdict and scrolls to the lab |
 | Link check | every `github.com/.../blob/main/...` path referenced by the page exists in the repo (at time of writing); `demo.md` is linked via GitHub because Pages may transform `.md` |
-| Phase-10 audit (2026-12-21) | [`docs/phase10-review.md`](./phase10-review.md): `cargo test --locked` → 1974 passed (1964 unit/integration + 10 doc-tests), 0 failed, 4 ignored, 45 targets; 12 new independent probes; found and fixed one functional defect (`Capabilities::SUBGROUP` missing from the IR validator, so subgroup built-ins were not capability-gated); confirmed phase-5 F3 fixed (`primitive_index` is now extension-gated); directives (`enable` / `requires` / `diagnostic`), lowering, IR, emit, round-trip and documented gating limits audited; rebuilt wasm 905,608 B, 10 WGSL Lab presets, 12 wasm tests, 250 Chrome checks; `--proved` exit 0 in 1279 s with the 2,414,080 B ELF (`6647c9ff…`); CLI still PASS 16/16. |
-| `docs/screenshot.png` recapture (2026-12-21) | 1440×2600 with Chrome 159 headless: WebGPU (`apple · metal-3`), Wave grid tab selected, 60 fps, drawing buffer 1158×622, 0 console/page errors; shows the v0.8.0 directives + gating banner, the WGSL Compiler Lab callout, refreshed 1974-test stats, the scene selector and the animated wave terrain. |
+| Phase-11 audit (2026-12-21) | [`docs/phase11-review.md`](./phase11-review.md): `cargo test --locked` → 2031 passed (2021 unit/integration + 10 doc-tests), 0 failed, 4 ignored, 47 targets; 15 new independent probes; found and fixed one LOW API defect (`is_all()` used `== KNOWN`, so retained unknown bits made it false; now `contains(KNOWN)`); exhaustive 65,536-buffer / 2¹⁹-texture scans and a 20k-step model gave 0 mismatches; 42 usage-scope owner tests; whole-resource limits audited; wasm 905,608 B / `90a2f040…`, 10 presets, 12 tests, 250 checks; `--proved` exit 0 in 1292 s with the 2,434,704 B ELF (`87073224…`); CLI still PASS 16/16. |
+| `docs/screenshot.png` recapture (2026-12-21) | 1440×2600 with Chrome 159 headless: WebGPU (`apple · metal-3`), Wave grid tab selected, 60 fps, drawing buffer 1158×622, 0 console/page errors; shows the v0.9.0 usage-scope banner, the WGSL Compiler Lab callout, refreshed 2031-test stats, the scene selector and the animated wave terrain. |
 
 The page is fully static. The only browser artifact checked in is
 [`docs/screenshot.png`](./screenshot.png) (1440×2600: hero + live Render Lab
-gallery with Wave grid selected at 60 fps), recaptured for v0.8.0 (phase 10).
+gallery with Wave grid selected at 60 fps), recaptured for v0.9.0 (phase 11).
 
 ---
 
@@ -1281,6 +1303,7 @@ gallery with Wave grid selected at 60 fps), recaptured for v0.8.0 (phase 10).
   per-format table shown above for every scenario; the CLI is not a general
   fuzzer. The JS lab mirrors only the subset listed in §5/§6. Neither replaces
   the Cargo differential suite or an audit (see
+  [`docs/phase11-review.md`](./phase11-review.md),
   [`docs/phase10-review.md`](./phase10-review.md),
   [`docs/phase9-review.md`](./phase9-review.md),
   [`docs/phase8-review.md`](./phase8-review.md),

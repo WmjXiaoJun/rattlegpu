@@ -44,3 +44,7 @@ Earlier provisional `v1.x` labels were withdrawn and renumbered to `v0.1.0`–`v
   extension-gated built-ins (`primitive_index`, `clip_distances`,
   `linear_indexing`, `subgroups`) end-to-end; directives carried in the IR and
   re-emitted; new functional language surface.
+* `v0.9.0` — usage-scope compatibility validation (`src/usage_scope.rs`):
+  `BufferUses` / `TextureUses` flags, whole-resource usage accumulation and
+  conflict detection following wgpu-core's `any(exclusive) XOR one(exclusive)`
+  rule; new functional validation layer.

@@ -872,7 +872,7 @@ fn directive_pipeline_and_emit_errors_probe() {
 }
 
 // ===========================================================================
-// 6. Version discipline (v0.8.0)
+// 6. Version discipline (version-agnostic since v0.9.0: follows VERSION)
 // ===========================================================================
 
 fn repo_file(path: &str) -> String {
@@ -885,15 +885,26 @@ fn repo_file(path: &str) -> String {
 
 #[test]
 fn version_discipline_080_probe() {
+    // Phase-10 batch probe, made version-agnostic when v0.9.0 landed: the
+    // current release is whatever VERSION says; the v0.8.0 entry (module
+    // directives) and older ones stay in docs/versioning.md as history. The
+    // batch-specific v0.9.0 assertions live in tests/phase11_audit.rs.
     let version = repo_file("VERSION");
-    assert_eq!(version.trim(), "0.8.0", "VERSION must be 0.8.0");
+    let current = version.trim().to_string();
+    assert!(
+        current.starts_with("0.") && current.split('.').count() == 3,
+        "VERSION must hold a 0.x.y release: {current:?}"
+    );
     assert_eq!(version.trim().lines().count(), 1);
     let cargo = repo_file("Cargo.toml");
-    assert!(cargo.contains("version = \"0.8.0\""));
+    assert!(cargo.contains(&format!("version = \"{current}\"")), "Cargo.toml does not say {current}");
     let lock = repo_file("Cargo.lock");
-    assert!(lock.contains("name = \"wgpu-rattle\"\nversion = \"0.8.0\""));
+    assert!(lock.contains(&format!("name = \"wgpu-rattle\"\nversion = \"{current}\"")), "Cargo.lock root wgpu-rattle entry is not {current}");
     let tool_lock = repo_file("tools/rattle-wasm/Cargo.lock");
-    assert!(tool_lock.contains("name = \"wgpu-rattle\"\nversion = \"0.8.0\""));
+    assert!(
+        tool_lock.contains(&format!("name = \"wgpu-rattle\"\nversion = \"{current}\"")),
+        "tools/rattle-wasm/Cargo.lock wgpu-rattle entry is not {current}"
+    );
 
     let versioning = repo_file("docs/versioning.md");
     for needle in [
@@ -908,8 +919,12 @@ fn version_discipline_080_probe() {
     ] {
         assert!(versioning.contains(needle), "docs/versioning.md lacks `{needle}`");
     }
+    assert!(
+        versioning.contains(&format!("v{current}")),
+        "docs/versioning.md does not list the current release v{current}"
+    );
     for file in ["README.md", "README.zh-CN.md", "docs/index.html", "docs/demo.md"] {
         let text = repo_file(file);
-        assert!(text.contains("0.8.0"), "{file} has not been refreshed to 0.8.0");
+        assert!(text.contains(&current), "{file} has not been refreshed to {current}");
     }
 }
